@@ -1110,6 +1110,7 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
   po::options_description desc;
   std::string allowed_hosts, cert, key, port, password, existing_admin_password;
   bool was_insecure = false;
+  bool admin_was_disabled = false;
   const std::string path = "/settings/WEB/server";
   const std::string admin_path = path + "/users/admin";
 
@@ -1120,6 +1121,7 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
   q.get(path, "certificate key", "");
   q.get(path, "port", "8443");
   q.get(path, "allow insecure", false);
+  q.get(path, "disable admin user", false);
   // Whether there is an admin row already, which decides whether a re-run that
   // was given no password may write one (see below).
   q.get(admin_path, "password", "");
@@ -1142,6 +1144,8 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
       port = val.get_string();
     else if (val.matches(path, "allow insecure"))
       was_insecure = val.get_bool();
+    else if (val.matches(path, "disable admin user"))
+      admin_was_disabled = val.get_bool();
     else if (val.matches(admin_path, "password"))
       existing_admin_password = val.get_string();
   }
@@ -1412,6 +1416,21 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
         result << "Keeping the existing password, which is stored in clear text; pass --password to set a new one," << std::endl;
         result << "or `nscp web password --set <password>` to store the same one hashed." << std::endl;
       }
+
+      // `disable admin user = true` makes the server drop the admin row at
+      // start, so the login reported above would be refused. It can have been
+      // set by something other than --disable-admin (`nscp ncpa install
+      // --web-user` sets it where WEBServer was off). A password given here
+      // is a request for the admin login; without one the setting is kept.
+      if (admin_was_disabled) {
+        if (password_was_supplied) {
+          s.set(path, "disable admin user", "false");
+          result << "The admin user was disabled (disable admin user = true): it is enabled again, since --password was given." << std::endl;
+        } else {
+          result << "WARNING: The admin user is disabled (disable admin user = true under " << path
+                 << "), so it cannot log in. Pass --password, or set that to false, to use it." << std::endl;
+        }
+      }
     }
 
     s.save();
@@ -1513,6 +1532,7 @@ bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request 
     q.get(admin_path, "password", "");
     q.get(admin_path, "role", "");
     q.get(web_path, "password", "");
+    q.get(web_path, "disable admin user", false);
     get_core()->settings_query(q.request(), q.response());
     if (!q.validate_response()) {
       nscapi::protobuf::functions::set_response_bad(*response, q.get_response_error());
@@ -1520,11 +1540,14 @@ bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request 
     }
     bool admin_row_exists = false;
     bool web_override_exists = false;
+    bool admin_disabled = false;
     for (const pf::settings_query::key_values &val : q.get_query_key_response()) {
       if (val.matches(admin_path, "password") || val.matches(admin_path, "role")) {
         if (!val.get_string().empty()) admin_row_exists = true;
       } else if (val.matches(web_path, "password")) {
         if (!val.get_string().empty()) web_override_exists = true;
+      } else if (val.matches(web_path, "disable admin user")) {
+        admin_disabled = val.get_bool();
       }
     }
 
@@ -1552,6 +1575,10 @@ bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request 
     if (!s.validate_response()) {
       nscapi::protobuf::functions::set_response_bad(*response, s.get_response_error());
       return true;
+    }
+    if (admin_disabled) {
+      result << "WARNING: The admin user is disabled (disable admin user = true under " << web_path
+             << "), so this password does not open the web UI until that is set to false." << std::endl;
     }
     result << "Please restart nsclient++ for the change to take effect.";
     nscapi::protobuf::functions::set_response_good(*response, result.str());

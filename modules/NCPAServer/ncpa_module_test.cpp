@@ -552,7 +552,7 @@ TEST_F(NcpaModule, AWebUserDoesNotBringTheAdministratorAlong) {
 }
 
 TEST_F(NcpaModule, AWebServerInUseKeepsItsAdministrator) {
-  for (const char *before : {"enabled", "1", "web"}) {
+  for (const char *before : {"enabled", "1", "true"}) {
     core().set_setting("/modules", "WEBServer", before);
     ASSERT_TRUE(load());
     const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
@@ -560,6 +560,27 @@ TEST_F(NcpaModule, AWebServerInUseKeepsItsAdministrator) {
     EXPECT_FALSE(core().was_updated(kDisableAdmin)) << before;
     EXPECT_EQ(r.message().find("admin"), std::string::npos) << r.message();
   }
+}
+
+// The core loads `<alias> = WEBServer` as WEBServer too.
+TEST_F(NcpaModule, AWebServerLoadedUnderAnAliasKeepsItsAdministrator) {
+  for (const char *module : {"WEBServer", "WEBServer.dll"}) {
+    core().set_keys("/modules", {{"web", module}});
+    ASSERT_TRUE(load());
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+    EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+    EXPECT_FALSE(core().was_updated(kDisableAdmin)) << module;
+    EXPECT_EQ(r.message().find("admin"), std::string::npos) << r.message();
+  }
+}
+
+// `WEBServer = web` asks the core for a module named `web`: WEBServer is off.
+TEST_F(NcpaModule, AnotherModuleAliasedWebServerIsNotAWebServerInUse) {
+  core().set_keys("/modules", {{"WEBServer", "web"}});
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_TRUE(wrote(core(), kWeb, kDisableAdmin, "true"));
 }
 
 // One that somebody set up is theirs to keep, but not to bring back unseen.

@@ -24,6 +24,7 @@
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <nscp/password_hash.hpp>
+#include <list>
 #include <set>
 #include <sstream>
 #include <str/utf8.hpp>
@@ -475,10 +476,25 @@ bool NCPAServer::web_user_is_token_user(const std::string &name, std::string &er
 }
 
 bool NCPAServer::web_server_enabled() {
-  for (const char *key : {"WEBServer", "WEBServer.dll"}) {
-    // Anything but these loads it: `enabled`, or an alias.
+  // The core reads a /modules line both ways (plugin_manager::parse_plugin):
+  // `WEBServer = enabled`, and `<alias> = WEBServer`. `WEBServer = web` is the
+  // second form too, and asks for a module named `web`.
+  const auto is_web = [](std::string name) {
+    if (name.length() > 4 && name.substr(name.length() - 4) == ".dll") name = name.substr(0, name.length() - 4);
+    return name == kWebModule;
+  };
+  const auto is_on = [](const std::string &value) { return value == "enabled" || value == "1" || value == "true"; };
+  const auto is_off = [](const std::string &value) { return value == "disabled" || value == "0" || value == "false"; };
+  std::list<std::string> keys = nscapi::settings_proxy::create(get_id(), get_core())->get_keys("/modules");
+  // The two plain spellings are read by name as well, for a store that does
+  // not list a key it holds.
+  keys.push_back(kWebModule);
+  keys.push_back(std::string(kWebModule) + ".dll");
+  for (const std::string &key : keys) {
     const std::string value = read_setting("/modules", key);
-    if (!value.empty() && value != "disabled" && value != "0" && value != "false") return true;
+    if (value.empty()) continue;
+    if (is_web(key) && is_on(value)) return true;
+    if (is_web(value) && !is_off(key)) return true;
   }
   return false;
 }

@@ -140,7 +140,9 @@ A `WEBServer` that starts for the first time adds an administrator, `admin`, wit
 `/settings/default`. When `WEBServer` was off, `--web-user` therefore sets `disable admin user = true`, so the only
 account you get is the one you asked for. It leaves an agent that already runs `WEBServer` alone. If `WEBServer` was
 off but an `admin` user is already configured, or `disable admin user` is set to `false`, nothing is changed and the
-command warns that `admin` can log in.
+command warns that `admin` can log in. `WEBServer` counts as running under an alias too (`web = WEBServer`). To use
+`admin` later, set `disable admin user` to `false`, or run `nscp web install --password <password>`, which does that;
+without `--password`, `nscp web install` and `nscp web password --set` warn that `admin` is still disabled.
 
 On an agent whose token is already set, `nscp ncpa install --web-user nagiosxi` adds the user and leaves the token
 as it is. The REST API listens on port `8443` and shares `allowed hosts` and the certificate with the NCPA listener,
