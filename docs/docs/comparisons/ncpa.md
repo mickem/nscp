@@ -110,7 +110,7 @@ check's verdict on the value it measured.
 | `interface/<name>`                            | 🟡 ⁵       | ✅    |
 | `services`                                    | ✅          | ✅    |
 | `processes`, counted by name or path          | 🟡 ⁹       | ✅    |
-| `processes`, by user, command line, CPU, memory | ❌        | ✅    |
+| `processes`, by user, command line, CPU, memory | ✅ ¹⁰     | ✅    |
 | `system`                                      | 🟡 ⁶       | ✅    |
 | `user/count`, `user/list`                     | ✅          | ✅    |
 | `plugins/<name>`                              | ✅ ⁷        | ✅ ⁷  |
@@ -131,9 +131,10 @@ check's verdict on the value it measured.
    refuses arguments unless `allow arguments` is set.
 8. The same data is reached through `plugins/check_pdh` and `plugins/check_eventlog`, with different arguments, so
    services that use these two nodes have to be rewritten.
-9. The count and the status are the same, but the check has no "Processes Matched" list and no CPU or memory
-   performance data. Names are matched with case, where NCPA ignores it, and on Windows a path can differ in case
+9. With the "Processes Matched" list and the CPU and memory performance data. Names are matched with case, where NCPA ignores it, and on Windows a path can differ in case
    from NCPA's (`C:\WINDOWS\system32` against `C:\Windows\System32`).
+10. On Windows a process's CPU use needs `process cpu = true` under `/settings/system/windows`, which
+    `nscp ncpa install` sets.
 
 The [NCPAServer reference](../reference/client/NCPAServer.md#differences-from-a-real-ncpa-agent) lists every
 difference, down to rounding.

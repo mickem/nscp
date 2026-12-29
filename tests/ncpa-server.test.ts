@@ -15,6 +15,7 @@
  * `allowed hosts` gets no answer at all: its connection is dropped as it is
  * accepted, before the TLS handshake.
  */
+import { execFileSync, spawn } from "child_process";
 import * as fs from "fs";
 import * as net from "net";
 import * as os from "os";
@@ -296,6 +297,17 @@ describe("NCPA server", () => {
     let nscp: NscpInstance;
     const SYSTEM = "CheckSystem";
 
+    /**
+     * On Windows the collector measures a process between two of its ticks:
+     * until the second one, the agent's own CPU use is left out as not known.
+     */
+    async function ownCpuIsKnown(): Promise<boolean> {
+      const res = await get(`/api/processes?token=${TOKEN}`);
+      const rows = (res.body.processes ?? []) as { name: string; cpu_percent?: unknown }[];
+      const exe = onWindows ? "nscp.exe" : "nscp";
+      return rows.some((p) => p.name === exe && p.cpu_percent !== undefined);
+    }
+
     /** Poll until the collectors have warmed up and the first facts round ran. */
     async function waitForTree(): Promise<void> {
       const deadline = Date.now() + 60_000;
@@ -310,7 +322,8 @@ describe("NCPA server", () => {
           mem.body.total !== undefined &&
           cpu.body.count !== undefined &&
           sys.body.system?.system !== undefined &&
-          Object.keys(net.body.interface ?? {}).length > 0
+          Object.keys(net.body.interface ?? {}).length > 0 &&
+          (!onWindows || (await ownCpuIsKnown()))
         )
           return;
         await new Promise((r) => setTimeout(r, 500));
@@ -333,6 +346,8 @@ describe("NCPA server", () => {
             CheckDisk: "enabled",
           },
           [FACTS]: { os: "true" },
+          // The processes' CPU use is the collector's on Windows.
+          ...(onWindows ? { "/settings/system/windows": { "process cpu": true } } : {}),
         },
       );
       await waitForTree();
@@ -555,11 +570,20 @@ describe("NCPA server", () => {
       expect(processes[0]).toEqual(
         expect.objectContaining({ name: expect.any(String), pid: expect.any(Number) }),
       );
-      // Off Windows the owner is listed too, by name.
-      if (!onWindows) {
-        const own = processes.find((p) => p.name === "nscp");
-        expect(own?.username).toBe(os.userInfo().username);
-      }
+      // The agent can read all of its own process.
+      const own = processes.find((p) => p.name === (onWindows ? "nscp.exe" : "nscp"));
+      const user = os.userInfo().username;
+      if (onWindows) expect(own?.username?.toLowerCase()).toContain(user.toLowerCase());
+      else expect(own?.username).toBe(user);
+      expect(own).toEqual(
+        expect.objectContaining({
+          cmd: expect.stringMatching(/nscp/),
+          cpu_percent: [expect.any(Number), "%"],
+          mem_percent: [expect.any(Number), "%"],
+          mem_vms: [expect.any(Number), "GiB"],
+          mem_rss: [expect.any(Number), "GiB"],
+        }),
+      );
       // A machine without systemd (a container) has no services to list: the
       // node is then empty rather than an error.
       const services = unwrap((await get(`/api/services?token=${TOKEN}`).expect(200)).body);
@@ -650,7 +674,14 @@ describe("NCPA server", () => {
       );
       expect(own.body.returncode).toBe(0);
       expect(own.body.stdout).toMatch(
-        /^OK: Process count for processes named nscp(\.exe)? was [1-9]\d* \| 'process_count'=\d+;;1:;$/,
+        new RegExp(
+          "^OK: Process count for processes named nscp(\\.exe)? was [1-9]\\d* \\n" +
+            "Processes Matched\\nPID: Name: Username: Exe: Memory: CPU\\n-{35}\\n" +
+            "(\\d+: nscp(\\.exe)?: [^\\n]+: [\\d.]+ % \\(VMS [\\d.]+ GiB, RSS [\\d.]+ GiB\\): [\\d.]+ %\\n)+" +
+            "\\nTotal Memory: [\\d.]+ % \\(VMS [\\d.]+ GiB, RSS [\\d.]+ GiB\\)\\nTotal CPU: [\\d.]+ %\\n" +
+            " \\|  'process_count'=\\d+;;1:; 'cpu'=[\\d.]+%;;; 'memory'=[\\d.]+%;;; " +
+            "'memory_vms'=[\\d.]+GiB;;; 'memory_rss'=[\\d.]+GiB;;;$",
+        ),
       );
       const none = await get(
         `/api/processes?token=${TOKEN}&check=1&name=no-such-process&critical=1:`,
@@ -662,12 +693,108 @@ describe("NCPA server", () => {
       ).expect(200);
       expect(svc.body.returncode).toBe(3);
       expect(svc.body.stdout).toMatch(/^UNKNOWN: /);
-      // A filter this does not have is refused rather than ignored.
-      const refused = await get(`/api/processes?token=${TOKEN}&check=1&username=root`).expect(200);
+    });
+
+    it("selects processes by owner, command line, CPU and memory", async () => {
+      const exe = onWindows ? "nscp.exe" : "nscp";
+      const user = os.userInfo().username;
+      const count = async (query: string) => {
+        const res = await get(
+          `/api/processes?token=${TOKEN}&check=1&short_output=1&units=M&name=${exe}&${query}`,
+        ).expect(200);
+        expect(res.body.stdout).toMatch(/^OK: Process count for processes named nscp/);
+        if (!/ was 0 /.test(res.body.stdout)) {
+          expect(res.body.stdout).toContain("\nShort output enabled, skipping process details.\n");
+        }
+        return Number(/ was (\d+) /.exec(res.body.stdout)?.[1]);
+      };
+      // Windows names the owner with the domain in front, and match= is one
+      // for the whole request.
+      expect(
+        await count(`username=${encodeURIComponent(user)}${onWindows ? "&match=search" : ""}`),
+      ).toBeGreaterThan(0);
+      expect(await count("username=no-such-user")).toBe(0);
+      // It was started as `nscp test`.
+      expect(await count("cmd=test&match=search")).toBeGreaterThan(0);
+      expect(await count("cmd=no-such-argument&match=search")).toBe(0);
+      expect(await count("mem_rss=1&mem_vms=1&mem_percent=0&cpu_percent=0")).toBeGreaterThan(0);
+      // Every process passes 0, so with combiner=or the name no longer narrows it.
+      expect(await count("mem_percent=0&combiner=or")).toBeGreaterThan(await count("mem_percent=0"));
+      expect(await count("mem_rss=100000000")).toBe(0);
+      expect(await count("mem_percent=100")).toBe(0);
+      expect(await count("cpu_percent=100.5")).toBe(0);
+      const refused = await get(`/api/processes?token=${TOKEN}&check=1&mem_rss=lots`).expect(200);
       expect(refused.body).toEqual({
         returncode: 3,
-        stdout: "UNKNOWN: The processes filter username= is not supported; name= and exe= are.",
+        stdout: "UNKNOWN: The processes filter mem_rss= takes a number, not lots.",
       });
+    });
+
+    it("does not take the separators in a process name for its own (Linux)", async () => {
+      if (onWindows || onDarwin) return;
+      // Any user can name a program like this: a path and a second process, if
+      // the server read it with separators the name can hold.
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ncpa-name-"));
+      const name = "a\x1fforged\x1e1\x1froot\x1f0\x1f0\x1f0B\x1f0B\x1f0\x1fghost";
+      const file = path.join(dir, name);
+      fs.copyFileSync("/bin/sleep", file);
+      fs.chmodSync(file, 0o755);
+      const child = spawn(file, ["60"], { stdio: "ignore" });
+      try {
+        await new Promise((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        const res = await get(`/api/processes?token=${TOKEN}`).expect(200);
+        type Row = { pid: number; name: string; exe: string };
+        const rows = res.body.processes as Row[];
+        const mine = rows.filter((p) => p.pid === child.pid);
+        expect(mine).toHaveLength(1);
+        expect(mine[0].name).toBe(name);
+        expect(mine[0].exe).toBe(fs.realpathSync(file));
+        expect(rows.filter((p) => p.name === "ghost")).toEqual([]);
+      } finally {
+        child.kill("SIGKILL");
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("answers valid JSON whatever bytes a process is named with (Linux)", async () => {
+      if (onWindows || onDarwin) return;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ncpa-name-"));
+      // A lone 0xFF is no UTF-8. A path is text here, so the shell makes it.
+      const child = spawn(
+        "/bin/sh",
+        ["-c", 'f="$1/$(printf "bad\\377name")"; cp /bin/sleep "$f"; exec "$f" 60', "sh", dir],
+        { stdio: "ignore" },
+      );
+      const body = async (query: string) => {
+        const res = await get(`/api/processes?token=${TOKEN}${query}`)
+          .buffer(true)
+          .parse((stream, done) => {
+            const chunks: Buffer[] = [];
+            stream.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+            stream.on("end", () => done(null, Buffer.concat(chunks)));
+          })
+          .expect(200);
+        // The decoder refuses invalid bytes, where reading it as text would
+        // replace them.
+        return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(res.body as Buffer));
+      };
+      try {
+        const deadline = Date.now() + 15_000;
+        let stdout = "";
+        while (!stdout.includes("bad\ufffdname") && Date.now() < deadline) {
+          stdout = (await body("&check=1")).stdout;
+        }
+        expect(stdout).toContain(`\n${child.pid}: bad\ufffdname: `);
+        const rows = (await body("")).processes as { pid: number; name: string }[];
+        expect(rows.find((p) => p.pid === child.pid)?.name).toBe("bad\ufffdname");
+      } finally {
+        child.kill("SIGKILL");
+        // Node cannot name the file either.
+        execFileSync("rm", ["-rf", dir]);
+      }
     });
 
     it("answers a child that does not exist like NCPA, in list and in check mode", async () => {
@@ -758,6 +885,9 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
+      if (onWindows) {
+        expect(iniValue(nscp.settingsFile, "/settings/system/windows", "process cpu")).toBe("true");
+      }
       expect(
         storedHashMatches(iniValue(nscp.settingsFile, "/settings/NCPA/server", "token"), TOKEN),
       ).toBe(true);

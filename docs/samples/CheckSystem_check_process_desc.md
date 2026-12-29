@@ -5,6 +5,24 @@ agents: `rss` is a straight alias for `working_set` (same bytes and human
 value), and `state` accepts `running` as a synonym for `started` (the rendered
 value stays `started`), so the same expressions work on both platforms.
 
+#### Share of the machine (`memory_pct`, `cpu_pct`)
+
+`memory_pct` is a process's resident memory as a percentage of the installed
+memory, and `cpu_pct` its CPU use over the last second as a percentage of
+every core. Both have two decimals, so a small process on a large machine does
+not read as 0, and both can be used in thresholds:
+
+```
+check_process process=* delta=true "warn=memory_pct > 10 or cpu_pct > 50" "detail-syntax=%(exe) mem=%(memory_pct)% cpu=%(cpu_pct)%"
+```
+
+`cpu_pct` is only measured with `delta=true` and is `unknown` without it. On
+Linux and macOS the check then waits a second to measure; a process that
+started within that second is listed too, with the CPU time it has used since.
+On Windows the value comes from the collector (see below), and is `unknown`
+for a process that the collector has not sampled yet, for a second or two after
+the process or the agent started.
+
 #### `command_line` may carry secrets
 
 The `command_line` keyword returns each process's full command line, read with
@@ -62,7 +80,8 @@ what `ps` reads) and the executable path from libproc. `pid`, `ppid`, `uid`,
 `username`, `creation`, `elapsed`, `filename` and `exe` are readable for every
 process.
 The memory, fault and CPU counters (`virtual`, `working_set`, `rss`,
-`page_faults`, `user`, `kernel`, `time`) and `command_line` are not: macOS
+`memory_pct`, `page_faults`, `user`, `kernel`, `time`, `cpu_pct`) and
+`command_line` are not: macOS
 gives them only to the process's owner and to root, and the agent runs as the
 unprivileged `_nsclient` account. For other users' processes those keywords
 render `unknown`, never satisfy a threshold and emit no performance data, and
@@ -98,11 +117,11 @@ instead: they are listed and their `state` is `started` as usual, and the
 | Keywords | For a `limited` process |
 |----------|-------------------------|
 | `exe`, `filename`, `pid`, `state`, `started`, `thread_count` | always read |
-| `kernel`, `user`, `time` (also with `delta=true`), `creation` | read |
+| `kernel`, `user`, `time` (also with `delta=true`), `cpu_pct`, `creation` | read |
 | `handles` | read |
 | `gdi_handles`, `user_handles` | tried: Microsoft does not document whether the limited right is enough, so they read `unknown` where Windows refuses |
 | `username`, `uid` (with `resolve-owner=true`) | read when Windows hands out the process token; empty for some protected processes |
-| `virtual`, `peak_virtual`, `working_set`, `rss`, `peak_working_set`, `working_set_pct`, `page_fault`, `pagefile`, `peak_pagefile`, `pagefile_pct` | tried: read where the Windows version allows the memory query through the limited right, `unknown` where it does not |
+| `virtual`, `peak_virtual`, `working_set`, `rss`, `peak_working_set`, `working_set_pct`, `memory_pct`, `page_fault`, `pagefile`, `peak_pagefile`, `pagefile_pct` | tried: read where the Windows version allows the memory query through the limited right, `unknown` where it does not |
 | `command_line` | always empty: it is read out of the process's memory, which the limited right does not allow |
 
 A counter that could not be read renders `unknown`, never satisfies a

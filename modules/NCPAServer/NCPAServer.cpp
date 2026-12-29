@@ -50,6 +50,7 @@ const char *const kUsersModule = "CheckSecurity";
 // check_drivesize, which answers disk.
 const char *const kDiskModule = "CheckDisk";
 #ifdef WIN32
+const char *const kSystemPath = "/settings/system/windows";
 const char *const kSystemFactsPath = "/settings/system/windows/facts";
 #else
 const char *const kSystemFactsPath = "/settings/system/unix/facts";
@@ -577,6 +578,12 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
   s.set(kSystemFactsPath, "os", "true");
   result << "Enabled " << modules << ", and the 'os' facts under " << kSystemFactsPath
          << ": the NCPA cpu, memory, disk, interface, services, processes, system and user nodes are answered from them." << std::endl;
+#ifdef WIN32
+  // The processes' CPU use is the collector's there, and it samples it only
+  // when told to. Off Windows the check measures it itself.
+  s.set(kSystemPath, "process cpu", "true");
+  result << "Enabled 'process cpu' under " << kSystemPath << ": the processes node shows each process' CPU use." << std::endl;
+#endif
   if (vm.count("token")) {
     std::string how, error;
     if (!stage_token(s, "token", token, how, error, &web_password)) {

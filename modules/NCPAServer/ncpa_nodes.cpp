@@ -32,12 +32,25 @@ const char *const kRowSeparator = ",";
 const char kField = '\x1f';
 const char *const kRecordSeparator = "\x1e";
 
-std::string record(const std::vector<std::string> &keywords) {
+std::string record(const std::vector<std::string> &keywords, const std::string &separator = std::string(1, kField)) {
   std::string out;
   for (const std::string &k : keywords) {
-    if (!out.empty()) out += kField;
+    if (!out.empty()) out += separator;
     out += "%(" + k + ")";
   }
+  return out;
+}
+
+// `separator`, made unguessable with `token` when there is one.
+std::string with_token(const std::string &separator, const std::string &token) { return token.empty() ? separator : separator + token + separator; }
+
+std::vector<std::string> split_at(const std::string &text, const std::string &separator) {
+  std::vector<std::string> out;
+  std::string::size_type begin = 0;
+  for (std::string::size_type end; (end = text.find(separator, begin)) != std::string::npos; begin = end + separator.size()) {
+    out.push_back(text.substr(begin, end - begin));
+  }
+  out.push_back(text.substr(begin));
   return out;
 }
 
@@ -46,10 +59,12 @@ std::string record(const std::vector<std::string> &keywords) {
 // than `fields` is left out - unless `rest_in_last` and it has more, when the
 // last field (a command line) takes the rest of the row, separators and all.
 // A separator inside a value can also split one row in two, so the list may
-// have more rows than `count`, but never fewer.
+// have more rows than `count`, but never fewer. `token` is the one the
+// separators of the query were made with.
 bool split_records(const std::string &message, const std::size_t fields, std::vector<std::vector<std::string> > &out, const bool rest_in_last = false,
-                   std::size_t *total = nullptr) {
+                   std::size_t *total = nullptr, const std::string &token = std::string()) {
   out.clear();
+  const std::string field = with_token(std::string(1, kField), token);
   const std::string::size_type colon = message.find(':');
   if (colon == std::string::npos) return false;
   unsigned long long count = 0;
@@ -57,12 +72,11 @@ bool split_records(const std::string &message, const std::size_t fields, std::ve
   if (total != nullptr) *total = static_cast<std::size_t>(count);
   const std::string list = message.substr(colon + 1);
   std::vector<std::string> rows;
-  if (!list.empty()) boost::algorithm::split(rows, list, boost::algorithm::is_any_of(kRecordSeparator));
+  if (!list.empty()) rows = split_at(list, with_token(kRecordSeparator, token));
   for (const std::string &row : rows) {
-    std::vector<std::string> f;
-    boost::algorithm::split(f, row, [](const char c) { return c == kField; });
+    std::vector<std::string> f = split_at(row, field);
     if (rest_in_last && f.size() > fields) {
-      for (std::size_t i = fields; i < f.size(); ++i) f[fields - 1] += kField + f[i];
+      for (std::size_t i = fields; i < f.size(); ++i) f[fields - 1] += field + f[i];
       f.resize(fields);
     }
     if (f.size() == fields) out.push_back(f);
@@ -77,6 +91,24 @@ bool quoted(const std::string &v, std::string &out) {
   return true;
 }
 
+// A number as Python's str() writes a float rounded to two decimals ("0.0",
+// "0.21", "12.5"): NCPA prints some values with %s.
+std::string python_float(const double v) {
+  std::string out = str::no_locale::fixed(v, 2);
+  if (out.back() == '0') out.pop_back();
+  return out;
+}
+
+// Text for a check line: a | would start the perfdata, and a control
+// character could start a line of its own. Any user names their processes.
+std::string line_text(std::string text) {
+  for (char &c : text) {
+    if (c == '|') c = '/';
+    if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+  }
+  return text;
+}
+
 // The `values` of request parameter `key`, in order.
 std::vector<std::string> param_values(const request_params &params, const std::string &key) {
   std::vector<std::string> out;
@@ -89,6 +121,20 @@ std::vector<std::string> param_values(const request_params &params, const std::s
 std::string param_value(const request_params &params, const std::string &key) {
   const std::vector<std::string> v = param_values(params, key);
   return v.empty() ? std::string() : v.front();
+}
+
+// NCPA reads a parameter as true for any of these.
+bool param_true(const request_params &params, const std::string &key) {
+  const std::string v = boost::algorithm::to_lower_copy(boost::algorithm::trim_copy(param_value(params, key)));
+  return v == "yes" || v == "true" || v == "t" || v == "on" || v == "1";
+}
+
+// The number a request gives for `key`: false when it is no number, `given`
+// false when it is not in the request (or empty, which NCPA ignores).
+bool param_number(const request_params &params, const std::string &key, bool &given, double &out) {
+  const std::string text = boost::algorithm::trim_copy(param_value(params, key));
+  given = !text.empty();
+  return !given || (str::no_locale::parse_double(text, out) && std::isfinite(out));
 }
 
 // `keyword` matched against each of `values` the way NCPA's `match` asks:
@@ -511,20 +557,9 @@ query source_query(const std::string &source, const bound_check *check, const st
       records({"name", "active", "sub_state"});
     }
   } else if (source == "process") {
-    q.command = "check_process";
-    q.arguments.push_back(filter);
-    thresholds();
-    if (os == platform::windows) {
-      // psutil lists the System Idle Process (pid 0), which check_process
-      // leaves out unless asked.
-      q.arguments.push_back("scan-idle=true");
-      records({"exe", "pid", "filename"});
-    } else {
-      // The owner's name is looked up only when asked for, as the lookup can
-      // be slow. A check counts the processes and shows no owner.
-      if (!bound) q.arguments.push_back("resolve-owner=true");
-      records({"exe", "pid", "filename", "username", "command_line"});
-    }
+    process_scope scope;
+    scope.details = !bound;
+    return process_query(check, select, scope, os);
   } else if (source == "user") {
     q.command = "check_users";
     thresholds();
@@ -535,6 +570,48 @@ query source_query(const std::string &source, const bound_check *check, const st
     q.arguments.push_back("empty-syntax=0:");
     q.arguments.push_back("empty-state=ignored");
   }
+  return q;
+}
+
+namespace {
+// psutil's vms: the address space, but on Windows the memory committed. The
+// address space there counts what a process only reserved, often terabytes.
+const char *vms_keyword(const platform os) { return os == platform::windows ? "pagefile" : "virtual"; }
+
+// What check_process is asked for per process. The free text comes last: a
+// command line, and off Windows a file name too, can hold the separators.
+std::vector<std::string> process_keywords(const platform os, const bool details) {
+  std::vector<std::string> out = {"pid", "username", "cpu_pct", "memory_pct", vms_keyword(os), "rss"};
+  // psutil names an owner without an account by its uid.
+  if (os != platform::windows) out.push_back("uid");
+  out.push_back("exe");
+  if (details) {
+    out.push_back("filename");
+    out.push_back("command_line");
+  }
+  return out;
+}
+}  // namespace
+
+query process_query(const bound_check *check, const std::string &select, const process_scope &scope, const platform os) {
+  const bool bound = check != nullptr && check->source == "process";
+  query q;
+  q.command = "check_process";
+  q.arguments.push_back("filter=" + (select.empty() ? std::string("none") : select));
+  q.arguments.push_back("warning=" + (bound ? check->warning : std::string("none")));
+  q.arguments.push_back("critical=" + (bound ? check->critical : std::string("none")));
+  // psutil lists the System Idle Process (pid 0), which check_process leaves
+  // out unless asked.
+  if (os == platform::windows) q.arguments.push_back("scan-idle=true");
+  if (scope.owner) q.arguments.push_back("resolve-owner=true");
+  if (scope.cpu) q.arguments.push_back("delta=true");
+  q.arguments.push_back("top-syntax=%(count):%(list)");
+  q.arguments.push_back("detail-syntax=" + record(process_keywords(os, scope.details), with_token(std::string(1, kField), scope.token)));
+  q.arguments.push_back("list-separator=" + with_token(kRecordSeparator, scope.token));
+  q.arguments.push_back("empty-syntax=0:");
+  q.arguments.push_back("empty-state=ignored");
+  q.arguments.push_back("byte-unit=B");
+  q.arguments.push_back("decimals=0");
   return q;
 }
 
@@ -904,7 +981,7 @@ class services_node : public node {
 };
 
 // processes: a walk is the processes the request selects; a check counts
-// them, judged by check_process.
+// them, judged by check_process, and lists them below its line.
 class processes_node : public node {
  public:
   processes_node(std::vector<process_row> rows, const request_params &params, const platform os, const long long count)
@@ -912,24 +989,43 @@ class processes_node : public node {
     title_ = "Process count";
     const std::vector<std::string> exes = param_values(params, "exe"), names = param_values(params, "name");
     const std::string combiner = param_value(params, "combiner") == "or" ? "or" : "and";
-    if (!exes.empty() || !names.empty()) {
-      title_ += " for";
-      if (!exes.empty()) title_ += " exes named " + boost::algorithm::join(exes, ",") + (names.empty() ? "" : " " + combiner);
-      if (!names.empty()) title_ += " processes named " + boost::algorithm::join(names, ",");
-    }
+    // NCPA's title names these filters and not username=, cmd=, mem_rss= or
+    // mem_vms=, nor a percentage of 0.
+    std::vector<std::string> parts;
+    if (!exes.empty()) parts.push_back(" exes named " + boost::algorithm::join(exes, ","));
+    if (!names.empty()) parts.push_back(" processes named " + boost::algorithm::join(names, ","));
+    const auto percent = [&params, &parts](const std::string &key, const std::string &text) {
+      bool given = false;
+      double v = 0;
+      if (param_number(params, key, given, v) && given && v != 0) parts.push_back(" " + text + " greater than " + str::no_locale::fixed(v, 2) + " %");
+    };
+    percent("cpu_percent", "CPU usage");
+    percent("mem_percent", "Memory Usage");
+    if (!parts.empty()) title_ += " for" + boost::algorithm::join(parts, " " + combiner);
+    short_output_ = param_true(params, "short_output");
   }
 
-  boost::json::value walk_body(const walk_context &) const override {
+  boost::json::value walk_body(const walk_context &ctx) const override {
     boost::json::array out;
+    const auto pair = [](const value &v, const std::string &unit) {
+      return boost::json::array{v.is_integer ? boost::json::value(static_cast<std::int64_t>(v.number)) : boost::json::value(v.number), unit};
+    };
     for (const process_row &r : rows_) {
       boost::json::object p;
-      // NCPA's keys, in its order; the ones without a source here (CPU and
-      // memory per process) are left out.
-      if (os_ != platform::windows) p["username"] = r.username;
+      // NCPA's keys, in its order. A value the check could not read is left
+      // out, where NCPA says 0.
+      if (!r.username.empty()) p["username"] = r.username;
+      if (r.mem_percent) p["mem_percent"] = pair(value::from_double(r.mem_percent.value()), "%");
       p["exe"] = exe_of(r);
       p["name"] = r.name;
-      if (os_ != platform::windows) p["cmd"] = r.cmd;
+      if (r.cpu_percent) p["cpu_percent"] = pair(value::from_double(r.cpu_percent.value()), "%");
+      std::string unit;
+      if (r.mem_vms) p["mem_vms"] = pair(scaled(r.mem_vms.value(), ctx, unit), unit);
+      // psutil may not read a protected process's command line on Windows; a
+      // kernel thread has none.
+      p["cmd"] = r.cmd.empty() && os_ == platform::windows ? "Unknown" : r.cmd;
       p["pid"] = r.pid;
+      if (r.mem_rss) p["mem_rss"] = pair(scaled(r.mem_rss.value(), ctx, unit), unit);
       out.push_back(std::move(p));
     }
     return out;
@@ -943,10 +1039,81 @@ class processes_node : public node {
     r.node_name = name();
     // check_process's own count, which its status is judged on: a command
     // line holding the record separator can make rows that are not processes.
-    return render_check(values_type{value::from_int(count_)}, "", opts, r);
+    check_result result = render_check(values_type{value::from_int(count_)}, "", opts, r);
+    if (!rows_.empty() && count_ > 0) add_processes(ctx, result);
+    return result;
   }
 
  private:
+  // A byte count in the request's units, as NCPA's standard_form scales it.
+  static value scaled(const double bytes, const walk_context &ctx, std::string &unit) {
+    values_type v{as_int(bytes)};
+    unit = "B";
+    adjust_scale(v, ctx.opts.units, unit);
+    return v.front();
+  }
+
+  // A sum over the processes; not known when no process has the value.
+  struct total {
+    bool known = false;
+    bool integer = true;
+    double sum = 0;
+    void add(const value &v) {
+      known = true;
+      integer = integer && v.is_integer;
+      sum += v.number;
+    }
+    // As Python's %s and %.2f print it.
+    std::string plain() const { return integer ? std::to_string(static_cast<long long>(sum)) : python_float(sum); }
+    std::string fixed(const std::string &unit) const { return known ? str::no_locale::fixed(sum, 2) + " " + unit : "Unknown"; }
+  };
+
+  // NCPA's long output - a line per process, unless short_output=, and the
+  // totals - and its four more perfdata series. The totals are the sums of the
+  // values shown, each rounded to two decimals first, as NCPA adds them up. A
+  // value the check could not read is Unknown and in no total (NCPA counts
+  // it as 0), and a total nothing is known of has no perfdata.
+  void add_processes(const walk_context &ctx, check_result &result) const {
+    const std::string::size_type bar = result.stdout_text.rfind('|');
+    if (bar == std::string::npos) return;
+    std::string extra = short_output_ ? "\nShort output enabled, skipping process details.\n"
+                                      : "\nProcesses Matched\nPID: Name: Username: Exe: Memory: CPU\n-----------------------------------\n";
+    total cpu, memory, vms, rss;
+    std::string unit = "B";
+    for (const process_row &r : rows_) {
+      total row_cpu, row_vms, row_rss;
+      std::string row_memory = "Unknown";
+      if (r.mem_percent) {
+        const value v = value::from_double(r.mem_percent.value());
+        memory.add(v);
+        row_memory = python_float(v.number) + " %";
+      }
+      const auto add = [](const value &v, total &row, total &all) {
+        row.add(v);
+        all.add(v);
+      };
+      if (r.cpu_percent) add(value::from_double(r.cpu_percent.value()), row_cpu, cpu);
+      if (r.mem_vms) add(scaled(r.mem_vms.value(), ctx, unit), row_vms, vms);
+      if (r.mem_rss) add(scaled(r.mem_rss.value(), ctx, unit), row_rss, rss);
+      if (short_output_) continue;
+      extra += std::to_string(r.pid) + ": " + line_text(r.name) + ": " + line_text(r.username) + ": " + row_memory + " (VMS " + row_vms.fixed(unit) + ", RSS " +
+               row_rss.fixed(unit) + "): " + row_cpu.fixed("%") + "\n";
+    }
+    extra += "\nTotal Memory: " + memory.fixed("%") + " (VMS " + vms.fixed(unit) + ", RSS " + rss.fixed(unit) + ")\n";
+    extra += "Total CPU: " + cpu.fixed("%") + "\n";
+    std::string perfdata;
+    const auto series = [&perfdata](const std::string &label, const total &t, const std::string &uom) {
+      if (t.known) perfdata += " '" + label + "'=" + t.plain() + uom + ";;;";
+    };
+    series("cpu", cpu, "%");
+    series("memory", memory, "%");
+    series("memory_vms", vms, unit);
+    series("memory_rss", rss, unit);
+    // NCPA cuts the line at its last | and puts the list in between, which is
+    // where the two spaces before the perfdata come from.
+    result.stdout_text = result.stdout_text.substr(0, bar) + extra + " | " + result.stdout_text.substr(bar + 1) + perfdata;
+  }
+
   // psutil's exe() is the path; NCPA says "Unknown" when the agent may not
   // read it (another user's process whose argv[0] is no path).
   std::string exe_of(const process_row &r) const {
@@ -957,6 +1124,7 @@ class processes_node : public node {
   platform os_;
   long long count_;
   std::string title_;
+  bool short_output_ = false;
 };
 
 }  // namespace
@@ -965,52 +1133,94 @@ node_ptr build_services(const service_states &services, const request_params &pa
   return std::make_shared<services_node>(services, params, status);
 }
 
-bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os, std::size_t *count) {
-  const std::size_t fields = os == platform::windows ? 3 : 5;
+bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os, std::size_t *count, const process_scope &scope) {
+  const std::vector<std::string> keywords = process_keywords(os, scope.details);
   std::vector<std::vector<std::string> > records;
-  // The command line is the last field, and the one that can hold anything.
-  if (!split_records(message, fields, records, true, count)) return false;
+  if (!split_records(message, keywords.size(), records, true, count, scope.token)) return false;
+  const auto percent = [](const std::string &text, boost::optional<double> &out) {
+    double v = 0;
+    if (str::no_locale::parse_double(text, v)) out = v;
+  };
+  const auto size = [](const std::string &text, boost::optional<double> &out) {
+    double v = 0;
+    if (parse_number(text, v, 'B')) out = v;
+  };
   rows.clear();
   for (const auto &f : records) {
     process_row r;
-    r.name = f[0];
     double pid = 0;
-    if (!parse_number(f[1], pid)) continue;
+    if (!parse_number(f[0], pid)) continue;
     r.pid = static_cast<long long>(pid);
-    r.exe = f[2];
-    if (fields == 5) {
-      r.username = f[3];
-      r.cmd = f[4];
+    r.username = f[1];
+    percent(f[2], r.cpu_percent);
+    percent(f[3], r.mem_percent);
+    size(f[4], r.mem_vms);
+    size(f[5], r.mem_rss);
+    std::size_t next = 6;
+    if (os != platform::windows) {
+      const std::string &uid = f[next++];
+      if (r.username.empty() && uid != "-1") r.username = uid;
+    }
+    if (r.username.empty()) r.username = "Unknown";
+    r.name = f[next++];
+    if (scope.details) {
+      r.exe = f[next++];
+      r.cmd = f[next];
     }
     rows.push_back(r);
   }
   return true;
 }
 
-bool process_selection(const request_params &params, std::string &select, std::string &error) {
+bool process_selection(const request_params &params, std::string &select, std::string &error, const std::string &units, const platform os) {
   select.clear();
-  static const char *const unsupported[] = {"username", "cmd", "cpu_percent", "mem_percent", "mem_rss", "mem_vms"};
-  for (const char *k : unsupported) {
-    if (!param_values(params, k).empty()) {
-      error = std::string("UNKNOWN: The processes filter ") + k + "= is not supported; name= and exe= are.";
-      return false;
-    }
-  }
   const std::string match = param_value(params, "match");
   std::vector<std::string> terms;
   std::string term;
   // name is the short name (psutil's name(), check_process's exe), exe the
   // full path (psutil's exe(), check_process's filename).
-  const std::vector<std::string> exes = param_values(params, "exe"), names = param_values(params, "name");
-  if (!exes.empty()) {
-    if (!match_expression("filename", exes, match, term, error)) return false;
+  static const char *const texts[][2] = {{"exe", "filename"}, {"username", "username"}, {"name", "exe"}, {"cmd", "command_line"}};
+  for (const auto &t : texts) {
+    const std::vector<std::string> values = param_values(params, t[0]);
+    if (values.empty()) continue;
+    if (!match_expression(t[1], values, match, term, error)) return false;
+    if (os != platform::windows && match.empty() && std::string(t[0]) == "username") {
+      // An owner without an account goes by the uid.
+      for (const std::string &v : values) {
+        if (!v.empty() && v.size() < 11 && boost::algorithm::all(v, boost::algorithm::is_digit())) term += " or (username = '' and uid = " + v + ")";
+      }
+      term = "(" + term + ")";
+    }
     terms.push_back(term);
   }
-  if (!names.empty()) {
-    if (!match_expression("exe", names, match, term, error)) return false;
-    terms.push_back(term);
+  // The least a process has to use. A value the check could not read is never
+  // enough - except for 0, which every process passes: NCPA has 0 for what it
+  // could not read.
+  const bool either = param_value(params, "combiner") == "or";
+  bool everything = false;
+  double factor = 1.0;
+  std::string prefix;
+  byte_scale(units, factor, prefix);
+  const struct {
+    const char *key;
+    const char *keyword;
+    bool bytes;
+  } numbers[] = {{"cpu_percent", "cpu_pct", false}, {"mem_percent", "memory_pct", false}, {"mem_rss", "rss", true}, {"mem_vms", vms_keyword(os), true}};
+  for (const auto &n : numbers) {
+    bool given = false;
+    double v = 0;
+    if (!param_number(params, n.key, given, v)) {
+      error = std::string("UNKNOWN: The processes filter ") + n.key + "= takes a number, not " + param_value(params, n.key) + ".";
+      return false;
+    }
+    if (!given) continue;
+    if (v <= 0) {
+      if (either) everything = true;
+      continue;
+    }
+    terms.push_back(std::string(n.keyword) + " >= " + (n.bytes ? sh::detail::render_number(std::round(v * factor)) : sh::detail::render_number(v)));
   }
-  select = boost::algorithm::join(terms, param_value(params, "combiner") == "or" ? " or " : " and ");
+  if (!everything) select = boost::algorithm::join(terms, either ? " or " : " and ");
   return true;
 }
 
@@ -1206,17 +1416,45 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
   }
   if (name == "processes") {
     std::string select;
-    if (!process_selection(src.params, select, error)) {
+    if (!process_selection(src.params, select, error, src.units, src.os_platform)) {
       if (error.compare(0, 9, "UNKNOWN: ") == 0) error.erase(0, 9);
       status = 3;
       return std::make_shared<parent_node>("processes");
     }
+    const bool bound = check != nullptr && check->source == "process";
+    // What process_selection() made a term of: not a cpu_percent=0.
+    bool cpu_given = false;
+    double least_cpu = 0;
+    const bool cpu_filter = !select.empty() && param_number(src.params, "cpu_percent", cpu_given, least_cpu) && cpu_given && least_cpu > 0;
+    process_scope scope;
+    // The check lists no paths and no command lines, so what a command line
+    // holds cannot reach it.
+    scope.details = !bound;
+    scope.owner = !param_values(src.params, "username").empty() || (bound ? !param_true(src.params, "short_output") : src.process_owner);
+    scope.cpu = src.process_cpu || cpu_filter;
+    scope.token = src.separator_token;
     std::string message;
-    const int code = src.run(source_query("process", check, select, src.os_platform), message);
-    if (check != nullptr && check->source == "process") status = code;
     std::vector<process_row> rows;
     std::size_t count = 0;
-    if (parse_processes(message, rows, src.os_platform, &count)) return build_processes(rows, src.params, src.os_platform, static_cast<long long>(count));
+    int code = src.run(process_query(check, select, scope, src.os_platform), message);
+    bool parsed = parse_processes(message, rows, src.os_platform, &count, scope);
+    if (!parsed && src.os_platform == platform::windows && scope.cpu && !cpu_filter) {
+      // CheckSystem on Windows only knows the CPU use while its collector
+      // samples it (`process cpu`), and refuses delta=true otherwise. The
+      // rest of the answer does not depend on it. A request that filters on
+      // it does, and gets the check's message.
+      scope.cpu = false;
+      // Its answer stands also when it fails: the refusal comes before
+      // check_process looks at the rest, so only this one names what is wrong.
+      message.clear();
+      code = src.run(process_query(check, select, scope, src.os_platform), message);
+      parsed = parse_processes(message, rows, src.os_platform, &count, scope);
+    }
+    if (bound) status = code;
+    if (!scope.owner) {
+      for (process_row &r : rows) r.username.clear();
+    }
+    if (parsed) return build_processes(rows, src.params, src.os_platform, static_cast<long long>(count));
     failed("process", message);
     return std::make_shared<parent_node>("processes");
   }
@@ -1238,12 +1476,15 @@ const std::vector<std::string> &root_section_names() {
 
 node_ptr build_root(const tree_sources &src) {
   const auto root = std::make_shared<parent_node>("root");
+  tree_sources quick = src;
+  quick.process_cpu = false;
+  if (src.os_platform == platform::windows) quick.process_owner = false;
   // The controller adds plugins.
   for (const std::string &name : root_section_names()) {
     if (name == "plugins") continue;
     int status = 0;
     std::string error;
-    root->add(build_section(name, src, nullptr, status, error));
+    root->add(build_section(name, quick, nullptr, status, error));
   }
   return root;
 }
