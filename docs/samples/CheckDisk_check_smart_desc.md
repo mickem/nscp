@@ -24,9 +24,10 @@ one of them, with `smart_state=unsupported`.
 Reading SMART needs an elevated agent: the Windows service (LocalSystem) has
 that by default. On Linux the ATA path needs `CAP_SYS_RAWIO` and the NVMe path
 `CAP_SYS_ADMIN`, which in practice means running the agent as root.
-On macOS the agent asks the drive's own driver, which decides who may; whether
-the service account (`_nsclient`) is allowed has not been established. If it is
-refused, the drive is `denied` and the check `UNKNOWN`, as described next.
+On macOS the agent asks the drive's own driver, which decides who may. An
+NVMe drive needs no privilege: the service account (`_nsclient`) can read it.
+For a SATA drive that has not been established. If a read is refused, the
+drive is `denied` and the check `UNKNOWN`, as described next.
 
 #### Drives that cannot be read
 
