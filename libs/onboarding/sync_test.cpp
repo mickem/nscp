@@ -47,8 +47,7 @@ pkey_ptr generate_ed25519() {
   return pkey_ptr(key);
 }
 
-// A key of the wrong algorithm, for the "not an Ed25519 key" cases. Built the
-// portable way so it also works against OpenSSL 1.1.1.
+// A key of the wrong algorithm, for the "not an Ed25519 key" cases.
 pkey_ptr generate_rsa() {
   EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
   EVP_PKEY *key = nullptr;

@@ -156,11 +156,7 @@ bool onboarding::same_public_key(const std::string &left_pem, const std::string 
   // truncated PEM, a placeholder. Nothing to compare but the text, which the
   // equality above already answered.
   if (!left || !right) return false;
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
   return EVP_PKEY_eq(left.get(), right.get()) == 1;
-#else
-  return EVP_PKEY_cmp(left.get(), right.get()) == 1;
-#endif
 }
 
 bool onboarding::verify_bundle(const std::string &pub_pem, const std::string &bytes, const bundle_descriptor &descriptor,
