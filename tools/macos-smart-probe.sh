@@ -30,11 +30,28 @@ if [ "$(uname -s)" != "Darwin" ]; then
   echo "This runs on macOS only." >&2
   exit 1
 fi
-if ! xcode-select -p > /dev/null 2>&1 || ! command -v clang++ > /dev/null 2>&1; then
-  echo "Apple's command line tools are needed for the compiler. Starting their installer;"
-  echo "follow the dialog, and run this script again when it has finished."
-  xcode-select --install
-  exit 1
+# The compiler has to start, not merely be there: an Xcode older than this
+# macOS is still selected after an upgrade and dies on a library that is gone.
+# Apple's standalone command line tools are used instead when they are
+# installed, for this run only (DEVELOPER_DIR), and asked for when not.
+CLT="/Library/Developer/CommandLineTools"
+if ! clang++ --version > /dev/null 2>&1; then
+  if [ -x "${CLT}/usr/bin/clang++" ] && DEVELOPER_DIR="$CLT" clang++ --version > /dev/null 2>&1; then
+    echo "The selected Xcode does not run on this macOS; using ${CLT} instead."
+    export DEVELOPER_DIR="$CLT"
+  else
+    echo "No working compiler: Apple's command line tools are needed."
+    if [ -d /Applications/Xcode.app ]; then
+      echo "(The Xcode in /Applications is too old for this macOS and is left alone.)"
+    fi
+    echo "Starting their installer; follow the dialog, and run this script again when"
+    echo "it has finished. If no dialog appears, download \"Command Line Tools for Xcode\""
+    echo "for this macOS version from https://developer.apple.com/download/all/ instead."
+    # With a broken Xcode selected the installer only offers itself once the
+    # selection is cleared, which needs root; try without first.
+    xcode-select --install 2>&1 || true
+    exit 1
+  fi
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/nscp-smart-probe.XXXXXX")" || exit 1
