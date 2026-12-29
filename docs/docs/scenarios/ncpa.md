@@ -113,8 +113,10 @@ Switch the service definitions to the new token, then make it the main one with 
 A [REST API user that logs in with the token](#a-rest-api-user-that-logs-in-with-the-token) follows that last command
 by itself: every web user whose stored password is the token being replaced gets the new one, and the command names
 them, so the old token stops opening the REST API as well. `nscp ncpa install --token <token>` does the same. A web
-user has one password, so it follows the main token only. `--web-user <name>` makes an existing user follow the token
-when its password is something else, for example after the two were changed apart by hand.
+user has one password, so it follows the main token only. `--web-user <name>` makes a user follow the token when its
+password is something else, for example after the two were changed apart by hand. It takes only a user that
+`install --web-user` added, one whose role carries its own name: never `admin`, a built-in name or a user with
+another role, whose account the token would otherwise open.
 
 ### A REST API User That Logs In with the Token
 
@@ -152,8 +154,8 @@ level only. Re-run the install with or without `--web-allow-changes` to change t
 
 The name is the user's and its role's alone. The install refuses a name WEBServer uses itself (`admin`, `anonymous`
 and the built-in roles `legacy`, `full`, `client`, `monitoring`, `restricted` and `metrics`), a web user that already
-exists with another role, and a role that already exists without such a user, so it never replaces a password or
-grants it did not write. `--token` cannot be empty.
+exists with another role or with a password that is not the NCPA token, and a role that already exists without such
+a user, so it never replaces a password or grants it did not write. `--token` cannot be empty.
 
 #### Setting it up by hand
 

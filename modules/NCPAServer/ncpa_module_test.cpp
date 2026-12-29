@@ -494,8 +494,45 @@ TEST_F(NcpaModule, AWebUserNameAlreadyTakenIsRefused) {
   EXPECT_TRUE(core().updated_settings().empty());
 }
 
-// The pair this command wrote - a user whose role has its own name - is its
-// own to update, which is how the level is changed.
+// A role of the user's own name is not proof that this command wrote the
+// pair: a hand-made one has a password and grants of its own.
+TEST_F(NcpaModule, AHandMadeWebUserWithARoleOfItsOwnNameIsRefused) {
+  const char *const kBackup = "/settings/WEB/server/users/backup";
+  core().set_setting(kRoot, "token", kHashed);
+  core().set_setting(kBackup, "role", "backup");
+  core().set_setting(kBackup, "password", std::string(kHashed) + "00");
+  core().set_setting(kRoles, "backup", "public,login.get,scripts.*");
+  ASSERT_TRUE(load());
+
+  for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{
+           {"install", "--web-user", "backup"},
+           {"install", "--token", "s3cret", "--web-user", "backup"},
+       }) {
+    const PB::Commands::ExecuteResponseMessage::Response r = cli(args);
+    EXPECT_NE(r.result(), PB::Common::ResultCode::OK) << args[1];
+    EXPECT_NE(r.message().find("backup"), std::string::npos) << r.message();
+  }
+  EXPECT_TRUE(core().updated_settings().empty());
+}
+
+// `token --web-user` replaces a password, so it is held to the users
+// `install --web-user` adds: never the administrator or a user with another role.
+TEST_F(NcpaModule, TheTokenIsNotMadeThePasswordOfAnyOtherWebUser) {
+  core().set_setting("/settings/WEB/server/users/admin", "role", "full");
+  core().set_setting("/settings/WEB/server/users/admin", "password", kHashed);
+  core().set_setting("/settings/WEB/server/users/operator", "role", "full");
+  core().set_setting("/settings/WEB/server/users/operator", "password", kHashed);
+  ASSERT_TRUE(load());
+
+  for (const char *name : {"admin", "operator", "full"}) {
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"token", "--set", "n3w", "--web-user", name});
+    EXPECT_NE(r.result(), PB::Common::ResultCode::OK) << name;
+  }
+  EXPECT_TRUE(core().updated_settings().empty());
+}
+
+// The pair this command wrote - a user whose role has its own name and whose
+// password is the token - is its own to update, which is how the level is changed.
 TEST_F(NcpaModule, InstallingTheSameWebUserAgainUpdatesIt) {
   core().set_setting(kRoot, "token", kHashed);
   core().set_setting(kXiUser, "role", "nagiosxi");

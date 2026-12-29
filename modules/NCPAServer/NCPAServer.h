@@ -52,10 +52,16 @@ class NCPAServer : public nscapi::impl::simple_plugin {
   std::string read_setting(const std::string &path, const std::string &key);
   // Whether /settings/WEB/server/users/<name> holds a user.
   bool web_user_exists(const std::string &name);
-  // Whether `--web-user <name>` may write its user and role: false, with
-  // `error` set, when the name is one WEBServer uses itself or already
-  // belongs to a user or role this command did not write.
-  bool web_user_available(const std::string &name, std::string &error);
+  // Whether `install --web-user <name>` may write its user and role: false,
+  // with `error` set, when the name is one WEBServer uses itself or already
+  // belongs to a user or role this command did not write. An existing user is
+  // this command's when its role carries its own name and its password is
+  // `token`, the token as configured now.
+  bool web_user_available(const std::string &name, const std::string &token, std::string &error);
+  // Whether `token --web-user <name>` may replace that user's password: false,
+  // with `error` set, unless it exists, is not a name WEBServer uses itself
+  // and has the role of its own name that `install --web-user` gives it.
+  bool web_user_is_token_user(const std::string &name, std::string &error);
   // The web users whose stored password is this very value, which is how the
   // ones that log in with the token are told apart.
   std::vector<std::string> web_users_with_password(const std::string &password);

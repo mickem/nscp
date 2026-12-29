@@ -424,18 +424,46 @@ bool NCPAServer::web_user_exists(const std::string &name) {
   return !read_setting(kWebUsersPath + name, "role").empty() || !read_setting(kWebUsersPath + name, "password").empty();
 }
 
-bool NCPAServer::web_user_available(const std::string &name, std::string &error) {
+bool NCPAServer::web_user_is_token_user(const std::string &name, std::string &error) {
+  if (reserved_web_name(name)) {
+    error = "--web-user: '" + name + "' is a name WEBServer uses itself (its administrator or a built-in role). Pick another, such as 'nagiosxi'.";
+    return false;
+  }
+  if (!web_user_exists(name)) {
+    error = "--web-user: there is no web user '" + name + "'. Add it with `nscp ncpa install --web-user " + name + "`.";
+    return false;
+  }
+  // The pair `install --web-user` writes is a user whose role carries its own
+  // name. Anyone else's password - a `full` user's above all - is not the
+  // token's to replace.
+  const std::string role = read_setting(kWebUsersPath + name, "role");
+  if (role != name) {
+    error = "--web-user: the web user '" + name + "' has the role '" + role +
+            "', so it is not one `nscp ncpa install --web-user` added. Its password is not replaced.";
+    return false;
+  }
+  return true;
+}
+
+bool NCPAServer::web_user_available(const std::string &name, const std::string &token, std::string &error) {
   if (reserved_web_name(name)) {
     error = "--web-user: '" + name + "' is a name WEBServer uses itself (its administrator or a built-in role). Pick another, such as 'nagiosxi'.";
     return false;
   }
   if (web_user_exists(name)) {
     // Ours to update only when it is the pair this command writes: a user
-    // whose role carries its own name.
+    // whose role carries its own name and whose password is the token. The
+    // name alone is not proof - a hand-made `backup` user with a `backup`
+    // role has it too, and a password and grants of its own.
     const std::string role = read_setting(kWebUsersPath + name, "role");
     if (role != name) {
       error = "--web-user: there already is a web user '" + name + "', with the role '" + role +
               "'. Pick another name: that user's password and role are not replaced.";
+      return false;
+    }
+    if (token.empty() || read_setting(kWebUsersPath + name, "password") != token) {
+      error = "--web-user: there already is a web user '" + name +
+              "' whose password is not the NCPA token. Pick another name: that user's password and role are not replaced.";
       return false;
     }
     return true;
@@ -513,14 +541,14 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
     pf::set_response_bad(*response, "--web-user: use letters, digits, '-', '_' and '.' (at most 64).");
     return true;
   }
+  const std::string old_token = configured_token();
   if (!web_user.empty()) {
     std::string error;
-    if (!web_user_available(web_user, error)) {
+    if (!web_user_available(web_user, old_token, error)) {
       pf::set_response_bad(*response, error);
       return true;
     }
   }
-  const std::string old_token = configured_token();
   std::string web_password;
   if (!web_user.empty() && !vm.count("token")) {
     web_password = old_token;
@@ -647,11 +675,16 @@ bool NCPAServer::cli_token(const PB::Commands::ExecuteRequestMessage::Request &r
     pf::set_response_bad(*response, "--web-user: use letters, digits, '-', '_' and '.' (at most 64).");
     return true;
   }
-  if (!web_user.empty() && !web_user_exists(web_user)) {
-    // Writing the password anyway would create a user without a role and
-    // report it as done, while the real one kept the old token.
-    pf::set_response_bad(*response, "--web-user: there is no web user '" + web_user + "'. Add it with `nscp ncpa install --web-user " + web_user + "`.");
-    return true;
+  if (!web_user.empty()) {
+    // Writing the password of a user that is not there would create one
+    // without a role and report it as done; writing that of any other user
+    // would hand its account - the administrator's included - to whoever
+    // holds the token.
+    std::string error;
+    if (!web_user_is_token_user(web_user, error)) {
+      pf::set_response_bad(*response, error);
+      return true;
+    }
   }
   const std::string key = backup ? "backup token" : "token";
   // Web users whose password is the token being replaced follow it without
