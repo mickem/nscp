@@ -7769,7 +7769,9 @@ check_process process=* delta=true "warn=memory_pct > 10 or cpu_pct > 50" "detai
 `cpu_pct` is only measured with `delta=true` and is `unknown` without it. On
 Linux and macOS the check then waits a second to measure; a process that
 started within that second is listed too, with the CPU time it has used since.
-On Windows the value comes from the collector (see below).
+On Windows the value comes from the collector (see below), and is `unknown`
+for a process that the collector has not sampled yet, for a second or two after
+the process or the agent started.
 
 #### `command_line` may carry secrets
 

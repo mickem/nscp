@@ -2105,6 +2105,24 @@ describeOnWindows("CheckSystem check_process delta with the CPU collector (Windo
     expect(msg).toMatch(/user=\d+ kernel=\d+/);
   });
 
+  it("measures cpu_pct once the collector has sampled the process", async () => {
+    // Unknown until then, never a 0 that nothing measured.
+    const q = await pollQuery(
+      key,
+      "check_process",
+      {
+        process: SELF_EXE,
+        delta: "true",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "cpu=[${cpu_pct}]",
+      },
+      (r) => /^cpu=\[\d+\.\d\d\]/.test(messageOf(r)),
+    );
+    expect(messageOf(q)).toMatch(/^cpu=\[\d+\.\d\d\]/);
+  });
+
   itOnElevatedWindows()("reports a CPU value for a protected process (csrss.exe)", async () => {
     // The collector's CPU% is matched to a process by PID and creation time.
     // A protected process used to have no creation time (it can only be opened
