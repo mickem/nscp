@@ -181,6 +181,14 @@ std::vector<filter_obj> enumerate_processes(bool resolve_owner) {
   return result;
 }
 
+bool read_process_clock(unsigned long long &now) {
+  // p_starttime is the wall clock at the start.
+  struct timeval tv;
+  if (gettimeofday(&tv, nullptr) != 0) return false;
+  now = static_cast<unsigned long long>(tv.tv_sec) * 1000000ull + static_cast<unsigned long long>(tv.tv_usec);
+  return true;
+}
+
 bool read_cpu_capacity(unsigned long long &capacity) {
   // Wall-clock nanoseconds times the online cores: what every core together
   // could have spent, in the unit the per-process counters above are in.

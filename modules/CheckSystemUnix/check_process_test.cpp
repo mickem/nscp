@@ -4,6 +4,13 @@
 #include "check_process.h"
 
 #include <gtest/gtest.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <vector>
 
 using check_proc::check_proc_filter::extend_proc_comm;
 using check_proc::check_proc_filter::filter_obj;
@@ -433,7 +440,7 @@ filter_obj make_process(const int pid, const unsigned long long cpu, const unsig
 }  // namespace
 
 TEST(ApplyCpuDelta, AKnownProcessGetsItsShareOfTheWindow) {
-  const auto ret = check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 500, 10)}, {make_process(1, 600, 10)}, 400);
+  const auto ret = check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 500, 10)}, {make_process(1, 600, 10)}, 400, 90);
   ASSERT_EQ(1u, ret.size());
   EXPECT_DOUBLE_EQ(25, ret[0].get_cpu_pct().value());
   EXPECT_EQ(25, ret[0].cpu_value(ret[0].total_time).value());
@@ -441,7 +448,7 @@ TEST(ApplyCpuDelta, AKnownProcessGetsItsShareOfTheWindow) {
 
 TEST(ApplyCpuDelta, AProcessStartedInTheWindowSpentAllItsTimeInIt) {
   // The second one took over the pid of a process with more CPU time.
-  const auto ret = check_proc::check_proc_filter::apply_cpu_delta({make_process(2, 5000, 10)}, {make_process(1, 40, 90), make_process(2, 100, 91)}, 400);
+  const auto ret = check_proc::check_proc_filter::apply_cpu_delta({make_process(2, 5000, 10)}, {make_process(1, 40, 90), make_process(2, 100, 91)}, 400, 90);
   ASSERT_EQ(2u, ret.size());
   EXPECT_DOUBLE_EQ(10, ret[0].get_cpu_pct().value());
   EXPECT_DOUBLE_EQ(25, ret[1].get_cpu_pct().value());
@@ -452,11 +459,34 @@ TEST(ApplyCpuDelta, AProcessWithoutAMeaningfulShareIsKeptAsUnknown) {
     return ret.size() == 1 && !ret[0].get_cpu_pct() && !ret[0].cpu_value(ret[0].total_time) && ret[0].task_value(ret[0].working_set);
   };
   // A counter that moved backwards.
-  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 600, 10)}, {make_process(1, 500, 10)}, 400)));
-  // Not in the first snapshot, yet older than the window.
-  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({}, {make_process(1, 500, 10)}, 400)));
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 600, 10)}, {make_process(1, 500, 10)}, 400, 90)));
+  // Not in the first snapshot, yet older than the window: its CPU time is of
+  // its whole life, also when that would fit in the window.
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({}, {make_process(1, 500, 10)}, 400, 90)));
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({}, {make_process(1, 300, 89)}, 800, 90)));
+  // Its start was not read either time.
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 0, 0)}, {make_process(1, 300, 10)}, 800, 90)));
   // No capacity measured.
-  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 500, 10)}, {make_process(1, 600, 10)}, 0)));
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 500, 10)}, {make_process(1, 600, 10)}, 0, 90)));
+}
+
+TEST(ReadProcessClock, IsTheClockOfTheStartTimes) {
+  unsigned long long before = 0, after = 0;
+  ASSERT_TRUE(check_proc::check_proc_filter::read_process_clock(before));
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    pause();
+    _exit(0);
+  }
+  const std::vector<filter_obj> all = check_proc::check_proc_filter::enumerate_processes();
+  ASSERT_TRUE(check_proc::check_proc_filter::read_process_clock(after));
+  kill(child, SIGKILL);
+  waitpid(child, nullptr, 0);
+  const auto it = std::find_if(all.begin(), all.end(), [child](const filter_obj &p) { return p.pid == child; });
+  ASSERT_NE(it, all.end());
+  EXPECT_GE(it->start_time_jiffies, before);
+  EXPECT_LE(it->start_time_jiffies, after);
 }
 
 // ============================================================================

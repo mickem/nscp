@@ -12,6 +12,7 @@
 #include <check/check_mk_format.hpp>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <nscapi/protobuf/functions_convert.hpp>
@@ -300,6 +301,10 @@ bool parse_proc_stat_btime(const std::string &content, unsigned long long &btime
 // (per-process CPU time) and denominator (system capacity) cover the same
 // wall-clock window.
 std::vector<filter_obj> enumerate_processes_delta(bool resolve_owner) {
+  // Taken first, so that a process the first snapshot could not have seen
+  // never starts before it.
+  unsigned long long window_start = 0;
+  if (!read_process_clock(window_start)) window_start = (std::numeric_limits<unsigned long long>::max)();
   unsigned long long capacity_start = 0;
   const bool have_start = read_cpu_capacity(capacity_start);
 
@@ -313,10 +318,11 @@ std::vector<filter_obj> enumerate_processes_delta(bool resolve_owner) {
   const bool have_end = read_cpu_capacity(capacity_end);
   const unsigned long long capacity = (have_start && have_end && capacity_end > capacity_start) ? capacity_end - capacity_start : 0;
 
-  return apply_cpu_delta(first, std::move(second), capacity);
+  return apply_cpu_delta(first, std::move(second), capacity, window_start);
 }
 
-std::vector<filter_obj> apply_cpu_delta(const std::vector<filter_obj> &first, std::vector<filter_obj> second, const unsigned long long capacity) {
+std::vector<filter_obj> apply_cpu_delta(const std::vector<filter_obj> &first, std::vector<filter_obj> second, const unsigned long long capacity,
+                                        const unsigned long long window_start) {
   std::map<int, const filter_obj *> previous;
   for (const filter_obj &info : first) {
     previous[info.pid] = &info;
@@ -324,14 +330,14 @@ std::vector<filter_obj> apply_cpu_delta(const std::vector<filter_obj> &first, st
 
   for (filter_obj &info : second) {
     // The start time identifies the PID incarnation: with another one, the
-    // two snapshots describe different programs. Like a process that was not
-    // there, the new one has used all its CPU time since.
+    // two snapshots describe different programs.
     const auto it = previous.find(info.pid);
     const bool known = it != previous.end() && it->second->start_time_jiffies == info.start_time_jiffies;
-    // A "new" process with more CPU time than the window holds is an old one
-    // the first snapshot failed to read.
-    const bool plausible = known || info.user_time_raw + info.kernel_time_raw <= capacity;
-    const bool measured = plausible && info.make_cpu_delta(known ? *it->second : filter_obj(), capacity);
+    // Without an earlier sample only a process that started in the window has
+    // used all its CPU time in it. An older one is one the first snapshot
+    // failed to read, and its CPU time is that of its whole life.
+    const bool started_since = info.start_time_jiffies >= window_start;
+    const bool measured = (known || started_since) && info.make_cpu_delta(known ? *it->second : filter_obj(), capacity);
     // A counter that moved backwards, or no capacity: not a percentage, but
     // the process is still there, and dropping it would report it stopped.
     if (!measured) info.has_cpu_times = false;

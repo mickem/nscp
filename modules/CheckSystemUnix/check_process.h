@@ -426,10 +426,18 @@ std::vector<filter_obj> enumerate_processes_delta(bool resolve_owner = false);
 // The CPU part of delta=true: `second` with its CPU counters turned into
 // shares of the `capacity` spent since `first`. Every process of `second` is
 // in the result - it runs, whatever is known of its CPU use:
-//  - one that is new since `first` (or took over a pid) spent all the CPU time
+//  - one that is not in `first` (or took over a pid) and started at or after
+//    `window_start`, in the unit of start_time_jiffies, spent all the CPU time
 //    it has inside the window;
-//  - one whose share cannot be worked out has its CPU fields unknown.
-std::vector<filter_obj> apply_cpu_delta(const std::vector<filter_obj> &first, std::vector<filter_obj> second, unsigned long long capacity);
+//  - one whose share cannot be worked out has its CPU fields unknown. So has
+//    one `first` lacks that is older than the window.
+std::vector<filter_obj> apply_cpu_delta(const std::vector<filter_obj> &first, std::vector<filter_obj> second, unsigned long long capacity,
+                                        unsigned long long window_start);
+
+// Now, on the clock and in the unit of start_time_jiffies: jiffies since boot
+// on Linux, microseconds since the epoch on Darwin. Defined per platform;
+// false when it cannot be read.
+bool read_process_clock(unsigned long long &now);
 
 // The installed memory in bytes, 0 when it cannot be read. Defined per
 // platform.
