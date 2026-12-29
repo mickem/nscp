@@ -413,6 +413,21 @@ TEST_F(SimpleClientTest, AnEnableThatCouldNotBeSavedIsNotASuccess) {
   }
 }
 
+// What the core does when the store throws: the result still says OK, and only
+// the message tells.
+TEST_F(SimpleClientTest, AnEnableThatFailedWithOnlyAMessageIsNotASuccess) {
+  bool fail_the_save = false;
+  g_core.on_settings = [&](const PB::Settings::SettingsRequestMessage::Request &request, PB::Settings::SettingsResponseMessage::Response &response) {
+    if (request.has_control() != fail_the_save) return;
+    response.mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
+    response.mutable_result()->set_message("Settings error: locked");
+  };
+  EXPECT_EQ(run("enable CheckDisk"), "Failed to enable CheckDisk: Settings error: locked");
+  EXPECT_EQ(g_core.settings.size(), 1u) << "nothing to save when nothing was written";
+  fail_the_save = true;
+  EXPECT_EQ(run("disable CheckDisk"), "Failed to disable CheckDisk, the settings could not be saved: Settings error: locked");
+}
+
 TEST_F(SimpleClientTest, ReloadIsQueuedOnTheService) {
   EXPECT_TRUE(run_all("reload").empty());
   EXPECT_EQ(g_core.reloads, strings{"delayed,service"});
