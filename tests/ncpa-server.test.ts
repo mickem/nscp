@@ -15,7 +15,7 @@
  * `allowed hosts` gets no answer at all: its connection is dropped as it is
  * accepted, before the TLS handshake.
  */
-import { spawn } from "child_process";
+import { execFileSync, spawn } from "child_process";
 import * as fs from "fs";
 import * as net from "net";
 import * as os from "os";
@@ -744,6 +744,44 @@ describe("NCPA server", () => {
       } finally {
         child.kill("SIGKILL");
         fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("answers valid JSON whatever bytes a process is named with (Linux)", async () => {
+      if (onWindows || onDarwin) return;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ncpa-name-"));
+      // A lone 0xFF is no UTF-8. A path is text here, so the shell makes it.
+      const child = spawn(
+        "/bin/sh",
+        ["-c", 'f="$1/$(printf "bad\\377name")"; cp /bin/sleep "$f"; exec "$f" 60', "sh", dir],
+        { stdio: "ignore" },
+      );
+      const body = async (query: string) => {
+        const res = await get(`/api/processes?token=${TOKEN}${query}`)
+          .buffer(true)
+          .parse((stream, done) => {
+            const chunks: Buffer[] = [];
+            stream.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+            stream.on("end", () => done(null, Buffer.concat(chunks)));
+          })
+          .expect(200);
+        // The decoder refuses invalid bytes, where reading it as text would
+        // replace them.
+        return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(res.body as Buffer));
+      };
+      try {
+        const deadline = Date.now() + 15_000;
+        let stdout = "";
+        while (!stdout.includes("bad\ufffdname") && Date.now() < deadline) {
+          stdout = (await body("&check=1")).stdout;
+        }
+        expect(stdout).toContain(`\n${child.pid}: bad\ufffdname: `);
+        const rows = (await body("")).processes as { pid: number; name: string }[];
+        expect(rows.find((p) => p.pid === child.pid)?.name).toBe("bad\ufffdname");
+      } finally {
+        child.kill("SIGKILL");
+        // Node cannot name the file either.
+        execFileSync("rm", ["-rf", dir]);
       }
     });
 
