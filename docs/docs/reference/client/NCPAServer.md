@@ -217,12 +217,14 @@ check's own message as UNKNOWN.
     and `dropout` have no source and are left out.
 *   A process's CPU use is measured over one second, as a share of every core. Off Windows the request waits that
     second, for a check and for a walk of `processes`; NCPA takes the use since it last looked at the process, and
-    so has 0 the first time. A walk of the root leaves `cpu_percent` out, so as not to wait. On Windows it is
-    `CheckSystem`'s collector that measures it, once `process cpu = true` is set under `/settings/system/windows`
+    so has 0 the first time. A walk of the root leaves `cpu_percent` out, so as not to wait, and on
+    Windows `username` too, whose lookup can be slow for domain accounts. On Windows the CPU use is
+    measured by `CheckSystem`'s collector, once `process cpu = true` is set under `/settings/system/windows`
     (`nscp ncpa install` writes it). Until it is, the CPU use is not known and `cpu_percent=` answers UNKNOWN with
     a message saying so; the rest of the node works.
 *   A process value that could not be read is left out of a walk, and in a check it is `Unknown` in the list and in
-    no total; NCPA says 0. A total that is not known for any process has no perfdata.
+    no total; NCPA says 0. Every process passes a filter of 0 (`mem_percent=0`), as with
+    NCPA. A total that is not known for any process has no perfdata.
 *   The process totals are rounded to two decimals in the perfdata, where NCPA prints what adding them up gives
     (`7.949999999999999MiB`). In the list, a `|` in a process name is written `/` and a control character as a
     space.

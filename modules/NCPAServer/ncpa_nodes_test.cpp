@@ -1208,6 +1208,11 @@ TEST(ncpa_processes, the_selection_follows_ncpa) {
   EXPECT_EQ(selected({{"mem_vms", "1.5"}}, "Gi"), "virtual >= 1610612736");
   EXPECT_EQ(selected({{"mem_rss", "2048"}}), "rss >= 2048");
   EXPECT_EQ(selected({{"mem_rss", ""}}), "");
+  // Every process passes 0, also one whose value is not known.
+  EXPECT_EQ(selected({{"cpu_percent", "0"}, {"mem_percent", "0.0"}, {"mem_rss", "0"}, {"mem_vms", "-1"}}), "");
+  EXPECT_EQ(selected({{"name", "sshd"}, {"mem_percent", "0"}}), "exe = 'sshd'");
+  EXPECT_EQ(selected({{"name", "sshd"}, {"mem_percent", "0"}, {"combiner", "or"}}), "");
+  EXPECT_EQ(selected({{"mem_percent", "0"}, {"mem_rss", "lots"}, {"combiner", "or"}}), "UNKNOWN: The processes filter mem_rss= takes a number, not lots.");
   EXPECT_EQ(selected({{"mem_rss", "lots"}}), "UNKNOWN: The processes filter mem_rss= takes a number, not lots.");
   EXPECT_EQ(selected({{"cpu_percent", "nan"}}), "UNKNOWN: The processes filter cpu_percent= takes a number, not nan.");
 }
@@ -1415,6 +1420,53 @@ TEST(ncpa_windows, processes_are_listed_without_their_cpu_use_when_it_is_not_sam
   ncpa::build_section("processes", with_refusal(), &bound, status, error);
   EXPECT_EQ(seen.size(), 1u);
   EXPECT_NE(error.find("process cpu is not sampled"), std::string::npos) << error;
+
+  // Every process passes 0, so that does not depend on it.
+  seen.clear();
+  error.clear();
+  agent.params = {{"cpu_percent", "0"}};
+  ncpa::build_section("processes", with_refusal(), &bound, status, error);
+  EXPECT_EQ(error, "");
+  EXPECT_EQ(seen.size(), 2u);
+}
+
+// The refusal comes before check_process reads the filter, so what is wrong
+// with the request is only in the second answer.
+TEST(ncpa_windows, a_request_that_also_fails_without_the_cpu_use_reports_that) {
+  fake_agent agent = windows_agent();
+  ncpa::tree_sources src = agent.sources();
+  src.run = [](const ncpa::query &q, std::string &message) {
+    message = arg(q, "delta=") == "true" ? "process cpu is not sampled" : "the filter is broken";
+    return 3;
+  };
+  ncpa::bound_check bound;
+  int status = 0;
+  std::string error;
+  ASSERT_TRUE(ncpa::bind_check({"processes"}, thresholds("0", ""), bound, error, platform::windows));
+  ncpa::build_section("processes", src, &bound, status, error);
+  EXPECT_EQ(status, 3);
+  EXPECT_NE(error.find("the filter is broken"), std::string::npos) << error;
+  EXPECT_EQ(error.find("not sampled"), std::string::npos) << error;
+}
+
+// Each owner is an account lookup, which can block on a domain.
+TEST(ncpa_windows, the_root_walk_does_not_look_up_the_owners) {
+  fake_agent agent = windows_agent();
+  const auto root_query = [&agent](std::string &body) {
+    agent.seen.clear();
+    body = walk(ncpa::build_root(agent.sources()));
+    for (const ncpa::query &q : agent.seen) {
+      if (q.command == "check_process") return arg(q, "resolve-owner=");
+    }
+    return std::string("not asked");
+  };
+  std::string body;
+  EXPECT_EQ(root_query(body), "<none>");
+  EXPECT_NE(body.find("nscp.exe"), std::string::npos) << body;
+  EXPECT_EQ(body.find("\"username\""), std::string::npos) << body;
+  // A filter on the owner needs it.
+  agent.params = {{"username", "root"}};
+  EXPECT_EQ(root_query(body), "true");
 }
 
 TEST(ncpa_windows, an_interface_is_named_by_its_connection_and_checked_by_its_adapter) {

@@ -705,6 +705,8 @@ describe("NCPA server", () => {
       expect(await count("cmd=test&match=search")).toBeGreaterThan(0);
       expect(await count("cmd=no-such-argument&match=search")).toBe(0);
       expect(await count("mem_rss=1&mem_vms=1&mem_percent=0&cpu_percent=0")).toBeGreaterThan(0);
+      // Every process passes 0, so with combiner=or the name no longer narrows it.
+      expect(await count("mem_percent=0&combiner=or")).toBeGreaterThan(await count("mem_percent=0"));
       expect(await count("mem_rss=100000000")).toBe(0);
       expect(await count("mem_percent=100")).toBe(0);
       expect(await count("cpu_percent=100.5")).toBe(0);

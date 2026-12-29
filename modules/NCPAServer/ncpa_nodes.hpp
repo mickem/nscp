@@ -85,6 +85,9 @@ struct tree_sources {
   // Measure the processes' CPU use, which takes a second off Windows. The
   // root walk leaves it out, where NCPA leaves out the processes altogether.
   bool process_cpu = true;
+  // Look up the owners a walk shows. The root walk on Windows leaves them out:
+  // each lookup of a domain account can block for seconds.
+  bool process_owner = true;
   platform os_platform = native_platform;
 };
 
@@ -214,6 +217,7 @@ struct process_row {
   std::string name;
   long long pid = 0;
   std::string exe;
+  // Empty when it was not asked for.
   std::string username;
   std::string cmd;
   // Percent of every core and of the installed memory, and bytes. Absent when

@@ -16,7 +16,8 @@ your graphs if you poll `processes`, and on Windows set `process cpu = true`.
 - **The filters work.** `username=`, `cmd=`, `cpu_percent=`, `mem_percent=`,
   `mem_rss=` and `mem_vms=` used to answer UNKNOWN.
 - **A walk has every field.** `cpu_percent`, `mem_percent`, `mem_rss` and
-  `mem_vms`, and on Windows `username` and `cmd`.
+  `mem_vms`, and on Windows `username` and `cmd`. A walk of the API root leaves
+  `cpu_percent` out, and on Windows `username`, as they can be slow to get.
 - **Linux and macOS: a `processes` request takes a second longer**, the time
   the CPU use is measured over. Raise a `check_ncpa.py -T` of a second or two.
 - **Windows: the CPU use needs the collector.** Set `process cpu = true` under

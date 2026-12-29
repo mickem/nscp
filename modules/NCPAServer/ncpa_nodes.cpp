@@ -996,7 +996,7 @@ class processes_node : public node {
       boost::json::object p;
       // NCPA's keys, in its order. A value the check could not read is left
       // out, where NCPA says 0.
-      p["username"] = r.username;
+      if (!r.username.empty()) p["username"] = r.username;
       if (r.mem_percent) p["mem_percent"] = pair(value::from_double(r.mem_percent.value()), "%");
       p["exe"] = exe_of(r);
       p["name"] = r.name;
@@ -1177,7 +1177,10 @@ bool process_selection(const request_params &params, std::string &select, std::s
     terms.push_back(term);
   }
   // The least a process has to use. A value the check could not read is never
-  // enough.
+  // enough - except for 0, which every process passes: NCPA has 0 for what it
+  // could not read.
+  const bool either = param_value(params, "combiner") == "or";
+  bool everything = false;
   double factor = 1.0;
   std::string prefix;
   byte_scale(units, factor, prefix);
@@ -1194,10 +1197,13 @@ bool process_selection(const request_params &params, std::string &select, std::s
       return false;
     }
     if (!given) continue;
-    v = std::max(0.0, v);
+    if (v <= 0) {
+      if (either) everything = true;
+      continue;
+    }
     terms.push_back(std::string(n.keyword) + " >= " + (n.bytes ? sh::detail::render_number(std::round(v * factor)) : sh::detail::render_number(v)));
   }
-  select = boost::algorithm::join(terms, param_value(params, "combiner") == "or" ? " or " : " and ");
+  if (!everything) select = boost::algorithm::join(terms, either ? " or " : " and ");
   return true;
 }
 
@@ -1399,12 +1405,15 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       return std::make_shared<parent_node>("processes");
     }
     const bool bound = check != nullptr && check->source == "process";
-    const bool cpu_filter = !param_value(src.params, "cpu_percent").empty();
+    // What process_selection() made a term of: not a cpu_percent=0.
+    bool cpu_given = false;
+    double least_cpu = 0;
+    const bool cpu_filter = !select.empty() && param_number(src.params, "cpu_percent", cpu_given, least_cpu) && cpu_given && least_cpu > 0;
     process_scope scope;
     // The check lists no paths and no command lines, so what a command line
     // holds cannot reach it.
     scope.details = !bound;
-    scope.owner = !bound || !param_true(src.params, "short_output") || !param_values(src.params, "username").empty();
+    scope.owner = !param_values(src.params, "username").empty() || (bound ? !param_true(src.params, "short_output") : src.process_owner);
     scope.cpu = src.process_cpu || cpu_filter;
     std::string message;
     std::vector<process_row> rows;
@@ -1417,12 +1426,16 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       // rest of the answer does not depend on it. A request that filters on
       // it does, and gets the check's message.
       scope.cpu = false;
-      std::string retried;
-      const int retried_code = src.run(process_query(check, select, scope, src.os_platform), retried);
-      parsed = parse_processes(retried, rows, src.os_platform, &count, scope.details);
-      if (parsed) code = retried_code;
+      // Its answer stands also when it fails: the refusal comes before
+      // check_process looks at the rest, so only this one names what is wrong.
+      message.clear();
+      code = src.run(process_query(check, select, scope, src.os_platform), message);
+      parsed = parse_processes(message, rows, src.os_platform, &count, scope.details);
     }
     if (bound) status = code;
+    if (!scope.owner) {
+      for (process_row &r : rows) r.username.clear();
+    }
     if (parsed) return build_processes(rows, src.params, src.os_platform, static_cast<long long>(count));
     failed("process", message);
     return std::make_shared<parent_node>("processes");
@@ -1447,6 +1460,7 @@ node_ptr build_root(const tree_sources &src) {
   const auto root = std::make_shared<parent_node>("root");
   tree_sources quick = src;
   quick.process_cpu = false;
+  if (src.os_platform == platform::windows) quick.process_owner = false;
   // The controller adds plugins.
   for (const std::string &name : root_section_names()) {
     if (name == "plugins") continue;
