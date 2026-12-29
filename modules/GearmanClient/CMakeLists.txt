@@ -159,6 +159,7 @@ NSCP_CREATE_TEST(
     gearman_module_test
     SOURCES
         gearman_module_test.cpp
+        gearman_client_test.cpp
         "${TARGET}.cpp"
         gearman_protocol.cpp
         gearman_crypt.cpp
