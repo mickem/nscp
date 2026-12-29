@@ -165,7 +165,7 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 | `interface/<name>`, `bytes_sent`, `bytes_recv` | `check_network`, that interface alone (`sent`, `received`) | `sent > 80` (`sent > 80000000` with `-u M`) |
 | `interface/<name>/packets_sent`, `packets_recv`, `errin`, `errout` | `check_network` (`sent_packets`, `received_packets`, `rx_errors`, `tx_errors`; on Windows `packets_out`, `packets_in`, `errors_in`, `errors_out`) | `sent_packets > 80` |
 | `services`                            | `check_service`, the services named; `status=running` makes it `critical=` not running | - |
-| `processes`                           | `check_process delta=true`, the processes selected (`exe`, `filename` for `exe=`, `command_line` for `cmd=`, `cpu_pct`, `memory_pct`, `rss`, `virtual`) | `count > 80`             |
+| `processes`                           | `check_process delta=true`, the processes selected (`exe`, `filename` for `exe=`, `command_line` for `cmd=`, `cpu_pct`, `memory_pct`, `rss`, and for `mem_vms` `virtual`, on Windows `pagefile`) | `count > 80`             |
 
 The rest of `system` - `system`, `release` (`version` on Windows), `machine` and `processor` - is only shown, never
 judged, and comes from the system module's `os` facts. They are off until switched on (`os = true` above, which

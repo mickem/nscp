@@ -37,7 +37,7 @@ const long long kGiB = 1073741824LL;
 std::string bytes(const long long v) { return std::to_string(v) + "B"; }
 
 // A check_process record as the server asks for it off Windows: pid, username,
-// cpu_pct, memory_pct, virtual, rss, uid, exe, and for a walk filename and
+// cpu_pct, memory_pct, virtual (pagefile on Windows), rss, uid, exe, and for a walk filename and
 // command_line.
 std::string process_record(const std::string &pid, const std::string &user, const std::string &name, const std::string &exe, const std::string &cmd,
                            const std::string &cpu = "0.00", const std::string &memory = "0.10", const std::string &vms = "2147483648B",
@@ -1207,6 +1207,8 @@ TEST(ncpa_processes, the_selection_follows_ncpa) {
   EXPECT_EQ(selected({{"mem_rss", "100"}}, "M"), "rss >= 100000000");
   EXPECT_EQ(selected({{"mem_vms", "1.5"}}, "Gi"), "virtual >= 1610612736");
   EXPECT_EQ(selected({{"mem_rss", "2048"}}), "rss >= 2048");
+  // psutil's vms on Windows is the commit charge, not the address space.
+  EXPECT_EQ(ncpa::process_selection({{"mem_vms", "2048"}}, select, error, "", platform::windows) ? select : error, "pagefile >= 2048");
   EXPECT_EQ(selected({{"mem_rss", ""}}), "");
   // Every process passes 0, also one whose value is not known.
   EXPECT_EQ(selected({{"cpu_percent", "0"}, {"mem_percent", "0.0"}, {"mem_rss", "0"}, {"mem_vms", "-1"}}), "");
@@ -1333,6 +1335,8 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
   EXPECT_EQ(section("processes"), R"({"processes":[{"username":"NT AUTHORITY\\SYSTEM","mem_percent":[1E-1,"%"],"exe":"C:\\nscp\\nscp.exe",)"
                                   R"("name":"nscp.exe","cpu_percent":[1.5E0,"%"],"mem_vms":[2048,"B"],"cmd":"Unknown","pid":110,"mem_rss":[1024,"B"]}]})");
   EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
+  EXPECT_NE(arg(last_query(agent), "detail-syntax=").find("%(pagefile)"), std::string::npos);
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax=").find("%(virtual)"), std::string::npos);
   // No uid there: a SID is no name psutil would give.
   EXPECT_EQ(arg(last_query(agent), "detail-syntax=").find("%(uid)"), std::string::npos);
   // psutil lists the System Idle Process, so check_process is asked to.

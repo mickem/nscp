@@ -560,10 +560,14 @@ query source_query(const std::string &source, const bound_check *check, const st
 }
 
 namespace {
+// psutil's vms: the address space, but on Windows the memory committed. The
+// address space there counts what a process only reserved, often terabytes.
+const char *vms_keyword(const platform os) { return os == platform::windows ? "pagefile" : "virtual"; }
+
 // What check_process is asked for per process. The free text comes last: a
 // command line, and off Windows a file name too, can hold the separators.
 std::vector<std::string> process_keywords(const platform os, const bool details) {
-  std::vector<std::string> out = {"pid", "username", "cpu_pct", "memory_pct", "virtual", "rss"};
+  std::vector<std::string> out = {"pid", "username", "cpu_pct", "memory_pct", vms_keyword(os), "rss"};
   // psutil names an owner without an account by its uid.
   if (os != platform::windows) out.push_back("uid");
   out.push_back("exe");
@@ -1184,11 +1188,11 @@ bool process_selection(const request_params &params, std::string &select, std::s
   double factor = 1.0;
   std::string prefix;
   byte_scale(units, factor, prefix);
-  static const struct {
+  const struct {
     const char *key;
     const char *keyword;
     bool bytes;
-  } numbers[] = {{"cpu_percent", "cpu_pct", false}, {"mem_percent", "memory_pct", false}, {"mem_rss", "rss", true}, {"mem_vms", "virtual", true}};
+  } numbers[] = {{"cpu_percent", "cpu_pct", false}, {"mem_percent", "memory_pct", false}, {"mem_rss", "rss", true}, {"mem_vms", vms_keyword(os), true}};
   for (const auto &n : numbers) {
     bool given = false;
     double v = 0;
