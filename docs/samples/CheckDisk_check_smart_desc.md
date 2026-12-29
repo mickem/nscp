@@ -12,15 +12,21 @@ The data is read natively, with no `smartctl` or vendor tool installed:
 | Windows  | Anything the IOCTLs cannot reach | `MSStorageDriver_FailurePredictStatus` / `...Data` / `...Thresholds` in `root\WMI` (`source=wmi`) |
 | Linux    | SATA/ATA on a libata port | `SG_IO` with an ATA PASS-THROUGH(16) command (`source=sg_io`) |
 | Linux    | NVMe       | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (`source=nvme_ioctl`) |
+| macOS    | NVMe       | The SMART / Health Information log page, through the IOKit plug-in of a driver that publishes `NVMe SMART Capable` (`source=iokit`) |
+| macOS    | SATA/ATA   | IDENTIFY and the SMART commands, through the IOKit plug-in of a driver that publishes `SMART Capable` (`source=iokit`) |
 
-macOS has no SMART reader yet: the check answers `UNKNOWN` saying so there,
-rather than reporting no drives.
+A
+Mac's drives are its whole disks (`/dev/disk0`); a mounted disk image is
+one of them, with `smart_state=unsupported`.
 
 #### Privileges
 
 Reading SMART needs an elevated agent: the Windows service (LocalSystem) has
 that by default. On Linux the ATA path needs `CAP_SYS_RAWIO` and the NVMe path
 `CAP_SYS_ADMIN`, which in practice means running the agent as root.
+On macOS the agent asks the drive's own driver, which decides who may; whether
+the service account (`_nsclient`) is allowed has not been established. If it is
+refused, the drive is `denied` and the check `UNKNOWN`, as described next.
 
 #### Drives that cannot be read
 
@@ -47,7 +53,9 @@ UNKNOWN. The
 default filter (`smart_state != 'unsupported'`) drops them, so a virtual machine
 lands in the empty state — `UNKNOWN: No drives with SMART data found`. Add
 `empty-state=ok` when the check is deployed to physical and virtual hosts alike.
-SAS/SCSI log pages are not read.
+SAS/SCSI log pages are not read. On macOS a disk is `unsupported` when its
+driver does not offer SMART, which includes most USB enclosures, and nothing is
+sent to it.
 
 #### Values that are not reported
 
@@ -88,6 +96,14 @@ attribute at or below its threshold), any NVMe critical warning bit, or WMI's
 `PredictFailure`. `failing_attributes` counts every attribute at or below its
 vendor threshold, including old-age ones (such as a too-hot airflow
 temperature) that do not by themselves fail the drive.
+
+One family is excepted. The SSDs Apple fitted to its Intel Macs (model `APPLE
+SSD ...`) publish a threshold of 100 on attributes they do not flag, with a
+value at or under it, so a healthy one would count several failing attributes
+and not the same ones twice. Those attributes are listed with the threshold
+the drive gave and are not counted; the two the drive does flag are. On these
+drives attributes 174 and 175 are megabytes read and written, and are named
+so.
 
 `-w` and `-c` bound the temperature, the one value here with no vendor
 threshold behind it: `check_smart -w 50 -c 60` warns above 50°C and goes
