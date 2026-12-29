@@ -21,7 +21,7 @@
 
 set -u
 
-REF="${NSCP_REF:-558ee5b4b085c88bec8406d9c5dc175dcd46faeb}"
+REF="${NSCP_REF:-9fb33aec7f1182f9a55eeeb9bfbef2a2711cbe5c}"
 BASE="https://raw.githubusercontent.com/mickem/nscp/${REF}/modules/CheckDisk"
 WITH_SUDO=0
 [ "${1:-}" = "--sudo" ] && WITH_SUDO=1
@@ -69,13 +69,38 @@ done
 
 cat > probe.cpp <<'EOF'
 // Prints what check_smart's reader makes of every drive, one field a line.
+#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <vector>
 
 #include "smart_data.hpp"
+#include "smart_source_darwin.hpp"
 
-int main() {
+// Every page the plug-in handed back, before the reader decodes it. The serial
+// number and the world wide name are blanked in IDENTIFY.
+static void dump(const char *call, IOReturn result, const std::vector<unsigned char> &page) {
+  std::vector<unsigned char> bytes = page;
+  const std::string name = call;
+  if (name == "GetATAIdentifyData") {
+    for (std::size_t i = 20; i < 40 && i < bytes.size(); ++i) bytes[i] = 'x';
+    for (std::size_t i = 216; i < 224 && i < bytes.size(); ++i) bytes[i] = 0;
+  }
+  // The buffers have room to spare; what follows the last byte that is set
+  // says nothing.
+  std::size_t end = bytes.size();
+  while (end > 1 && bytes[end - 1] == 0) --end;
+  const std::size_t shown = name.find("LogAtAddress") != std::string::npos ? end : (end < 512 ? end : 512);
+  std::printf("PAGE %s result=0x%08x bytes=%zu shown=%zu\n", call, static_cast<unsigned>(result), bytes.size(), shown);
+  for (std::size_t i = 0; i < shown; i += 16) {
+    std::printf("  %04zx:", i);
+    for (std::size_t j = i; j < i + 16 && j < shown; ++j) std::printf(" %02x", bytes[j]);
+    std::printf("\n");
+  }
+}
+
+int main(int argc, char **argv) {
+  if (argc > 1 && std::string(argv[1]) == "--pages") smart_check::darwin_source::set_page_observer(dump);
   std::vector<smart_check::smart_drive> drives;
   try {
     drives = smart_check::read_drives();
@@ -114,9 +139,10 @@ int main() {
               << "  critical_warning       : " << d.critical_warning << "\n"
               << "  failing_attributes     : " << d.get_failing_attributes() << " " << d.get_failing_list() << "\n"
               << "  attributes             : " << d.attributes.size() << "\n";
-    if (!d.attributes.empty()) std::cout << "    ID  NAME                         VALUE WORST THRESH RAW\n";
+    if (!d.attributes.empty()) std::cout << "    ID  NAME  FLAGS VALUE WORST THRESH RAW\n";
     for (const smart_check::smart_attribute &a : d.attributes) {
-      std::cout << "    " << a.id << "\t" << a.name << "\t" << a.current << "\t" << a.worst << "\t" << a.threshold << "\t" << a.raw
+      std::cout << "    " << a.id << "\t" << a.name << "\t0x" << std::hex << a.flags << std::dec << "\t" << a.current << "\t" << a.worst << "\t" << a.threshold
+                << "\t" << a.raw
                 << (a.failing_now() ? "\tFAILING_NOW" : "") << "\n";
     }
   }
@@ -161,6 +187,9 @@ fi
     sudo ./smart_probe
     echo "exit code: $?"
   fi
+  echo
+  echo "===== the pages the plug-in returned, before decoding ====="
+  ./smart_probe --pages | grep -E '^PAGE |^  [0-9a-f]{4}:'
   echo
   echo "===== the reader, three more times (same answer each time?) ====="
   ./smart_probe > run1.txt 2>&1
