@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <net/socket/socket_helpers.hpp>
 #include <stdexcept>
 #include <string>
@@ -70,11 +71,12 @@ class test_ca {
     const ossl::evp_pkey_ptr issuer_key = parse_key(ca_.key_pem);
     const ossl::evp_pkey_ptr key = parse_key(from.key_pem);
     const ossl::x509_ptr cert(X509_new());
-    X509_NAME *subject = cert ? X509_get_subject_name(cert.get()) : nullptr;
-    const bool ok = subject != nullptr && X509_set_version(cert.get(), 2) == 1 && ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), serial) == 1 &&
+    const std::unique_ptr<X509_NAME, decltype(&::X509_NAME_free)> subject(X509_NAME_new(), ::X509_NAME_free);
+    const bool ok = cert && subject && X509_set_version(cert.get(), 2) == 1 && ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), serial) == 1 &&
                     X509_gmtime_adj(X509_getm_notBefore(cert.get()), 0) != nullptr && X509_gmtime_adj(X509_getm_notAfter(cert.get()), 86400) != nullptr &&
                     X509_set_pubkey(cert.get(), key.get()) == 1 &&
-                    X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>(cn.c_str()), -1, -1, 0) == 1 &&
+                    X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>(cn.c_str()), -1, -1, 0) == 1 &&
+                    X509_set_subject_name(cert.get(), subject.get()) == 1 &&
                     X509_set_issuer_name(cert.get(), X509_get_subject_name(issuer.get())) == 1 && X509_sign(cert.get(), issuer_key.get(), EVP_sha256()) != 0;
     if (!ok) throw std::runtime_error("test setup: cannot sign a certificate");
     return {from.key_pem, to_pem(cert.get())};
