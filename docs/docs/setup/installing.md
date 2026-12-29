@@ -22,6 +22,7 @@ See [Supported platforms](supported-platforms.md) for the Windows and Linux vers
   - [File locations (macOS)](#file-locations-macos)
   - [Uninstalling](#uninstalling-macos)
   - [What is not in the macOS build yet](#what-is-not-in-the-macos-build-yet)
+  - [What works differently on macOS](#what-works-differently-on-macos)
 - [Verifying the download](#verifying-the-download)
   - [Step 1: Check that the file came from this project](#step-1-check-that-the-file-came-from-this-project)
   - [Step 2: Get the SBOM for that file](#step-2-get-the-sbom-for-that-file)
@@ -360,36 +361,43 @@ sudo /usr/local/sbin/uninstall-nsclient --purge    # remove them, and the accoun
 
 ### What is not in the macOS build yet
 
-`CheckDisk` is built and carries every check that is not Windows-only.
-`check_smart` reads NVMe and SATA drives through IOKit, but has not been tried on
-a physical Mac yet: compare its first answers with `smartctl -a /dev/disk0`.
+This section lists only what is missing or reduced. A module or check that is
+not named here is built and works as it does on Linux; when a gap is closed,
+its entry is removed.
 
-`CheckSystem` is built and carries all 23 of its Linux commands, the host,
-network and software facts, the real-time filters and the system metrics. Its
-data comes from sysctl, the Mach host statistics, libproc, IOKit and
-`launchctl` instead of procfs, and a few values have no Darwin counterpart.
-Those are reported as absent - the keyword renders `unknown`, never satisfies
-a threshold and emits no performance data - or the check returns UNKNOWN,
-rather than a zero that was never measured:
+**Modules that are not in the package:**
 
-| Check                         | On macOS                                                                                                                                                                                                                                  |
-|-------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `check_process`               | For processes owned by another user, `virtual`, `working_set`, `rss`, `page_faults`, `user`, `kernel` and `time` are `unknown` and `command_line` is empty: macOS gives that information only to the owner and root. `peak_virtual` and `peak_working_set` are always `unknown`. |
-| `check_service`               | Checks launchd jobs in the system domain by label (`service=com.apple.logd`). An idle job launchd starts on demand has `start_type` `on-demand` and state `static`; a job counts as failed when it crashed, or when it is meant to be running and exited non-zero. `rss`, `vms`, `cpu` and `tasks` read 0 for a job the agent may not inspect; `has_metrics` says which. |
-| `check_installed_software`    | Lists installer receipts (`manager` `pkgutil`), the applications in `/Applications` (`bundle`) and Homebrew formulae and casks (`homebrew`).                                                                                                |
-| `check_os_updates`            | Reads the list macOS cached at its last background check (`manager` `softwareupdate`); `live=true` asks Apple's server instead, which takes 10 to 60 seconds. `last_checked` is when the cached list was refreshed.                          |
-| `check_cpu_utilization`       | `iowait`, `irq`, `softirq`, `steal` and `guest` are 0: Darwin does not account for them.                                                                                                                                                 |
-| `check_kernel_memory`         | No slab allocator, so the `slab*` keywords are `unknown`; `wired` and `compressed` report the Darwin memory states instead.                                                                                                              |
-| `check_kernel_stats`          | Only the `threads` row. `type=ctxt` and `type=processes` are UNKNOWN: Darwin keeps no unprivileged count of context switches or forks.                                                                                                   |
-| `check_load`                  | `procs_running` is `unknown`; `procs_total` is the thread count.                                                                                                                                                                         |
-| `check_temperature`, `check_sensors`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                                                                               |
-| `check_pending_reboot`, `check_hardware` | Always UNKNOWN: there is no macOS reader for them yet.                                                                                                                                                                                   |
-| `check_memory`                | `cached` counts file-backed and purgeable pages as free. Swap is created on demand, so its total can be 0.                                                                                                                                 |
+* `PythonScript` and `CheckMySQL` are not built, because the macOS package
+  build does not install Boost.Python or the MariaDB connector. They build from
+  source if you provide those.
+* The bundled `check_nsclient` plugin is not shipped, because
+  [mickem/check_nsclient](https://github.com/mickem/check_nsclient) publishes
+  Linux and Windows binaries only.
 
-`CheckLogFile` is built with `check_logfile`, `check_csv` and the real-time log
-filters. It reads log *files*: most of what macOS itself logs goes to the unified
-log instead, which only the `log` command reads. The agent runs as `_nsclient`,
-so a log that account cannot read is reported as such.
+**Checks that have no macOS reader, or a reduced one:**
+
+| Check                                                       | On macOS                                                                                                                                                              |
+|-------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `check_temperature`, `check_sensors`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                      |
+| `check_pending_reboot`, `check_hardware`                    | Always UNKNOWN: there is no macOS reader for them yet.                                                                                                                |
+| `check_connections`                                         | Answers "not implemented on this platform": it reads `/proc/net` on Linux.                                                                                            |
+| `check_ping`                                                | Reports that it cannot open its socket rather than a round-trip time. It opens a raw ICMP socket, which macOS only lets root do, and the agent runs as `_nsclient`.   |
+| `check_kernel_stats`                                        | Only the `threads` row. `type=ctxt` and `type=processes` are UNKNOWN: Darwin keeps no unprivileged count of context switches or forks.                                |
+| `check_smart`                                               | Reads NVMe and SATA drives through IOKit, but has not been tried on a physical Mac yet: compare its first answers with `smartctl -a /dev/disk0`.                      |
+
+**Values that are missing from a check that otherwise works.** A value with no
+Darwin counterpart is reported as absent - the keyword renders `unknown`,
+never satisfies a threshold and emits no performance data - rather than as a
+zero that was never measured:
+
+| Check                   | Missing on macOS                                                                                                                                                                                                                             |
+|-------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `check_process`         | For processes owned by another user, `virtual`, `working_set`, `rss`, `page_faults`, `user`, `kernel` and `time` are `unknown` and `command_line` is empty: macOS gives that information only to the owner and root. `peak_virtual` and `peak_working_set` are always `unknown`. |
+| `check_service`         | `rss`, `vms`, `cpu` and `tasks` read 0 for a launchd job the agent may not inspect; `has_metrics` says which.                                                                                                                                |
+| `check_cpu_utilization` | `iowait`, `irq`, `softirq`, `steal` and `guest` are 0: Darwin does not account for them.                                                                                                                                                     |
+| `check_kernel_memory`   | No slab allocator, so the `slab*` keywords are `unknown`.                                                                                                                                                                                    |
+| `check_load`            | `procs_running` is `unknown`.                                                                                                                                                                                                                |
+| `check_disk_io`         | `queue_length` is always 0, and there is no busy-time counter: `percent_disk_time` is the time spent on requests, which is why the default thresholds are on latency.                                                                        |
 
 The process counters are the one gap an operator can close. The launchd job
 runs the agent as `_nsclient` through the `UserName` and `GroupName` keys in
@@ -398,27 +406,23 @@ and `check_process` sees every process. That also runs every check, external
 script and listener as root, and a package upgrade reinstalls the plist, so it
 is a deliberate choice rather than a default.
 
-Two `CheckNet` checks are present but reduced:
+### What works differently on macOS {#what-works-differently-on-macos}
 
-* `check_connections` reads `/proc/net` on Linux; on macOS it answers
-  "not implemented on this platform".
-* `check_ping` opens a raw ICMP socket, which macOS only lets root do. The
-  agent runs as `_nsclient`, so the check reports that it cannot open its
-  socket rather than a round-trip time.
+These checks are complete, but read something else than they do on Linux:
 
-Everything else is present: the REST API and web server, NRPE/NSCA/NSCP/check_mk
-listeners and clients, `CheckHelpers`, `CheckExternalScripts`, `CheckNet`,
-`CheckSecurity`, `CheckDocker`, the Lua script engine, the scheduler, and the
-Graphite/Elastic/Syslog/SMTP/collectd forwarders.
+| Check                      | On macOS                                                                                                                                                                                                      |
+|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `check_service`            | Checks launchd jobs in the system domain by label (`service=com.apple.logd`). An idle job launchd starts on demand has `start_type` `on-demand` and state `static`; a job counts as failed when it crashed, or when it is meant to be running and exited non-zero. |
+| `check_installed_software` | Lists installer receipts (`manager` `pkgutil`), the applications in `/Applications` (`bundle`) and Homebrew formulae and casks (`homebrew`).                                                                    |
+| `check_os_updates`         | Reads the list macOS cached at its last background check (`manager` `softwareupdate`); `live=true` asks Apple's server instead, which takes 10 to 60 seconds. `last_checked` is when the cached list was refreshed. |
+| `check_kernel_memory`      | `wired` and `compressed` report the Darwin memory states.                                                                                                                                                     |
+| `check_load`               | `procs_total` is the thread count.                                                                                                                                                                            |
+| `check_memory`             | `cached` counts file-backed and purgeable pages as free. Swap is created on demand, so its total can be 0.                                                                                                    |
+| `check_disk_io`, `check_disk_health` | Rows are whole disks (`disk0`), as `iostat` shows them; `check_disk_health` puts a disk's I/O on the volumes that live on it.                                                                       |
+| `check_logfile`, `check_csv` | Read log *files*. Most of what macOS itself logs goes to the unified log instead, which only the `log` command reads; and a log the `_nsclient` account cannot read is reported as such.                    |
 
-Two smaller gaps:
-
-* The bundled `check_nsclient` plugin is not shipped, because
-  [mickem/check_nsclient](https://github.com/mickem/check_nsclient) publishes
-  Linux and Windows binaries only.
-* `PythonScript` and `CheckMySQL` are not built, because the macOS CI job does
-  not install Boost.Python or the MariaDB connector. They build from source if
-  you provide those.
+`CheckSystem` takes its data from sysctl, the Mach host statistics, libproc,
+IOKit and `launchctl` instead of procfs.
 
 ## Verifying the download
 
