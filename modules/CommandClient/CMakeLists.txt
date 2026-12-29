@@ -79,6 +79,8 @@ NSCP_CREATE_TEST(
     command_client_module_test
     SOURCES
         command_client_module_test.cpp
+        # The prompt's verbs, against a core that answers from memory.
+        simple_client_test.cpp
         "${TARGET}.cpp"
         console_editor.cpp
         console_syntax.cpp
