@@ -114,7 +114,7 @@ void CheckTaskSched::CheckTaskSched_(PB::Commands::QueryRequestMessage::Request 
   if (vm.count("MaxWarn")) warn = "warn=count > " + vm["MaxWarn"].as<std::string>();
   if (vm.count("MaxCrit")) crit = "crit=count > " + vm["MaxCrit"].as<std::string>();
   if (vm.count("MinWarn")) warn = "warn=count < " + vm["MinWarn"].as<std::string>();
-  if (vm.count("MinCrit")) crit = "crit=count > " + vm["MinCrit"].as<std::string>();
+  if (vm.count("MinCrit")) crit = "crit=count < " + vm["MinCrit"].as<std::string>();
   if (!arg_warn.empty()) warn = "warn=count " + arg_warn;
   if (!arg_crit.empty()) crit = "crit=count " + arg_crit;
   if (!warn.empty()) request.add_arguments(warn);
