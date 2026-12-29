@@ -9,6 +9,7 @@
 #include <check/path_access_policy.hpp>
 #include <check/prefix_access_policy.hpp>
 #include <check/wql_query.hpp>
+#include <chrono>
 #include <fstream>
 #include <thread>
 #include <vector>
@@ -996,6 +997,11 @@ TEST_F(path_escape_test, a_bare_star_entry_does_not_match_an_absolute_path) {
 // gate were rebuilt in place - cleared and refilled, as it once was - a reader
 // would see an empty list (and accept nothing) or a torn one (and crash under
 // a sanitiser). Nothing here may ever be accepted from outside both lists.
+//
+// The reloads go on until a check has been accepted while they were running.
+// A fixed number of them proves nothing on a loaded machine: they can all be
+// done before a reader thread has been scheduled for one whole check. The
+// deadline only bounds a run in which the gate really does refuse everything.
 TEST_F(path_escape_test, a_reload_never_opens_the_gate_for_a_concurrent_check) {
   check::access::path_policy p("file", "files", "/settings/logfile");
   p.set_mode("allowed");
@@ -1016,17 +1022,20 @@ TEST_F(path_escape_test, a_reload_never_opens_the_gate_for_a_concurrent_check) {
       }
     });
   }
-  for (int i = 0; i < 300; ++i) {
+  const int accepted_before = accepted.load();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  for (int i = 0; i < 300 || (accepted.load() == accepted_before && std::chrono::steady_clock::now() < deadline); ++i) {
     p.reset();
     p.set_allow_list(allowed_dir());
     p.set_mode("allowed");
     p.add_predefined("app", at("logs/app.log"));
   }
+  const int accepted_during = accepted.load() - accepted_before;
   stop.store(true);
   for (std::thread &t : readers) t.join();
 
   EXPECT_EQ(0, escaped.load()) << "a concurrent reload let a path outside the allow list through";
-  EXPECT_GT(accepted.load(), 0) << "the allow list was empty for the whole run, so the test proved nothing";
+  EXPECT_GT(accepted_during, 0) << "no check was accepted while the reloads ran, so the test proved nothing";
 }
 
 #ifndef WIN32
