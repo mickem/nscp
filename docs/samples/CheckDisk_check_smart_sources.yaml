@@ -52,6 +52,7 @@ macos:
   note: A drive has SMART when its driver, or an entry above it, publishes `NVMe SMART Capable` or `SMART Capable`. A disk attached by a `Virtual Interface` (a mounted disk image) or on a virtio device (a virtual Mac) is `smart_state=unsupported` ("virtual disk"), and so is any disk whose driver publishes neither property; nothing is sent to those, and the default filter drops them.
 - source: 'IOKit plug-in `IONVMeSMARTInterface` (`SMARTReadData`) of the driver that publishes `NVMe SMART Capable`'
   provides: health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=iokit`)
+  privilege: none
   without: 'An open or a read the system refuses gives `smart_state=denied`, any other failure (or a page of zeros) `error`; either makes the check UNKNOWN without performance data.'
 - source: 'IOKit plug-in `IOATASMARTInterface` (`GetATAIdentifyData`, `SMARTReadData`, `SMARTReadDataThresholds`, `SMARTReturnStatus`, and for an SSD `SMARTReadLogAtAddress` of the Device Statistics log 04h) of the driver that publishes `SMART Capable`'
   provides: SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=iokit`)
