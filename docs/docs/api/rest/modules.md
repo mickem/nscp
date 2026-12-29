@@ -155,6 +155,9 @@ A short textual confirmation, for example:
 Success unload CheckExternalScripts
 ```
 
+A module that is already in the requested state answers `No change`, and one
+that does not exist answers `404`.
+
 ### Example
 
 ```

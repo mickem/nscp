@@ -528,6 +528,8 @@ TEST_F(SimpleClientTest, MetricsShowsWhatWasPushed) {
   metric->mutable_string_value()->set_value("host");
   client.push_metrics(message);
   EXPECT_EQ(run_all("metrics"), strings{"system.name=host"});
+  EXPECT_EQ(run_all("metrics system"), strings{"system.name=host"});
+  EXPECT_TRUE(run_all("metrics disk").empty());
 }
 
 // --- exec -------------------------------------------------------------------
@@ -578,6 +580,17 @@ TEST_F(SimpleClientTest, AnyOtherLineRunsAQuery) {
   EXPECT_EQ(request.command(), "check_cpu");
   EXPECT_EQ(strings(request.arguments().begin(), request.arguments().end()), (strings{"filter=load > 1", "show-all"}));
   EXPECT_EQ(g_core.queries[0].header().metadata(0).value(), std::to_string(kPluginId));
+}
+
+// These used to run the builtin, on what was left of the name.
+TEST_F(SimpleClientTest, AQueryMayStartWithTheNameOfABuiltin) {
+  const strings names = {"load_average", "unload_all", "enable_backup", "disabled_users", "describe", "metrics_age", "settings_age"};
+  for (const std::string &name : names) run_all(name + " a=b");
+  EXPECT_TRUE(g_core.settings.empty());
+  EXPECT_TRUE(g_core.registry.empty());
+  strings asked;
+  for (const auto &query : g_core.queries) asked.push_back(query.payload(0).command());
+  EXPECT_EQ(asked, names);
 }
 
 TEST_F(SimpleClientTest, AnEmptyLineDoesNothing) {

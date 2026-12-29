@@ -297,4 +297,34 @@ describe("REST modules (v2)", () => {
         });
       });
   });
+
+  it("answers 404 when setting the state of a module that does not exist", async () => {
+    for (const loaded of [true, false]) {
+      await request(REST_URL)
+        .put("/api/v2/modules/NoSuchModule")
+        .set("Authorization", `Bearer ${key}`)
+        .trustLocalhost(true)
+        .send({ loaded })
+        .expect(404);
+    }
+  });
+
+  it("can load a module that is only on disk via PUT", async () => {
+    for (const loaded of [true, false]) {
+      await request(REST_URL)
+        .put("/api/v2/modules/Scheduler")
+        .set("Authorization", `Bearer ${key}`)
+        .trustLocalhost(true)
+        .send({ loaded })
+        .expect(200);
+      await request(REST_URL)
+        .get("/api/v2/modules/Scheduler")
+        .set("Authorization", `Bearer ${key}`)
+        .trustLocalhost(true)
+        .expect(200)
+        .then((response) => {
+          expect(response.body.loaded).toEqual(loaded);
+        });
+    }
+  });
 });

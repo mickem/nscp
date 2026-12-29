@@ -67,6 +67,9 @@ If the body's `path` field is empty the URL `{path}` is used. The `key`
 field is required. A response of `{"status":"success","keys":1}` means one
 update was queued.
 
+If the core could not make a change the answer is `500` with the reason. In a
+batch the other changes may still have been made.
+
 > **Note:** writes are queued in memory. Call
 > `POST /api/v2/settings/command` with `{"command": "save"}` to persist
 > them, or `{"command": "reload"}` to restart the service so it picks up

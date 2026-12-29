@@ -60,10 +60,10 @@ class SettingsControllerTest : public RestControllersTest {
     node->set_key(key);
     node->set_value(value);
   }
-  // Answer every request with this one payload.
+  // Answer everything that is asked with this payload, once each as the core does.
   static void answer_with(const settings_response::Response &payload) {
-    g_core.on_settings = [payload](const settings_request &, settings_response &out) {
-      out.add_payload()->CopyFrom(payload);
+    g_core.on_settings = [payload](const settings_request &request, settings_response &out) {
+      for (int i = 0; i < request.payload_size(); ++i) out.add_payload()->CopyFrom(payload);
       return true;
     };
   }
@@ -215,8 +215,11 @@ TEST_F(SettingsControllerTest, DeleteRemovesOneKeyByQueryOrBody) {
 TEST_F(SettingsControllerTest, DeletingAPathRemovesEverythingBelowItDeepestFirst) {
   grant("settings.delete");
   g_core.on_settings = [](const settings_request &request, settings_response &out) {
+    if (!request.payload(0).has_query()) {
+      for (int i = 0; i < request.payload_size(); ++i) out.add_payload();
+      return true;
+    }
     settings_response::Response *payload = out.add_payload();
-    if (!request.payload(0).has_query()) return true;
     if (request.payload(0).query().include_keys()) {
       add_node(*payload, "/a", "k1");
       add_node(*payload, "/a/b/c", "k2");
@@ -235,6 +238,49 @@ TEST_F(SettingsControllerTest, DeletingAPathRemovesEverythingBelowItDeepestFirst
   EXPECT_EQ(parse(*send(controller, "DELETE", "/api/v2/settings/a", "recursive=false")), json::parse(R"({"status":"success","keys":1,"recursive":false})"));
   ASSERT_EQ(g_core.settings.size(), 1u);
   EXPECT_EQ(updates_of(g_core.settings[0]), string_list{"/a||"});
+}
+
+// The core says OK with a message when a write failed, so the message alone has
+// to make it a failure - also when only one update of a batch did.
+TEST_F(SettingsControllerTest, AFailedUpdateIsNotASuccess) {
+  grant("settings.put");
+  grant("settings.delete");
+  const std::string batch = R"([{"key":"k1","value":"v1"},{"key":"k2","value":"v2"}])";
+  const auto expect_failure = [&](const std::string &reason) {
+    for (const std::string verb : {"PUT", "DELETE"}) {
+      const auto response = send(controller, verb, "/api/v2/settings/a", "", batch);
+      EXPECT_EQ(response->getCode(), HTTP_SERVER_ERROR) << verb;
+      EXPECT_EQ(response->getBody(), reason) << verb;
+    }
+  };
+
+  expect_failure("Failed to update the settings");  // no answer at all
+
+  g_core.on_settings = [](const settings_request &, settings_response &out) {
+    out.add_payload();
+    return true;
+  };
+  expect_failure("Failed to update the settings");  // one answer to two updates
+
+  g_core.on_settings = [](const settings_request &, settings_response &out) {
+    out.add_payload();
+    out.add_payload()->mutable_result()->set_message("Settings error: locked");
+    return true;
+  };
+  expect_failure("Settings error: locked");
+
+  g_core.on_settings = [](const settings_request &, settings_response &out) {
+    out.add_payload()->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+    out.add_payload();
+    return true;
+  };
+  expect_failure("Failed to update the settings");
+}
+
+TEST_F(SettingsControllerTest, AnEmptyBatchChangesNothing) {
+  grant("settings.put");
+  EXPECT_EQ(parse(*send(controller, "PUT", "/api/v2/settings/a", "", "[]")), json::parse(R"({"status":"success","keys":0})"));
+  EXPECT_TRUE(g_core.settings.empty());
 }
 
 TEST_F(SettingsControllerTest, DeleteNeedsATarget) {
@@ -759,6 +805,22 @@ TEST_F(ModulesControllerTest, PutMovesAModuleToTheStateAskedFor) {
   EXPECT_EQ(last_control(), std::make_pair(static_cast<int>(PB::Registry::Command::LOAD), std::string("Off")));
   EXPECT_EQ(send(controller, "PUT", "/api/v2/modules/On", "", R"({"loaded":false})")->getCode(), HTTP_OK);
   EXPECT_EQ(last_control(), std::make_pair(static_cast<int>(PB::Registry::Command::UNLOAD), std::string("On")));
+}
+
+TEST_F(ModulesControllerTest, PutOfAModuleThatDoesNotExistIsNotFound) {
+  grant("modules.put");
+  grant("modules.load");
+  grant("modules.unload");
+  serve_registry({});
+  for (const std::string body : {R"({"loaded":true})", R"({"loaded":false})"}) {
+    const auto response = send(controller, "PUT", "/api/v2/modules/Nope", "", body);
+    EXPECT_EQ(response->getCode(), HTTP_NOT_FOUND) << body;
+    EXPECT_EQ(response->getBody(), "Module not found: Nope") << body;
+  }
+  EXPECT_EQ(controls(), 0u);
+
+  g_core.on_registry = nullptr;
+  EXPECT_EQ(send(controller, "PUT", "/api/v2/modules/Nope", "", R"({"loaded":true})")->getCode(), HTTP_SERVER_ERROR) << "no answer is not a no";
 }
 
 TEST_F(ModulesControllerTest, PutRejectsABodyItCannotRead) {
