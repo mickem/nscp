@@ -23,11 +23,14 @@ namespace win_list_processes {
 //     counted from when it failed. That is long enough not to repeat it for
 //     every process a scan finds, and short enough that a domain controller
 //     which was briefly unreachable does not leave the owner blank until the
-//     agent restarts.
+//     agent restarts. Whether it has expired is judged at the time the caller's
+//     scan started, so a scan that takes longer than `failure_ttl` does not
+//     repeat its own failures.
 //   * The lock is not held during a lookup, which can block for seconds, so
 //     names that are known already are served meanwhile. A thread asking for
 //     the very SID being looked up waits for that answer instead of sending
-//     the same question.
+//     the same question - unless the lookup is the retry of a failure, when it
+//     gets the empty name it would have had a moment earlier.
 class account_name_cache {
  public:
   typedef std::chrono::steady_clock clock;
@@ -39,16 +42,19 @@ class account_name_cache {
   account_name_cache(const account_name_cache &) = delete;
   account_name_cache &operator=(const account_name_cache &) = delete;
 
-  // The account name for `sid`, or an empty string when it has none. An
+  // The account name for `sid`, or an empty string when it has none.
+  // `scan_started` is one time for a whole scan, on the cache's clock. An
   // exception from `lookup` reaches the caller and nothing is remembered; a
   // thread that was waiting for the answer then does the lookup itself.
-  std::string resolve(const std::string &sid, const lookup_function &lookup) {
+  std::string resolve(const std::string &sid, const clock::time_point scan_started, const lookup_function &lookup) {
     {
       std::unique_lock<std::mutex> lock(mutex_);
       while (true) {
         const std::map<std::string, entry>::const_iterator it = entries_.find(sid);
-        if (it != entries_.end() && (it->second.found || now_() < it->second.expires)) return it->second.name;
+        const bool known = it != entries_.end();
+        if (known && (it->second.found || scan_started < it->second.expires)) return it->second.name;
         if (in_progress_.insert(sid).second) break;
+        if (known) return it->second.name;
         done_.wait(lock);
       }
     }

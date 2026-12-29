@@ -69,7 +69,7 @@ bool lookup_account_name(const PSID sid, std::string &account) {
 // Fill the process owner (username = DOMAIN\name, sid = SID string) from the
 // process token. Best-effort: opening the token or resolving the name fails for
 // system/protected processes, leaving the fields empty.
-void fill_process_owner(HANDLE handle, process_info &entry) {
+void fill_process_owner(HANDLE handle, process_info &entry, const account_name_cache::clock::time_point scan_started) {
   generic_handle token;
   if (!OpenProcessToken(handle, TOKEN_QUERY, token.ref())) return;
 
@@ -94,7 +94,7 @@ void fill_process_owner(HANDLE handle, process_info &entry) {
     if (lookup_account_name(psid, username)) entry.username = username;
     return;
   }
-  entry.username = owner_names.resolve(sid_key, [psid](std::string &name) { return lookup_account_name(psid, name); });
+  entry.username = owner_names.resolve(sid_key, scan_started, [psid](std::string &name) { return lookup_account_name(psid, name); });
 }
 
 // Store a full image path as filename and its last component as exe.
@@ -115,7 +115,7 @@ void set_image_path(process_info &entry, const std::wstring &path) {
 // there the limited-only path never runs, because OpenProcess does not know the
 // flag. Each group Windows refuses stays unread on the entry and its keywords
 // render "unknown" (see process_info::has_memory and friends).
-void read_query_counters(const HANDLE handle, process_info &entry, const bool resolve_owner) {
+void read_query_counters(const HANDLE handle, process_info &entry, const bool resolve_owner, const account_name_cache::clock::time_point scan_started) {
   DWORD handleCount = 0;
   if (GetProcessHandleCount(handle, &handleCount)) {
     entry.handleCount = handleCount;
@@ -200,7 +200,7 @@ void read_query_counters(const HANDLE handle, process_info &entry, const bool re
   // on every check_process by default (especially process=* which would resolve
   // hundreds of owners). OpenProcessToken needs only the limited right, but a
   // protected process may still refuse its token; the owner then stays empty.
-  if (resolve_owner) fill_process_owner(handle, entry);
+  if (resolve_owner) fill_process_owner(handle, entry, scan_started);
 }
 }  // namespace
 void enable_token_privilege(LPTSTR privilege, bool enable) {
@@ -308,7 +308,7 @@ void nscpGetCommandLine(const HANDLE hProcess, const LPVOID pebAddress, process_
   delete[] commandLineContents;
 }
 
-process_info describe_pid(DWORD pid, bool deep_scan, bool ignore_unreadable, bool resolve_owner) {
+process_info describe_pid(DWORD pid, bool deep_scan, bool ignore_unreadable, bool resolve_owner, const account_name_cache::clock::time_point scan_started) {
   process_info entry;
   entry.pid = pid;
   entry.started = true;
@@ -370,7 +370,7 @@ process_info describe_pid(DWORD pid, bool deep_scan, bool ignore_unreadable, boo
     // CPU times, handle counts, wow64 and the owner need no more than the
     // limited right, and memory is tried. The command line cannot be had: it
     // is read out of the process's memory, which needs PROCESS_VM_READ.
-    if (deep_scan) read_query_counters(handle, entry, resolve_owner);
+    if (deep_scan) read_query_counters(handle, entry, resolve_owner, scan_started);
     return entry;
   }
 
@@ -381,7 +381,7 @@ process_info describe_pid(DWORD pid, bool deep_scan, bool ignore_unreadable, boo
   }
 
   if (deep_scan) {
-    read_query_counters(handle, entry, resolve_owner);
+    read_query_counters(handle, entry, resolve_owner, scan_started);
 
     // The command line lives in the process's own memory (PEB ->
     // ProcessParameters), so this is the one read that needs PROCESS_VM_READ.
@@ -524,6 +524,7 @@ class debug_privilege_scope {
 process_list enumerate_processes(bool ignore_unreadable, bool find_16bit, bool deep_scan, error_reporter *error_interface, unsigned int buffer_size,
                                  bool resolve_owner) {
   const debug_privilege_scope debug_privilege(error_interface, false);
+  const account_name_cache::clock::time_point scan_started = account_name_cache::clock::now();
 
   std::list<process_info> ret;
   const std::vector<DWORD> dwPIDs = enum_pids(buffer_size, error_interface);
@@ -533,11 +534,11 @@ process_list enumerate_processes(bool ignore_unreadable, bool find_16bit, bool d
     entry.hung = false;
     try {
       try {
-        entry = describe_pid(dwPIDs[i], deep_scan, ignore_unreadable, resolve_owner);
+        entry = describe_pid(dwPIDs[i], deep_scan, ignore_unreadable, resolve_owner, scan_started);
       } catch (const nsclient::nsclient_exception &e) {
         if (deep_scan) {
           try {
-            entry = describe_pid(dwPIDs[i], false, ignore_unreadable, resolve_owner);
+            entry = describe_pid(dwPIDs[i], false, ignore_unreadable, resolve_owner, scan_started);
           } catch (const nsclient::nsclient_exception &e2) {
             if (error_interface != nullptr) error_interface->report_debug(e2.reason());
           }
@@ -581,6 +582,7 @@ process_list enumerate_processes(bool ignore_unreadable, bool find_16bit, bool d
 typedef std::map<DWORD, process_info> process_map;
 process_map get_process_data(bool ignore_unreadable, error_reporter *error_interface, const unsigned int buffer_size = DEFAULT_BUFFER_SIZE) {
   process_map ret;
+  const account_name_cache::clock::time_point scan_started = account_name_cache::clock::now();
   const std::vector<DWORD> dwPIDs = enum_pids(buffer_size, error_interface);
   for (std::size_t i = 0; i < dwPIDs.size(); ++i) {
     if (dwPIDs[i] == 0) continue;
@@ -590,7 +592,7 @@ process_map get_process_data(bool ignore_unreadable, error_reporter *error_inter
       try {
         // The delta path is for CPU% sampling and stays fast: owner resolution is
         // only available on the default (non-delta) scan.
-        entry = describe_pid(dwPIDs[i], true, ignore_unreadable, false);
+        entry = describe_pid(dwPIDs[i], true, ignore_unreadable, false, scan_started);
       } catch (const nsclient::nsclient_exception &e) {
         if (!ignore_unreadable && error_interface != nullptr) error_interface->report_debug(e.reason());
         continue;
