@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
+#include <atomic>
 #include <boost/date_time/gregorian/gregorian.hpp>
-#include <boost/interprocess/detail/atomic.hpp>
+#include <cstdint>
 #include <scheduler/simple_scheduler.hpp>
 #include <str/utf8.hpp>
 
@@ -10,37 +11,30 @@ boost::posix_time::ptime time_t_epoch(boost::gregorian::date(1970, 1, 1));
 
 namespace simple_scheduler {
 
-volatile uint32_t metric_executed = 0;
-volatile uint32_t metric_compleated = 0;
-volatile uint32_t metric_errors = 0;
-volatile uint32_t metric_time = 0;
-volatile uint32_t metric_count = 0;
-volatile uint32_t metric_max_time = 0;
-volatile uint32_t metric_start = 0;
-using namespace boost::interprocess::ipcdetail;
-inline void my_atomic_add(volatile boost::uint32_t *mem, boost::uint32_t value) {
-  uint32_t old, c(atomic_read32(mem));
-  while ((old = atomic_cas32(mem, c + value, c)) != c) {
-    c = old;
-  }
-}
+std::atomic<std::uint32_t> metric_executed{0};
+std::atomic<std::uint32_t> metric_compleated{0};
+std::atomic<std::uint32_t> metric_errors{0};
+std::atomic<std::uint32_t> metric_time{0};
+std::atomic<std::uint32_t> metric_count{0};
+std::atomic<std::uint32_t> metric_max_time{0};
+std::atomic<std::uint32_t> metric_start{0};
 
 bool scheduler::has_metrics() const { return true; }
 
-int scheduler::get_metric_executed() const { return atomic_read32(&metric_executed); }
-int scheduler::get_metric_compleated() const { return atomic_read32(&metric_compleated); }
-int scheduler::get_metric_errors() const { return atomic_read32(&metric_errors); }
+int scheduler::get_metric_executed() const { return metric_executed.load(); }
+int scheduler::get_metric_compleated() const { return metric_compleated.load(); }
+int scheduler::get_metric_errors() const { return metric_errors.load(); }
 std::size_t scheduler::get_metric_threads() const { return thread_count_; }
 std::size_t scheduler::get_metric_ql() { return queue_.size(); }
 int scheduler::get_avg_time() const {
-  const uint32_t t = atomic_read32(&metric_time);
-  const uint32_t c = atomic_read32(&metric_count);
+  const uint32_t t = metric_time.load();
+  const uint32_t c = metric_count.load();
   if (c == 0) {
     return 0;
   }
   if (t > 4000000000) {
-    atomic_write32(&metric_time, 0);
-    atomic_write32(&metric_count, 0);
+    metric_time = 0;
+    metric_count = 0;
   }
   return t / c;
 }
@@ -48,7 +42,7 @@ int scheduler::get_avg_time() const {
 int scheduler::get_metric_rate() const {
   const boost::posix_time::time_duration diff = now() - time_t_epoch;
   const uint32_t total_time = static_cast<uint32_t>(diff.total_seconds()) - metric_start;
-  const uint32_t count = atomic_read32(&metric_compleated);
+  const uint32_t count = metric_compleated.load();
   if (total_time == 0) {
     return 0;
   }
@@ -298,14 +292,14 @@ void scheduler::thread_proc(const int id) {
         continue;
       } catch (...) {
         if (!queue_.push(instance.value())) {
-          atomic_inc32(&metric_errors);
+          ++metric_errors;
           log_error(__FILE__, __LINE__, "Failed to push item");
         }
         continue;
       }
 
       boost::posix_time::ptime now_time = now();
-      atomic_inc32(&metric_executed);
+      ++metric_executed;
       op_task_object item = get_task(instance.value().schedule_id);
       if (item) {
         // Recorded for stop() to name if this task outlasts its timeout.
@@ -329,31 +323,31 @@ void scheduler::thread_proc(const int id) {
           }
           boost::posix_time::time_duration duration = now() - now_time;
 
-          my_atomic_add(&metric_time, static_cast<uint32_t>(duration.total_milliseconds()));
-          atomic_inc32(&metric_count);
+          metric_time += static_cast<uint32_t>(duration.total_milliseconds());
+          ++metric_count;
           if (to_reschedule) {
             reschedule(item.value(), now_time);
-            atomic_inc32(&metric_compleated);
+            ++metric_compleated;
           } else {
-            atomic_inc32(&metric_errors);
+            ++metric_errors;
             log_trace(__FILE__, __LINE__, "Abandoning: " + item.value().to_string());
           }
         } catch (...) {
-          atomic_inc32(&metric_errors);
+          ++metric_errors;
           log_error(__FILE__, __LINE__, "UNKNOWN ERROR RUNNING TASK: " + item.value().tag);
           reschedule(item.value(), now_time);
         }
       } else {
-        atomic_inc32(&metric_errors);
+        ++metric_errors;
         log_error(__FILE__, __LINE__, "Task not found: " + str::xtos(instance.value().schedule_id));
       }
     }
   } catch (const boost::thread_interrupted &) {
   } catch (const std::exception &e) {
-    atomic_inc32(&metric_errors);
+    ++metric_errors;
     log_error(__FILE__, __LINE__, "Exception in scheduler thread (thread will be killed): " + utf8::utf8_from_native(e.what()));
   } catch (...) {
-    atomic_inc32(&metric_errors);
+    ++metric_errors;
     log_error(__FILE__, __LINE__, "Exception in scheduler thread (thread will be killed)");
   }
   log_trace(__FILE__, __LINE__, "Terminating thread: " + str::xtos(id));
