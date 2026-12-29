@@ -45,9 +45,11 @@ bool write_test_cert(const std::string &path, const std::string &cn, long not_be
   X509_gmtime_adj(X509_getm_notBefore(x), static_cast<long>(not_before_days) * 24 * 3600);
   X509_gmtime_adj(X509_getm_notAfter(x), static_cast<long>(not_after_days) * 24 * 3600);
   X509_set_pubkey(x, pkey);
-  X509_NAME *name = X509_get_subject_name(x);
+  X509_NAME *name = X509_NAME_new();
   X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>(cn.c_str()), -1, -1, 0);
+  X509_set_subject_name(x, name);
   X509_set_issuer_name(x, name);
+  X509_NAME_free(name);
   X509_sign(x, pkey, EVP_sha256());
 
   BIO *bio = BIO_new_file(path.c_str(), "wb");

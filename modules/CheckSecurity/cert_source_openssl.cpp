@@ -38,7 +38,7 @@ using openssl_str = std::unique_ptr<char, openssl_free_deleter>;
 
 namespace {
 
-std::string name_to_string(X509_NAME *name) {
+std::string name_to_string(const X509_NAME *name) {
   if (name == nullptr) return "";
   char buf[1024] = {0};
   X509_NAME_oneline(name, buf, sizeof(buf) - 1);

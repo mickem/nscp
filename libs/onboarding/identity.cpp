@@ -20,6 +20,9 @@ struct evp_pkey_ctx_deleter {
 struct x509_req_deleter {
   void operator()(X509_REQ *p) const { X509_REQ_free(p); }
 };
+struct x509_name_deleter {
+  void operator()(X509_NAME *p) const { X509_NAME_free(p); }
+};
 struct bio_deleter {
   void operator()(BIO *p) const { BIO_free(p); }
 };
@@ -27,6 +30,7 @@ struct bio_deleter {
 typedef std::unique_ptr<EVP_PKEY, evp_pkey_deleter> pkey_ptr;
 typedef std::unique_ptr<EVP_PKEY_CTX, evp_pkey_ctx_deleter> pkey_ctx_ptr;
 typedef std::unique_ptr<X509_REQ, x509_req_deleter> x509_req_ptr;
+typedef std::unique_ptr<X509_NAME, x509_name_deleter> x509_name_ptr;
 typedef std::unique_ptr<BIO, bio_deleter> bio_ptr;
 
 onboarding::onboarding_error openssl_error(const std::string &operation) {
@@ -65,8 +69,9 @@ onboarding::identity onboarding::generate_identity(const std::string &cn) {
   if (!req || X509_REQ_set_version(req.get(), 0L) != 1) {
     throw openssl_error("Creating certificate request");
   }
-  X509_NAME *name = X509_REQ_get_subject_name(req.get());
-  if (X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>(cn.c_str()), -1, -1, 0) != 1) {
+  const x509_name_ptr name(X509_NAME_new());
+  if (!name || X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>(cn.c_str()), -1, -1, 0) != 1 ||
+      X509_REQ_set_subject_name(req.get(), name.get()) != 1) {
     throw openssl_error("Setting certificate request subject");
   }
   if (X509_REQ_set_pubkey(req.get(), pkey.get()) != 1) {
