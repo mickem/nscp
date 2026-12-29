@@ -277,8 +277,32 @@ bool apply_ata_identify(smart_drive &drive, const std::vector<unsigned char> &id
   return true;
 }
 
-void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute> &attributes, const bool *status_failed) {
-  drive.attributes = attributes;
+namespace {
+// The SSDs Apple fitted to its Intel Macs ("APPLE SSD TS0128F", "APPLE SSD
+// SM0256G") fill their attribute table in their own way. Read off one, a
+// TS0128F in a MacBookAir6,1 that macOS and its own RETURN STATUS call
+// healthy: most attributes have flags of 0, a threshold of 100 and a
+// normalised value at or under it - 0, or 100 minus the temperature, or a byte
+// that changes from one read to the next - so that by the standard reading
+// four of them are failing, and not the same four twice. Only the attributes
+// the drive flags (169, 173) carry a threshold that reads like one.
+bool is_apple_ssd(const std::string &model) { return model.compare(0, 9, "APPLE SSD") == 0; }
+
+void apply_apple_ssd_quirks(std::vector<smart_attribute> &attributes) {
+  for (smart_attribute &a : attributes) {
+    if (a.flags == 0) a.threshold_meant = false;
+    // 174 and 175 count megabytes on these drives, not power losses and
+    // program failures: they move with every read and write.
+    if (a.id == 174) a.name = "Host_Reads_MiB";
+    if (a.id == 175) a.name = "Host_Writes_MiB";
+  }
+}
+}  // namespace
+
+void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute> &parsed, const bool *status_failed) {
+  drive.attributes = parsed;
+  if (is_apple_ssd(drive.model)) apply_apple_ssd_quirks(drive.attributes);
+  const std::vector<smart_attribute> &attributes = drive.attributes;
 
   drive.reallocated_sectors = counter(attributes, 5);
   drive.reallocation_events = counter(attributes, 196);

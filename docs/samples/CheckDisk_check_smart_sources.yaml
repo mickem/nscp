@@ -56,7 +56,7 @@ macos:
   without: 'An open or a read the system refuses gives `smart_state=denied`, any other failure (or a page of zeros) `error`; either makes the check UNKNOWN without performance data.'
 - source: 'IOKit plug-in `IOATASMARTInterface` (`GetATAIdentifyData`, `SMARTReadData`, `SMARTReadDataThresholds`, `SMARTReturnStatus`, and for an SSD `SMARTReadLogAtAddress` of the Device Statistics log 04h) of the driver that publishes `SMART Capable`'
   provides: SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=iokit`)
-  note: The privilege it needs has not been established, and this half of the reader has not been run on a physical drive.
+  note: Read without root by an administrator's account on the Apple SSD of an Intel MacBook Air; no hard disk and no third-party drive has been read. Whether the unprivileged service account may read it has not been established.
   requires:
   - a SATA/ATA drive whose driver offers SMART (most USB enclosures do not)
   - the Device Statistics log, for `wear` on an SSD

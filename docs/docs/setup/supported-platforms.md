@@ -50,7 +50,7 @@ the Python script engine and `CheckMySQL` are not in the package; the
 temperature, sensor, CPU frequency, pending reboot and hardware checks have no
 macOS reader and answer UNKNOWN; `check_connections` answers "not implemented"
 and `check_ping` cannot open its raw socket as the unprivileged service
-account; `check_smart` has not been tried on a SATA drive yet; and a few
+account; `check_smart` has read two Macs' own SSDs and no other drive yet; and a few
 values Darwin does not have are reported as unknown rather than 0. See [What
 is not in the macOS build
 yet](installing.md#what-is-not-in-the-macos-build-yet) for the list, and

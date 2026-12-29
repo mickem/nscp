@@ -383,7 +383,7 @@ its entry is removed.
 | `check_connections`                                         | Answers "not implemented on this platform": it reads `/proc/net` on Linux.                                                                                            |
 | `check_ping`                                                | Reports that it cannot open its socket rather than a round-trip time. It opens a raw ICMP socket, which macOS only lets root do, and the agent runs as `_nsclient`.   |
 | `check_kernel_stats`                                        | Only the `threads` row. `type=ctxt` and `type=processes` are UNKNOWN: Darwin keeps no unprivileged count of context switches or forks.                                |
-| `check_smart`                                               | Reads NVMe and SATA drives through IOKit. NVMe is proven against `smartctl` on a physical Mac; the SATA half has not met a physical drive, and whether `_nsclient` may read either is not established.                      |
+| `check_smart`                                               | Reads NVMe and SATA drives through IOKit. Proven on one NVMe and one Apple SATA-era SSD; no hard disk or third-party SATA drive has been read, and whether `_nsclient` may read a drive is not established.                      |
 
 **Values that are missing from a check that otherwise works.** A value with no
 Darwin counterpart is reported as absent - the keyword renders `unknown`,

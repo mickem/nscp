@@ -30,10 +30,13 @@ struct smart_attribute {
   int worst = 0;          // lowest normalised value seen
   int threshold = 0;      // the vendor's failure threshold for `current`, 0 = never fails
   std::uint64_t raw = 0;  // 48-bit raw value, vendor-specific meaning
+  // False for a threshold the drive publishes but does not mean (see
+  // apply_ata_attributes): it is still shown, and never counts as failing.
+  bool threshold_meant = true;
 
   bool prefailure() const { return (flags & 0x01) != 0; }
   // smartctl's FAILING_NOW: the normalised value is at or below a non-zero threshold.
-  bool failing_now() const { return threshold > 0 && current > 0 && current <= threshold; }
+  bool failing_now() const { return threshold_meant && threshold > 0 && current > 0 && current <= threshold; }
 };
 
 // Whether SMART data could be read for a drive, and if not why. The check's
