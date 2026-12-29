@@ -167,6 +167,14 @@ std::string describe(const std::string &what, const IOReturn result) {
   return ss.str();
 }
 
+darwin_source::page_observer observer = nullptr;
+
+// Reports a buffer to the observer, if there is one, and hands the result on.
+IOReturn seen(const char *call, const IOReturn result, const std::vector<unsigned char> &page) {
+  if (observer != nullptr) observer(call, result, page);
+  return result;
+}
+
 void fail(smart_drive &drive, const std::string &what, const IOReturn result) {
   drive.state = darwin_source::state_of_failure(result);
   drive.error = describe(what, result);
@@ -184,7 +192,7 @@ void read_nvme(smart_drive &drive, const io_service_t service) {
   IOReturn result = smart.open(service, kIONVMeSMARTUserClientTypeID, kIONVMeSMARTInterfaceID);
   if (result != kIOReturnSuccess) return fail(drive, "opening the NVMe SMART plug-in", result);
   std::vector<unsigned char> log = page_buffer();
-  result = (*smart.table)->SMARTReadData(smart.table, reinterpret_cast<NVMeSMARTData *>(log.data()));
+  result = seen("NVMe SMARTReadData", (*smart.table)->SMARTReadData(smart.table, reinterpret_cast<NVMeSMARTData *>(log.data())), log);
   if (result != kIOReturnSuccess) return fail(drive, "reading the NVMe health log", result);
   log.resize(page_size);
   if (detail::is_blank(log)) {
@@ -205,7 +213,7 @@ void read_ata(smart_drive &drive, const io_service_t service) {
 
   std::vector<unsigned char> identify = page_buffer();
   UInt32 length = 0;
-  result = (*smart.table)->GetATAIdentifyData(smart.table, identify.data(), page_size, &length);
+  result = seen("GetATAIdentifyData", (*smart.table)->GetATAIdentifyData(smart.table, identify.data(), page_size, &length), identify);
   if (result != kIOReturnSuccess) return fail(drive, "ATA IDENTIFY", result);
   identify.resize(page_size);
   // A sector that was not filled has the "SMART supported" bit clear, and
@@ -219,7 +227,7 @@ void read_ata(smart_drive &drive, const io_service_t service) {
   if (!apply_ata_identify(drive, identify)) return;
 
   std::vector<unsigned char> values = page_buffer();
-  result = (*smart.table)->SMARTReadData(smart.table, reinterpret_cast<ATASMARTData *>(values.data()));
+  result = seen("SMARTReadData", (*smart.table)->SMARTReadData(smart.table, reinterpret_cast<ATASMARTData *>(values.data())), values);
   if (result != kIOReturnSuccess) return fail(drive, "SMART READ DATA", result);
   values.resize(page_size);
   if (detail::is_blank(values)) {
@@ -229,11 +237,14 @@ void read_ata(smart_drive &drive, const io_service_t service) {
   }
 
   std::vector<unsigned char> thresholds = page_buffer();
-  result = (*smart.table)->SMARTReadDataThresholds(smart.table, reinterpret_cast<ATASMARTDataThresholds *>(thresholds.data()));
+  result = seen("SMARTReadDataThresholds", (*smart.table)->SMARTReadDataThresholds(smart.table, reinterpret_cast<ATASMARTDataThresholds *>(thresholds.data())),
+                thresholds);
   if (result != kIOReturnSuccess) thresholds.clear();
 
   Boolean exceeded = false;
-  const bool have_status = (*smart.table)->SMARTReturnStatus(smart.table, &exceeded) == kIOReturnSuccess;
+  const IOReturn status = (*smart.table)->SMARTReturnStatus(smart.table, &exceeded);
+  seen("SMARTReturnStatus", status, std::vector<unsigned char>(1, exceeded ? 1 : 0));
+  const bool have_status = status == kIOReturnSuccess;
   const bool failed = exceeded != 0;
 
   drive.source = "iokit";
@@ -243,7 +254,8 @@ void read_ata(smart_drive &drive, const io_service_t service) {
   if (drive.media == "ssd") {
     // Log 04h (Device Statistics), pages 00h-07h.
     std::vector<unsigned char> statistics = page_buffer();
-    result = (*smart.table)->SMARTReadLogAtAddress(smart.table, 0x04, statistics.data(), static_cast<UInt32>(statistics.size()));
+    result = seen("SMARTReadLogAtAddress 04h",
+                  (*smart.table)->SMARTReadLogAtAddress(smart.table, 0x04, statistics.data(), static_cast<UInt32>(statistics.size())), statistics);
     if (result == kIOReturnSuccess) drive.wear = endurance_used_from_device_statistics(statistics);
   }
 }
@@ -273,6 +285,8 @@ std::string protocol_of_interconnect(const std::string &interconnect) {
   if (interconnect == kIOPropertyPhysicalInterconnectTypeSerialAttachedSCSI || interconnect == kIOPropertyPhysicalInterconnectTypeSCSIParallel) return "scsi";
   return "unknown";
 }
+
+void set_page_observer(const page_observer next) { observer = next; }
 
 smart_state state_of_failure(const IOReturn result) {
   return result == kIOReturnNotPrivileged || result == kIOReturnNotPermitted ? smart_state::denied : smart_state::error;
