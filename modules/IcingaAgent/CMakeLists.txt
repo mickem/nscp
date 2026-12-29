@@ -110,3 +110,31 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
+
+# The identity on disk and the import command around it. A binary of their
+# own: they need OpenSSL and, for the command, the stub core. The service
+# manager (icinga_agent_service.cpp) is left out on purpose, the test brings a
+# stub so that running it never stops a real icinga2.
+NSCP_CREATE_TEST(
+    icinga_agent_identity_test
+    SOURCES
+        icinga_agent_pki_test.cpp
+        icinga_agent_import_command_test.cpp
+        icinga_agent_import.cpp
+        icinga_agent_import_command.cpp
+        icinga_agent_pki.cpp
+        icinga_agent_pki_test_support.hpp
+        ${NSCP_DEF_PLUGIN_CPP}
+    LIBRARIES
+        GTest::gtest_main
+        nscp_net
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_PROGRAM_OPTIONS_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
+        ${NSCP_DEF_PLUGIN_LIB}
+        ${OPENSSL_LIBRARIES}
+        ${EXTRA_LIBS}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
