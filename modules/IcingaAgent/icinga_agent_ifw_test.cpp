@@ -213,11 +213,20 @@ TEST(IfwPlugins, Users) {
 
   // One user: that user's sessions, and "1:" alerts when there is none.
   t = plugin("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["'backup'"],"IcingaCheckUsers_Object_Critical":"1:"})");
-  EXPECT_EQ(t.arguments, (args{"filter=user = 'backup'", "warning=none", "critical=count < 1", "empty-state=ignored"}));
+  EXPECT_EQ(t.arguments, (args{"filter=user regexp '(?i)backup'", "warning=none", "critical=count < 1", "empty-state=ignored"}));
+
+  // The plugin finds "backup" under -Username Backup, so the case is not part
+  // of the match, and what an expression would read as its own stands for
+  // itself.
+  t = plugin("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["Backup"]})");
+  EXPECT_EQ(t.arguments.front(), "filter=user regexp '(?i)Backup'");
+  t = plugin("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["svc.sql-01$"]})");
+  EXPECT_EQ(t.arguments.front(), "filter=user regexp '(?i)svc[.]sql[-]01[$]'");
 
   // Several are each held against the thresholds, which one count cannot say.
   EXPECT_NE(refusal("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["a","b"]})").find("-Username"), std::string::npos);
-  EXPECT_NE(refusal("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["o'brien"]})").find("quote"), std::string::npos);
+  EXPECT_NE(refusal("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["o'brien"]})").find("-Username"), std::string::npos);
+  EXPECT_NE(refusal("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["CORP\\backup"]})").find("without a domain"), std::string::npos);
 }
 
 TEST(IfwPlugins, OnlyTheTranslatedOnes) {

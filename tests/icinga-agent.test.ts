@@ -921,7 +921,7 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
           IcingaCheckUsers_Object_Critical: "1:",
         });
         expect(String(cr.command)).toBe(
-          "check_users filter=user = 'no-such-user-here' warning=none critical=count < 1 " +
+          "check_users filter=user regexp '(?i)no[-]such[-]user[-]here' warning=none critical=count < 1 " +
             "empty-state=ignored",
         );
         expect(cr.exit_status).toBe(2);

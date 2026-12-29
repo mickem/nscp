@@ -329,7 +329,7 @@ Some things come out differently, because the query is not the plugin:
 - **`Invoke-IcingaCheckUsers`** counts the sessions somebody is logged on to, at the console or over Remote
   Desktop. The plugin counts every logon session Windows keeps, those of `SYSTEM`, the window manager (`DWM-1`,
   `UMFD-0`) and service accounts among them, so its numbers are higher: a threshold tuned to them needs lowering.
-  `-Username` takes the account name as the session has it, without a domain.
+  `-Username` takes the account name as the session has it, without a domain; its case does not matter.
 
 A plugin that is not in the table is passed on as before and answered with `Unknown command`. An entry under
 `commands` for the service's Icinga command (`Invoke-IcingaCheckEventlog = check_eventlog ...`) answers it instead,
