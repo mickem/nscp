@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -101,14 +102,6 @@ bool is_true(const io_registry_entry_t entry, const CFStringRef key) {
   return value.is(CFBooleanGetTypeID()) && CFBooleanGetValue(static_cast<CFBooleanRef>(value.object));
 }
 
-// Whether a driver offers what a property names. The property is a boolean
-// that is only published when true; anything but an explicit false counts.
-bool offers(const io_registry_entry_t entry, const CFStringRef key) {
-  const cf_ref value(IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0));
-  if (value.object == nullptr) return false;
-  return !value.is(CFBooleanGetTypeID()) || CFBooleanGetValue(static_cast<CFBooleanRef>(value.object));
-}
-
 // A text in one of the dictionaries a storage device describes itself with,
 // from the nearest entry upwards that has the dictionary.
 std::string characteristic(const io_registry_entry_t entry, const CFStringRef dictionary, const CFStringRef key) {
@@ -146,16 +139,21 @@ std::string device_class(const io_registry_entry_t driver) {
 
 enum class capability { none, nvme, ata };
 
+// How far above its block storage driver a disk's SMART may be offered: by the
+// device (the entry above the driver) or by its controller, which is the next
+// one or, with a namespace object between them, the one after. Anything
+// further up is another device's - the bus a bridge hangs on - and its health
+// is not this disk's.
+constexpr int levels_above_driver = 3;
+
 // Walks up from a driver to the entry that offers SMART, which `entry` then
-// holds.
+// holds. The property is a boolean, published as true.
 capability find_smart(const io_registry_entry_t driver, io_ref &entry) {
   IOObjectRetain(driver);
   entry.reset(driver);
-  // The device is the entry above the driver and its controller one or two
-  // further up; the bound is for a registry that loops.
-  for (int depth = 0; depth < 32; ++depth) {
-    if (offers(entry.object, CFSTR(kIOPropertyNVMeSMARTCapableKey))) return capability::nvme;
-    if (offers(entry.object, CFSTR(kIOPropertySMARTCapableKey))) return capability::ata;
+  for (int depth = 0; depth <= levels_above_driver; ++depth) {
+    if (is_true(entry.object, CFSTR(kIOPropertyNVMeSMARTCapableKey))) return capability::nvme;
+    if (is_true(entry.object, CFSTR(kIOPropertySMARTCapableKey))) return capability::ata;
     io_registry_entry_t parent = IO_OBJECT_NULL;
     if (IORegistryEntryGetParentEntry(entry.object, kIOServicePlane, &parent) != KERN_SUCCESS || parent == IO_OBJECT_NULL) break;
     entry.reset(parent);
@@ -210,6 +208,14 @@ void read_ata(smart_drive &drive, const io_service_t service) {
   result = (*smart.table)->GetATAIdentifyData(smart.table, identify.data(), page_size, &length);
   if (result != kIOReturnSuccess) return fail(drive, "ATA IDENTIFY", result);
   identify.resize(page_size);
+  // A sector that was not filled has the "SMART supported" bit clear, and
+  // would make a drive nobody read one that has no SMART - which the default
+  // filter hides.
+  if (length < page_size || detail::is_blank(identify)) {
+    drive.state = smart_state::error;
+    drive.error = "ATA IDENTIFY came back empty";
+    return;
+  }
   if (!apply_ata_identify(drive, identify)) return;
 
   std::vector<unsigned char> values = page_buffer();
@@ -243,11 +249,19 @@ void read_ata(smart_drive &drive, const io_service_t service) {
 }
 
 // disk10 sorts before disk2 as text; compare the numbers.
-bool by_disk_number(const smart_drive &a, const smart_drive &b) {
-  const std::size_t prefix = std::string("/dev/disk").size();
-  if (a.drive.size() <= prefix || b.drive.size() <= prefix) return a.drive < b.drive;
-  return std::atoi(a.drive.c_str() + prefix) < std::atoi(b.drive.c_str() + prefix);
+bool by_disk_number(const std::string &a, const std::string &b) {
+  const std::size_t prefix = std::string("disk").size();
+  if (a.size() <= prefix || b.size() <= prefix) return a < b;
+  const int left = std::atoi(a.c_str() + prefix);
+  const int right = std::atoi(b.c_str() + prefix);
+  return left != right ? left < right : a < b;
 }
+
+// A whole disk and the driver that serves it.
+struct disk_entry {
+  std::string disk;
+  std::shared_ptr<io_ref> driver;
+};
 
 }  // namespace
 
@@ -273,13 +287,22 @@ std::vector<smart_drive> read_drives() {
   // Nobody looked at the disks, which is not the same as there being none.
   if (listed != kIOReturnSuccess) throw std::runtime_error(describe("listing the disks in the IOKit registry", listed));
 
+  // The registry hands the drivers out in no particular order. They are put
+  // in the order of their disks first, so that which of two namespaces of one
+  // controller is listed does not change from one run to the next.
+  std::vector<disk_entry> disks;
+  for (io_object_t next = IOIteratorNext(drivers.object); next != IO_OBJECT_NULL; next = IOIteratorNext(drivers.object)) {
+    const std::shared_ptr<io_ref> held = std::make_shared<io_ref>(next);
+    const std::string disk = disk_on_driver(next);
+    if (!disk.empty()) disks.push_back({disk, held});
+  }
+  std::sort(disks.begin(), disks.end(), [](const disk_entry &a, const disk_entry &b) { return by_disk_number(a.disk, b.disk); });
+
   std::vector<smart_drive> drives;
   std::set<std::uint64_t> seen;
-  io_ref driver;
-  for (driver.reset(IOIteratorNext(drivers.object)); driver.object != IO_OBJECT_NULL; driver.reset(IOIteratorNext(drivers.object))) {
-    const std::string disk = disk_on_driver(driver.object);
-    if (disk.empty()) continue;
-
+  for (const disk_entry &listed_disk : disks) {
+    const std::string &disk = listed_disk.disk;
+    const io_ref &driver = *listed_disk.driver;
     smart_drive drive;
     drive.drive = "/dev/" + disk;
     const CFStringRef device = CFSTR(kIOPropertyDeviceCharacteristicsKey);
@@ -299,10 +322,12 @@ std::vector<smart_drive> read_drives() {
       drive.state = smart_state::unsupported;
       drive.error = "its driver offers no SMART" + (interconnect.empty() ? std::string() : ", attached by " + interconnect);
     } else {
-      // One controller may have several namespaces; its health log is one.
-      std::uint64_t id = 0;
-      if (IORegistryEntryGetRegistryEntryID(entry.object, &id) == KERN_SUCCESS && !seen.insert(id).second) continue;
       if (found == capability::nvme) {
+        // One controller may have several namespaces, each a disk, and one
+        // health log: it is reported once, on the lowest numbered of them. An
+        // ATA drive has its own pages, so two of them are never one.
+        std::uint64_t id = 0;
+        if (IORegistryEntryGetRegistryEntryID(entry.object, &id) == KERN_SUCCESS && !seen.insert(id).second) continue;
         read_nvme(drive, entry.object);
       } else {
         read_ata(drive, entry.object);
@@ -310,7 +335,6 @@ std::vector<smart_drive> read_drives() {
     }
     drives.push_back(drive);
   }
-  std::sort(drives.begin(), drives.end(), by_disk_number);
   return drives;
 }
 
