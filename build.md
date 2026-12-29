@@ -976,6 +976,10 @@ CI: the runner has no drive with SMART, so what is tested there is the no-data
 answer and that the system's plug-ins have the interfaces it asks for. Its NVMe
 half has been compared with `smartctl` by hand on one physical Mac; its ATA
 half has never read a drive. Changes to it want a run on a physical Mac.
+`tools/macos-smart-probe.sh` does that without building the agent: it downloads
+the reader and the decoders, compiles them with a program that prints every
+field, and writes a report to compare with `smartctl` - also on an Intel Mac or
+an older macOS, which the package does not run on.
 
 The source split is three-way. A file named `_win.cpp` is Windows, `_unix.cpp`
 is POSIX and compiles on both Linux and macOS (`file_finder_unix.cpp`,
