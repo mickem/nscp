@@ -147,6 +147,84 @@ describe("REST settings controller", () => {
     });
   });
 
+  // Neither HTTP backend decodes the request target; the settings routes do.
+  // The unit test hands the controller a URL directly, so this is what pins
+  // the whole path - backend, router, controller, store - and would catch a
+  // backend that starts decoding too (%2520 would then come back as a space).
+  describe("a section with a space, named in the URL", () => {
+    const SPACED = "/settings/rest-test/with space";
+    const ENCODED = "/settings/rest-test/with%20space";
+    const auth = () => `Bearer ${key}`;
+
+    it("is written, read, described and deleted by its percent-encoded path", async () => {
+      await request(REST_URL)
+        .put(`/api/v2/settings${ENCODED}`)
+        .set("Authorization", auth())
+        .send([{ key: "marker", value: "spaced" }])
+        .trustLocalhost(true)
+        .expect(200);
+
+      const read = await request(REST_URL)
+        .get(`/api/v2/settings${ENCODED}`)
+        .set("Authorization", auth())
+        .trustLocalhost(true)
+        .expect(200);
+      expect(read.body).toEqual([{ path: SPACED, key: "marker", value: "spaced" }]);
+
+      await request(REST_URL)
+        .get(`/api/v2/settings/descriptions${ENCODED}`)
+        .set("Authorization", auth())
+        .trustLocalhost(true)
+        .expect(200);
+
+      // No body: the path comes from the URL alone, as the web UI sends it.
+      await request(REST_URL)
+        .delete(`/api/v2/settings${ENCODED}?key=marker`)
+        .set("Authorization", auth())
+        .trustLocalhost(true)
+        .expect(200);
+
+      const after = await request(REST_URL)
+        .get(`/api/v2/settings${ENCODED}`)
+        .set("Authorization", auth())
+        .trustLocalhost(true)
+        .expect(200);
+      expect(after.body).toEqual([]);
+    });
+
+    it("decodes once: an escaped percent sign stays a percent sign", async () => {
+      await request(REST_URL)
+        .put("/api/v2/settings/settings/rest-test/pct%2520sign")
+        .set("Authorization", auth())
+        .send([{ key: "marker", value: "pct" }])
+        .trustLocalhost(true)
+        .expect(200);
+
+      const read = await request(REST_URL)
+        .get("/api/v2/settings/settings/rest-test/pct%2520sign")
+        .set("Authorization", auth())
+        .trustLocalhost(true)
+        .expect(200);
+      expect(read.body).toEqual([
+        { path: "/settings/rest-test/pct%20sign", key: "marker", value: "pct" },
+      ]);
+
+      await request(REST_URL)
+        .delete("/api/v2/settings/settings/rest-test/pct%2520sign")
+        .set("Authorization", auth())
+        .trustLocalhost(true)
+        .expect(200);
+    });
+
+    it("refuses a path that does not decode to text", async () => {
+      await request(REST_URL)
+        .get("/api/v2/settings/settings/rest-test/bad%FFbyte")
+        .set("Authorization", auth())
+        .trustLocalhost(true)
+        .expect(400);
+    });
+  });
+
   describe("DELETE method (commit aad7c3f8)", () => {
     it("removes a key via DELETE with a body", async () => {
       // Ensure the key exists first so the delete has something to act on.
