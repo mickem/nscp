@@ -213,9 +213,9 @@ check's own message as UNKNOWN.
     (`nscp ncpa install` writes it). Until it is, the CPU use is not known and `cpu_percent=` answers UNKNOWN with
     a message saying so; the rest of the node works.
 *   The owners in the list a `processes` check prints are looked up once per account and then remembered until the
-    agent restarts (on Windows by each of the server's `threads`), so where accounts are in a directory, a domain or
-    LDAP, the first checks after a start can be slow. `short_output=1` leaves the list out and looks none up, unless
-    `username=` is asked for.
+    agent restarts, so where accounts are in a directory, a domain or LDAP, the first checks after a start can be
+    slow. On Windows an account that could not be looked up is tried again after five minutes. `short_output=1`
+    leaves the list out and looks none up, unless `username=` is asked for.
 *   A process value that could not be read is left out of a walk, and in a check it is `Unknown` in the list and in
     no total; NCPA says 0. Every process passes a filter of 0 (`mem_percent=0`), as with
     NCPA. A total that is not known for any process has no perfdata.
