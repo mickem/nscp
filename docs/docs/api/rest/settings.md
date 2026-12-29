@@ -20,6 +20,16 @@ report is empty and marked `restricted` (see [Problems](#problems)).
 `settings.delete` is intentionally separate from `settings.put` — granting
 write access does not automatically grant the ability to remove keys.
 
+## Paths in the URL
+
+A settings path named in the URL is percent-decoded, so a section with a
+space is addressed as `/api/v2/settings/settings/external%20scripts/alias`.
+Encode each segment and leave the `/` between them alone; a literal `%` is
+`%25`, and `+` is a plus sign, not a space. A path that does not decode to
+UTF-8 text, or that holds a control character, is answered `400`. A path
+given in a JSON body (`"path": "…"`) is taken as written and needs no
+encoding.
+
 ## Read
 
 ### List a path

@@ -248,6 +248,29 @@ TEST_F(SettingsControllerTest, APathFromTheUrlIsPercentDecoded) {
   EXPECT_EQ(g_core.settings[0].payload(0).query().node().path(), "/settings/a+b");
 }
 
+// Decoding is the only way bytes a JSON body cannot carry reach the store. A
+// path that is not UTF-8 would be refused by the protobuf string field it
+// travels in, and a control character names no section: both are answered 400
+// before the core is asked anything. An escaped '%' and UTF-8 are ordinary.
+TEST_F(SettingsControllerTest, APathThatDecodesToInvalidBytesIsRefused) {
+  grant("settings.get");
+  grant("settings.put");
+  grant("settings.delete");
+  answer_with(settings_response::Response());
+
+  for (const std::string bad : {"/settings/a%FFb", "/settings/a%00b", "/settings/a%0Ab", "/settings/a%7Fb", "/settings/%C3"}) {
+    EXPECT_EQ(send(controller, "GET", "/api/v2/settings" + bad)->getCode(), HTTP_BAD_REQUEST) << bad;
+    EXPECT_EQ(send(controller, "GET", "/api/v2/settings/descriptions" + bad)->getCode(), HTTP_BAD_REQUEST) << bad;
+    EXPECT_EQ(send(controller, "PUT", "/api/v2/settings" + bad, "", R"({"key":"k","value":"v"})")->getCode(), HTTP_BAD_REQUEST) << bad;
+    EXPECT_EQ(send(controller, "DELETE", "/api/v2/settings" + bad)->getCode(), HTTP_BAD_REQUEST) << bad;
+  }
+  EXPECT_TRUE(g_core.settings.empty());
+
+  send(controller, "GET", "/api/v2/settings/settings/50%2541%20r%C3%A4k");
+  ASSERT_EQ(g_core.settings.size(), 1u);
+  EXPECT_EQ(g_core.settings[0].payload(0).query().node().path(), "/settings/50%41 r\xC3\xA4k");
+}
+
 TEST_F(SettingsControllerTest, DeletingAPathRemovesEverythingBelowItDeepestFirst) {
   grant("settings.delete");
   g_core.on_settings = [](const settings_request &request, settings_response &out) {
