@@ -3,6 +3,8 @@
 
 #include "settings_controller.hpp"
 
+#include <Helpers.h>
+
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <boost/json.hpp>
@@ -12,6 +14,16 @@
 #include <vector>
 
 namespace json = boost::json;
+
+namespace {
+// The settings path a route captured. Neither HTTP backend decodes the request
+// target, so the capture holds what the client sent: a section with a space
+// arrives as /settings/external%20scripts/alias and matched nothing in the
+// store. Decoded as a path, not as a form: '+' stays '+'. Only the settings
+// routes decode, since a settings path is data the store looks up, while other
+// routes (static files, scripts) have their own rules about what a path may hold.
+std::string settings_path(const boost::smatch &what) { return Mongoose::Helpers::url_decode(what.str(1), false); }
+}  // namespace
 
 settings_controller::settings_controller(const int version, std::shared_ptr<session_manager_interface> session, const nscapi::core_wrapper *core,
                                          unsigned int plugin_id)
@@ -33,7 +45,7 @@ void settings_controller::get(Mongoose::Request &request, boost::smatch &what, M
     return;
   }
 
-  std::string path = what.str(1);
+  std::string path = settings_path(what);
 
   PB::Settings::SettingsRequestMessage rm;
   PB::Settings::SettingsRequestMessage::Request *payload = rm.add_payload();
@@ -79,7 +91,7 @@ void settings_controller::get_desc(Mongoose::Request &request, boost::smatch &wh
     return;
   }
 
-  std::string path = what.str(1);
+  std::string path = settings_path(what);
 
   PB::Settings::SettingsRequestMessage rm_fetch_paths;
   PB::Settings::SettingsRequestMessage::Request *payload_1 = rm_fetch_paths.add_payload();
@@ -286,7 +298,7 @@ void settings_controller::put(Mongoose::Request &request, boost::smatch &what, M
   if (!validate_arguments(1, what, response)) {
     return;
   }
-  std::string path = what.str(1);
+  std::string path = settings_path(what);
 
   try {
     auto root = json::parse(request.getData());
@@ -397,7 +409,7 @@ void settings_controller::del(Mongoose::Request &request, boost::smatch &what, M
   if (!validate_arguments(1, what, response)) {
     return;
   }
-  const std::string path = what.str(1);
+  const std::string path = settings_path(what);
   const std::string body = request.getData();
   const bool recursive = request.get_bool("recursive", true);
 
