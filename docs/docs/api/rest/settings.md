@@ -11,7 +11,8 @@ values, plus drive maintenance operations such as `save`, `load`, `reload`,
 |----------------------------------------------------|--------------------|
 | `GET /…` — read keys, descriptions, status, diff, problems¹ | `settings.get` |
 | `PUT /…` — create or update keys                   | `settings.put`     |
-| `POST /command` — `save` / `load` / `reload`       | `settings.put`     |
+| `POST /command` — `save`                           | `settings.put` or `settings.save` |
+| `POST /command` — `load` / `reload`                | `settings.put`     |
 | `DELETE /…` — remove keys or paths                 | `settings.delete`  |
 
 ¹ `GET /problems` answers any logged-in caller; without `settings.get` the
@@ -19,6 +20,18 @@ report is empty and marked `restricted` (see [Problems](#problems)).
 
 `settings.delete` is intentionally separate from `settings.put` — granting
 write access does not automatically grant the ability to remove keys.
+
+`settings.save` only writes out what is already in memory. It lets a role that
+may enable or disable modules (`modules.enable`, `modules.disable`) make that
+change outlast a restart, without `settings.put`, which can write any key,
+users and roles included.
+
+The settings are saved as a whole: a `save` also writes out every other
+change that is in memory and not yet saved, whoever made it. A change an
+administrator is trying out, meaning to drop it again with `load`, becomes
+permanent when a `settings.save` holder saves in the meantime. Give the grant
+to roles you would let decide *when* the configuration is written, even
+though they cannot decide *what* is in it.
 
 ## Paths in the URL
 
