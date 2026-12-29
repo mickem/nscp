@@ -59,9 +59,12 @@ class NCPAServer : public nscapi::impl::simple_plugin {
   // `token`, the token as configured now.
   bool web_user_available(const std::string &name, const std::string &token, std::string &error);
   // Whether `token --web-user <name>` may replace that user's password: false,
-  // with `error` set, unless it exists, is not a name WEBServer uses itself
-  // and has the role of its own name that `install --web-user` gives it.
+  // with `error` set, unless it exists, is not a name WEBServer uses itself,
+  // has the role of its own name that `install --web-user` gives it, and either
+  // logs in with a token now or has a role with the grants install writes.
   bool web_user_is_token_user(const std::string &name, std::string &error);
+  // Whether /modules loads WEBServer as the settings are now.
+  bool web_server_enabled();
   // The web users whose stored password is this very value, which is how the
   // ones that log in with the token are told apart.
   std::vector<std::string> web_users_with_password(const std::string &password);
