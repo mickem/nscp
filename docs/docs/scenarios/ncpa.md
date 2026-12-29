@@ -68,6 +68,8 @@ Replace `10.0.0.5` with the address of your Nagios server and the token with a l
 | `--allowed-hosts <list>` | Which hosts may connect: a comma separated list of addresses, host names or networks (`10.0.0.0/24`). Written to `[/settings/default]`, as `nscp web install` does, so it also applies to the other servers that inherit it. Left as it is when not given. |
 | `--port <port>` | The TCP port to listen on. Left as it is when not given: `5693`, which is what Nagios expects. |
 | `--default-units <prefix>` | The unit prefix a byte value is scaled to when the request names none: `k`, `Ki`, `M`, `Mi`, `G`, `Gi`, `T` or `Ti`. Left as it is when not given: `Gi`, which is what a stock NCPA agent ships with. |
+| `--web-user <name>` | Also add a REST API user whose password is the NCPA token, and enable `WEBServer`. See [A REST API User That Logs In with the Token](#a-rest-api-user-that-logs-in-with-the-token). Uses `--token`, or the token already set. |
+| `--web-allow-changes` | With `--web-user`: the user may also pass arguments to checks, load, unload, enable and disable modules, and save the settings. |
 | `--help` | List the options. |
 
 `install` starts from what is already configured, so a later run only changes what you pass, and running it again is safe. It does not open the firewall: allow TCP `5693` from the Nagios server.
@@ -108,6 +110,70 @@ Reload the NCPA server or restart NSClient++ for the change to take effect.
 ```
 
 Switch the service definitions to the new token, then make it the main one with `nscp ncpa token --set second-token`.
+If a [REST API user logs in with the token](#a-rest-api-user-that-logs-in-with-the-token), add `--web-user <name>` to
+that last command so its password moves along. A web user has one password, so it follows the main token only.
+
+### A REST API User That Logs In with the Token
+
+A monitoring server that polls the agent over NCPA already holds its token. Nagios XI, for one, writes it into every
+service the NCPA wizard creates. A tool on that server that also wants the agent's [REST API](../api/rest/index.md),
+to show the agent's modules, settings and log or to run a check by hand, can then log in with the same token. That
+saves you creating, storing and rotating a second secret per agent.
+
+```commandline
+$ nscp ncpa install --token s3cr3t-ncpa-token --allowed-hosts 127.0.0.1,10.0.0.5 --web-user nagiosxi
+...
+Token set (stored hashed).
+Allowed hosts: 127.0.0.1,10.0.0.5
+Enabled WEBServer, with a user 'nagiosxi' that logs in with the NCPA token. Its role 'nagiosxi' reads the agent's state and runs checks without arguments. Allow TCP 8443 (the WEBServer port) from the monitoring server too.
+Restart NSClient++ for the change to take effect.
+```
+
+On an agent whose token is already set, `nscp ncpa install --web-user nagiosxi` adds the user and leaves the token
+as it is. The REST API listens on port `8443` and shares `allowed hosts` and the certificate with the NCPA listener,
+so open the port to the same servers. The user logs in with HTTP Basic authentication: the user name, and the token
+as the password.
+
+The role decides what the token unlocks. There are two levels:
+
+| | Grants | What the token can do |
+|---|---|---|
+| Default | `public`, `login.get`, `info.get`, `info.get.version`, `modules.list`, `modules.get`, `settings.get`, `logs.list`, `discovery.run`, `queries.list`, `queries.get`, `queries.execute.noargs`, `aliases.list` | Read the agent's version, modules, settings (secrets masked), log and suggested modules, and run checks without arguments, as over NCPA. |
+| `--web-allow-changes` | The above, plus `queries.execute`, `modules`, `modules.load`, `modules.unload`, `modules.enable`, `modules.disable`, `settings.save` | Also pass arguments to checks, load, unload, enable and disable modules, and save the settings so a module change outlasts a restart. |
+
+Neither level holds `settings.put` (which writes any key, users and roles included, and so makes its holder an
+administrator) or `settings.delete`, and neither may reload the agent. Re-run the install with or without
+`--web-allow-changes` to change the level.
+
+#### Setting it up by hand
+
+The command writes nothing you could not write yourself. To set it up with the `web` commands, for example on an agent
+you manage with a configuration tool, give the user the token as its password and a role of its own:
+
+```commandline
+$ nscp web add-role --role nagiosxi --grant public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,discovery.run,queries.list,queries.get,queries.execute.noargs,aliases.list
+$ nscp web add-user --user nagiosxi --role nagiosxi --password s3cr3t-ncpa-token
+$ nscp settings --path /modules --key WEBServer --set enabled
+```
+
+Append `,queries.execute,modules,modules.load,modules.unload,modules.enable,modules.disable,settings.save` to the
+grants for the changes level. `add-user` stores the password hashed. Either way the result in `nsclient.ini` is:
+
+```ini
+[/modules]
+WEBServer = enabled
+
+[/settings/WEB/server/roles]
+nagiosxi = public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,discovery.run,queries.list,queries.get,queries.execute.noargs,aliases.list
+
+[/settings/WEB/server/users/nagiosxi]
+password = pbkdf2-sha256$100000$ed8f976c...$3a8ee9db...
+role = nagiosxi
+```
+
+`install` writes the very hash it stored for the token, so `password` and `token` hold the same value. A file written
+by hand may also hold the token in clear text in both places, though the hash is better. When you rotate the token by
+hand, change the user's password with it.
 
 ---
 
@@ -302,6 +368,10 @@ In Nagios XI, run **Configure → Configuration Wizards → NCPA** and give it t
 
 If the wizard stops at the first step, work through [Troubleshooting](#troubleshooting) with the `curl` command from Step 1, run from the XI server.
 
+To manage the agent from XI beyond the wizard's one-time setup, add a
+[REST API user that logs in with the token](#a-rest-api-user-that-logs-in-with-the-token): XI already holds the token,
+so a tool on the XI server can reach the agent's REST API without another secret.
+
 ---
 
 ## Replacing an NCPA Agent on a Host
@@ -327,7 +397,9 @@ The [NCPAServer reference](../reference/client/NCPAServer.md#differences-from-a-
 
 ## Securing the Endpoint
 
-- **The token is the only credential**, and it travels in the URL. Use a long random one, keep TLS on, and rotate it with the backup token. Ten wrong tokens in a row from one address block that address for a minute.
+- **The token is the only credential**, and it travels in the URL. With `--web-user` it also opens the REST API, to
+  the [level you chose](#a-rest-api-user-that-logs-in-with-the-token): whoever can read the token on the monitoring
+  server (in Nagios XI, anyone who may edit the configuration) can do what that role allows. Use a long random one, keep TLS on, and rotate it with the backup token. Ten wrong tokens in a row from one address block that address for a minute.
 - **`allowed hosts` decides who may connect at all.** A host outside the list is disconnected before the TLS handshake. List the Nagios servers and nothing else.
 - **A token holder can read host details** through the built-in nodes: the host name and OS, the names of logged-on users, the services, and the process list with command lines. The `plugins` setting does not restrict those nodes. See the [security notice](../security/notices.md#ncpa-server-the-built-in-nodes-report-host-details-to-token-holders).
 - **TLS.** The listener uses the WEB server's certificate and generates a self-signed one when none exists. `check_ncpa.py` only verifies it when run with `-s`; install a certificate from your own CA and add `-s` to have Nagios check who it is talking to.

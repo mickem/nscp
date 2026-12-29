@@ -21,8 +21,10 @@
 #include <algorithm>
 #include <boost/filesystem.hpp>
 #include <fstream>
+#include <list>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/test_helpers.hpp>
+#include <str/utils.hpp>
 #include <string>
 #include <vector>
 
@@ -349,6 +351,117 @@ TEST_F(NcpaModule, InstallHelpWritesNothing) {
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK);
   EXPECT_NE(r.message().find("allowed-hosts"), std::string::npos) << r.message();
   EXPECT_TRUE(core().updated_settings().empty());
+}
+
+// The value written for a key under one path, or "" if it was never written.
+std::string written(nscapi::test_helpers::stub_core &core, const std::string &path, const std::string &key) {
+  for (const auto &u : core.updated_settings()) {
+    if (u.path == path && u.key == key) return u.default_value;
+  }
+  return std::string();
+}
+
+const char *const kRoles = "/settings/WEB/server/roles";
+const char *const kXiUser = "/settings/WEB/server/users/nagiosxi";
+
+TEST_F(NcpaModule, InstallWithAWebUserLetsItLogInWithTheToken) {
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_TRUE(wrote(core(), "/modules", "WEBServer", "enabled"));
+  // The very hash the token got, so the one secret opens both.
+  const std::string token = written(core(), kRoot, "token");
+  EXPECT_EQ(token.rfind("pbkdf2-sha256$", 0), 0u) << token;
+  EXPECT_EQ(written(core(), kXiUser, "password"), token);
+  EXPECT_EQ(written(core(), kXiUser, "role"), "nagiosxi");
+  EXPECT_EQ(r.message().find("s3cret"), std::string::npos) << r.message();
+  EXPECT_NE(r.message().find("8443"), std::string::npos) << r.message();
+}
+
+// By default the role reads and runs checks the way the token already may
+// over NCPA - without arguments - and can change nothing.
+TEST_F(NcpaModule, AWebUserReadsAndRunsChecksWithoutArgumentsByDefault) {
+  ASSERT_TRUE(load());
+
+  cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+
+  const std::string grants = written(core(), kRoles, "nagiosxi");
+  const std::list<std::string> list = str::utils::split_lst(grants, ",");
+  const auto has = [&list](const std::string &g) { return std::find(list.begin(), list.end(), g) != list.end(); };
+  for (const char *g : {"info.get", "modules.list", "settings.get", "logs.list", "discovery.run", "queries.list", "queries.execute.noargs"}) {
+    EXPECT_TRUE(has(g)) << g << " missing from " << grants;
+  }
+  for (const char *g : {"queries.execute", "modules.load", "modules.enable", "settings.save", "settings.put", "settings.delete", "*"}) {
+    EXPECT_FALSE(has(g)) << g << " in " << grants;
+  }
+}
+
+TEST_F(NcpaModule, AllowingChangesAddsModulesAndSavingButNeverSettingsPut) {
+  ASSERT_TRUE(load());
+
+  cli({"install", "--token", "s3cret", "--web-user", "nagiosxi", "--web-allow-changes"});
+
+  const std::string grants = written(core(), kRoles, "nagiosxi");
+  const std::list<std::string> list = str::utils::split_lst(grants, ",");
+  const auto has = [&list](const std::string &g) { return std::find(list.begin(), list.end(), g) != list.end(); };
+  for (const char *g : {"queries.execute", "modules", "modules.load", "modules.unload", "modules.enable", "modules.disable", "settings.save"}) {
+    EXPECT_TRUE(has(g)) << g << " missing from " << grants;
+  }
+  EXPECT_FALSE(has("settings.put")) << grants;
+  EXPECT_FALSE(has("settings.delete")) << grants;
+}
+
+// A later run adds the user to an agent whose token is already set.
+TEST_F(NcpaModule, AWebUserAddedLaterTakesTheTokenAlreadySet) {
+  core().set_setting(kRoot, "token", kHashed);
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--web-user", "nagiosxi"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_EQ(written(core(), kXiUser, "password"), kHashed);
+  EXPECT_FALSE(core().was_updated("token"));
+}
+
+TEST_F(NcpaModule, AWebUserWithoutAnyTokenIsRefused) {
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--web-user", "nagiosxi"});
+
+  EXPECT_NE(r.result(), PB::Common::ResultCode::OK);
+  EXPECT_NE(r.message().find("--token"), std::string::npos) << r.message();
+  EXPECT_TRUE(core().updated_settings().empty());
+}
+
+TEST_F(NcpaModule, BadWebUserOptionsAreRefusedAndWriteNothing) {
+  ASSERT_TRUE(load());
+
+  for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{
+           {"install", "--token", "s3cret", "--web-allow-changes"},
+           {"install", "--token", "s3cret", "--web-user", "../roles"},
+           {"install", "--token", "s3cret", "--web-user", "a b"},
+           {"token", "--set", "s3cret", "--web-user", "nagiosxi", "--backup"},
+       }) {
+    const PB::Commands::ExecuteResponseMessage::Response r = cli(args);
+    EXPECT_NE(r.result(), PB::Common::ResultCode::OK) << args.back();
+  }
+  EXPECT_TRUE(core().updated_settings().empty());
+}
+
+// Rotating the token moves the web user along, so the monitoring server keeps
+// using the one secret.
+TEST_F(NcpaModule, SettingTheTokenCanMoveTheWebUserAlong) {
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"token", "--set", "n3w", "--web-user", "nagiosxi"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  const std::string token = written(core(), kRoot, "token");
+  EXPECT_EQ(token.rfind("pbkdf2-sha256$", 0), 0u) << token;
+  EXPECT_EQ(written(core(), kXiUser, "password"), token);
+  EXPECT_FALSE(core().was_updated("role"));
 }
 
 // ============================================================================

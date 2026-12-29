@@ -315,6 +315,24 @@ TEST_F(SettingsControllerTest, LoadAndSaveAreControlCommands) {
   EXPECT_EQ(g_core.settings[1].payload(0).control().command(), PB::Settings::Command::SAVE);
 }
 
+// settings.save persists what is in memory - module changes a role may make -
+// without the power to write keys, re-read the store or restart the agent.
+TEST_F(SettingsControllerTest, SettingsSaveMaySaveAndNothingElse) {
+  grant("settings.save");
+  answer_with(settings_response::Response());
+  EXPECT_EQ(parse(*send(controller, "POST", "/api/v2/settings/command", "", R"({"command":"save"})")), json::parse(R"({"status":"success"})"));
+  ASSERT_EQ(g_core.settings.size(), 1u);
+  EXPECT_EQ(g_core.settings[0].payload(0).control().command(), PB::Settings::Command::SAVE);
+
+  for (const std::string command : {"load", "reload", "explode"}) {
+    EXPECT_EQ(send(controller, "POST", "/api/v2/settings/command", "", R"({"command":")" + command + R"("})")->getCode(), HTTP_FORBIDDEN) << command;
+  }
+  expect_forbidden(controller, "PUT", "/api/v2/settings/a");
+  expect_forbidden(controller, "DELETE", "/api/v2/settings/a");
+  EXPECT_EQ(g_core.settings.size(), 1u);
+  EXPECT_TRUE(g_core.reloads.empty());
+}
+
 // The core reports a store it could not write as a message on a result that
 // still says OK, so the message alone has to make it a failure.
 TEST_F(SettingsControllerTest, AFailedSaveIsNotASuccess) {

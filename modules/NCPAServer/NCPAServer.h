@@ -30,16 +30,23 @@ class NCPAServer : public nscapi::impl::simple_plugin {
   bool unloadModule();
 
   // `nscp ncpa install [--token <token>] [--allowed-hosts <hosts>] ...`: enable
-  // the module and configure the agent so the NCPA tree is complete.
+  // the module and configure the agent so the NCPA tree is complete. With
+  // `--web-user <name>` it also adds a WEBServer user whose password is the
+  // token, for a monitoring server that already holds the token (Nagios XI).
   bool cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response);
-  // `nscp ncpa token --set <token> [--backup]`: store the token hashed.
+  // `nscp ncpa token --set <token> [--backup] [--web-user <name>]`: store the
+  // token hashed, and move the web user that logs in with it along.
   bool cli_token(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response);
 
  private:
   void stop_server();
   // Hash `token` (unless it already is a hash) and stage it under `key`.
-  // False, with `error` set, when it cannot be hashed.
-  bool stage_token(nscapi::protobuf::functions::settings_query &query, const std::string &key, const std::string &token, std::string &how, std::string &error);
+  // False, with `error` set, when it cannot be hashed. `stored` receives what
+  // was staged, so the same value can be staged for a web user.
+  bool stage_token(nscapi::protobuf::functions::settings_query &query, const std::string &key, const std::string &token, std::string &how, std::string &error,
+                   std::string *stored_out = nullptr);
+  // The token as it is configured now (normally its hash), or "" when none is set.
+  std::string configured_token();
 
   std::shared_ptr<Mongoose::Server> server_;
   // The token rate limiter. Created once and handed to every controller, so a

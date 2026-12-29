@@ -479,11 +479,17 @@ bool fetch_status(const nscapi::core_wrapper *core, const unsigned int plugin_id
 }  // namespace
 
 void settings_controller::command(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
-  if (!session->is_logged_in("settings.put", request, response)) return;
+  // `save` alone also answers to settings.save: it writes out what is already
+  // in memory, which only a caller allowed to change it put there (a
+  // settings.put holder, or a modules.enable/disable holder enabling a
+  // module). That lets a role persist its module changes without
+  // settings.put, which writes any key, users and roles included.
+  if (!session->is_logged_in(session_manager_interface::grant_options{"settings.put", "settings.save"}, request, response)) return;
   try {
     auto root = json::parse(request.getData());
     json::object o = root.as_object();
     auto command = o["command"].as_string();
+    if (command != "save" && !session->can("settings.put", response)) return;
 
     json::object node;
     if (command == "reload") {
