@@ -105,9 +105,11 @@ std::string make_cert_expiring_in(const long days) {
   X509_gmtime_adj(X509_getm_notBefore(cert), seconds < 0 ? seconds - 3600 : -3600);
   X509_gmtime_adj(X509_getm_notAfter(cert), seconds);
   X509_set_pubkey(cert, raw_key);
-  X509_NAME *name = X509_get_subject_name(cert);
+  X509_NAME *name = X509_NAME_new();
   X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("test"), -1, -1, 0);
+  X509_set_subject_name(cert, name);
   X509_set_issuer_name(cert, name);
+  X509_NAME_free(name);
   X509_sign(cert, raw_key, nullptr);
   BIO *bio = BIO_new(BIO_s_mem());
   PEM_write_bio_X509(bio, cert);

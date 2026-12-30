@@ -202,23 +202,7 @@ void read_ata(smart_drive &drive, const fs::path &sys) {
     return;
   }
   drive.protocol = "ata";
-  drive.serial = detail::ata_string(&identify[20], 20);   // words 10-19
-  drive.firmware = detail::ata_string(&identify[46], 8);  // words 23-26
-  drive.model = detail::ata_string(&identify[54], 40);    // words 27-46
-  // Word 82 bit 0: SMART feature set supported; word 85 bit 0: enabled.
-  const unsigned w82 = identify[164] | (identify[165] << 8);
-  const unsigned w85 = identify[170] | (identify[171] << 8);
-  drive.media = detail::media_from_rotation_rate(identify[434] | (identify[435] << 8));
-  if ((w82 & 1) == 0) {
-    drive.state = smart_state::unsupported;
-    drive.error = "drive does not implement SMART";
-    return;
-  }
-  if ((w85 & 1) == 0) {
-    drive.state = smart_state::error;
-    drive.error = "SMART is disabled on the drive (enable it with 'smartctl -s on')";
-    return;
-  }
+  if (!apply_ata_identify(drive, identify)) return;
 
   std::vector<unsigned char> values, thresholds;
   ata_command smart_cmd;

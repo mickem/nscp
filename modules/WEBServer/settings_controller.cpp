@@ -3,15 +3,44 @@
 
 #include "settings_controller.hpp"
 
+#include <Helpers.h>
+
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <boost/json.hpp>
 #include <boost/regex.hpp>
 #include <nscapi/protobuf/settings.hpp>
+#include <str/utf8.hpp>
 #include <utility>
 #include <vector>
 
 namespace json = boost::json;
+
+namespace {
+// The settings path a route captured. Neither HTTP backend decodes the request
+// target, so the capture holds what the client sent: a section with a space
+// arrives as /settings/external%20scripts/alias and matched nothing in the
+// store. Decoded as a path, not as a form: '+' stays '+'. Only the settings
+// routes decode, since a settings path is data the store looks up, while other
+// routes (static files, scripts) have their own rules about what a path may hold.
+//
+// Decoding is also the one way bytes a JSON body could never carry reach the
+// store: %FF is not UTF-8, which a protobuf string field refuses (the core then
+// reads a truncated request), and %00 or %0A is no part of any section name.
+// Those are answered 400 here instead of travelling on.
+bool settings_path(const boost::smatch &what, std::string &path, Mongoose::StreamResponse &response) {
+  path = Mongoose::Helpers::url_decode(what.str(1), false);
+  const bool has_control = std::any_of(path.begin(), path.end(), [](const char c) {
+    const auto u = static_cast<unsigned char>(c);
+    return u < 0x20 || u == 0x7f;
+  });
+  if (has_control || !utf8::is_valid(path)) {
+    response.setCodeBadRequest("Invalid settings path: not UTF-8, or it holds a control character");
+    return false;
+  }
+  return true;
+}
+}  // namespace
 
 settings_controller::settings_controller(const int version, std::shared_ptr<session_manager_interface> session, const nscapi::core_wrapper *core,
                                          unsigned int plugin_id)
@@ -33,7 +62,8 @@ void settings_controller::get(Mongoose::Request &request, boost::smatch &what, M
     return;
   }
 
-  std::string path = what.str(1);
+  std::string path;
+  if (!settings_path(what, path, response)) return;
 
   PB::Settings::SettingsRequestMessage rm;
   PB::Settings::SettingsRequestMessage::Request *payload = rm.add_payload();
@@ -79,7 +109,8 @@ void settings_controller::get_desc(Mongoose::Request &request, boost::smatch &wh
     return;
   }
 
-  std::string path = what.str(1);
+  std::string path;
+  if (!settings_path(what, path, response)) return;
 
   PB::Settings::SettingsRequestMessage rm_fetch_paths;
   PB::Settings::SettingsRequestMessage::Request *payload_1 = rm_fetch_paths.add_payload();
@@ -255,12 +286,39 @@ bool process_settings_payload(const json::value &root, const std::string &defaul
 }
 }  // namespace
 
+namespace {
+// Send updates to the core and see that every one of them was made; answers
+// with the reason and returns false otherwise.
+//
+// The core reports a write that failed as a message on a result that still
+// says OK (settings_query_handler::parse), so the message is what tells a
+// failure from a success.
+bool apply_updates(const nscapi::core_wrapper *core, const PB::Settings::SettingsRequestMessage &request, Mongoose::StreamResponse &response) {
+  if (request.payload_size() == 0) return true;
+  std::string str_response;
+  core->settings_query(request.SerializeAsString(), str_response);
+  PB::Settings::SettingsResponseMessage pb_response;
+  if (!pb_response.ParseFromString(str_response) || pb_response.payload_size() != request.payload_size()) {
+    response.setCodeServerError("Failed to update the settings");
+    return false;
+  }
+  for (const PB::Settings::SettingsResponseMessage::Response &r : pb_response.payload()) {
+    if (r.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK || !r.result().message().empty()) {
+      response.setCodeServerError(r.result().message().empty() ? "Failed to update the settings" : r.result().message());
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
 void settings_controller::put(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
   if (!session->is_logged_in("settings.put", request, response)) return;
   if (!validate_arguments(1, what, response)) {
     return;
   }
-  std::string path = what.str(1);
+  std::string path;
+  if (!settings_path(what, path, response)) return;
 
   try {
     auto root = json::parse(request.getData());
@@ -271,14 +329,9 @@ void settings_controller::put(Mongoose::Request &request, boost::smatch &what, M
       return;
     }
 
-    std::string str_response;
-    core->settings_query(srm.SerializeAsString(), str_response);
-
-    PB::Settings::SettingsResponseMessage pb_response;
-    pb_response.ParseFromString(str_response);
+    if (!apply_updates(core, srm, response)) return;
 
     json::object node;
-    // TODO: Parse status here
     node["status"] = "success";
     node["keys"] = keys;
     response.append(json::serialize(node));
@@ -376,7 +429,8 @@ void settings_controller::del(Mongoose::Request &request, boost::smatch &what, M
   if (!validate_arguments(1, what, response)) {
     return;
   }
-  const std::string path = what.str(1);
+  std::string path;
+  if (!settings_path(what, path, response)) return;
   const std::string body = request.getData();
   const bool recursive = request.get_bool("recursive", true);
 
@@ -428,11 +482,7 @@ void settings_controller::del(Mongoose::Request &request, boost::smatch &what, M
   }
   for (const delete_target &t : expanded) emit_target(t, srm);
 
-  std::string str_response;
-  core->settings_query(srm.SerializeAsString(), str_response);
-
-  PB::Settings::SettingsResponseMessage pb_response;
-  pb_response.ParseFromString(str_response);
+  if (!apply_updates(core, srm, response)) return;
 
   json::object node;
   node["status"] = "success";
@@ -462,11 +512,20 @@ bool fetch_status(const nscapi::core_wrapper *core, const unsigned int plugin_id
 }  // namespace
 
 void settings_controller::command(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
-  if (!session->is_logged_in("settings.put", request, response)) return;
+  // `save` alone also answers to settings.save: it writes out what is already
+  // in memory, which only a caller allowed to change it put there (a
+  // settings.put holder, or a modules.enable/disable holder enabling a
+  // module). That lets a role persist its module changes without
+  // settings.put, which writes any key, users and roles included. The store
+  // is saved as a whole, so this also writes out what somebody else changed
+  // and had not saved yet: the grant is documented as that, not as "save my
+  // own change".
+  if (!session->is_logged_in(session_manager_interface::grant_options{"settings.put", "settings.save"}, request, response)) return;
   try {
     auto root = json::parse(request.getData());
     json::object o = root.as_object();
     auto command = o["command"].as_string();
+    if (command != "save" && !session->can("settings.put", response)) return;
 
     json::object node;
     if (command == "reload") {

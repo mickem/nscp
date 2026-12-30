@@ -115,6 +115,9 @@ export const GRANT_AREAS: GrantArea[] = [
       { id: "settings.get", label: "Read settings" },
       { id: "settings.put", label: "Change settings", powerful: true },
       { id: "settings.delete", label: "Delete settings", powerful: true },
+      // Only POST /settings/command with `save`: writes out what is in memory,
+      // whoever changed it, without the power to change a key.
+      { id: "settings.save", label: "Save settings", powerful: true },
     ],
   },
   {

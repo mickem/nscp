@@ -110,3 +110,30 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
+
+# The module over a task source of the test's own, on every platform: the real
+# sources only have something to say on a host that runs scheduled tasks.
+NSCP_CREATE_TEST(
+    check_tasksched_module_test
+    SOURCES
+        check_tasksched_module_test.cpp
+        "${TARGET}.cpp"
+        filter.cpp
+        task_facts.cpp
+        ${NSCP_DEF_PLUGIN_CPP}
+        ${NSCP_FILTER_CPP}
+        ${NSCP_ERROR_CPP}
+    LIBRARIES
+        GTest::gtest_main
+        ${NSCP_DEF_PLUGIN_LIB}
+        ${NSCP_FILTER_LIB}
+        expression_parser
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
+        ${Boost_PROGRAM_OPTIONS_LIBRARY}
+        ${Boost_REGEX_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)

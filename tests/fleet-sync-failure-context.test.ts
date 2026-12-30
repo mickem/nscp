@@ -92,6 +92,13 @@ describe("fleet failure-context reports", () => {
     await waitFor(`${count} more polls`, () => polls() >= target);
   }
 
+  /** Whole seconds from a snapshot to the failure recorded with it, never negative. */
+  const ageOf = (failedAt: string, capturedAt: string): number => {
+    const seconds = Math.round((Date.parse(failedAt) - Date.parse(capturedAt)) / 1000);
+    expect(Number.isFinite(seconds)).toBe(true);
+    return Math.max(0, seconds);
+  };
+
   async function login(): Promise<string> {
     const response = await request(REST_URL)
       .get("/api/v2/login")
@@ -279,7 +286,13 @@ describe("fleet failure-context reports", () => {
     expect(first.body.failure.result).toEqual("WARNING");
     expect(first.body.failure.subject).toEqual("WEBServer:admin");
     expect(first.body.context.state).toEqual("captured");
-    expect(first.body.context.age_seconds).toBeLessThanOrEqual(5);
+    // The age is how far the failure is from its snapshot, and that is all it
+    // is checked for. How fresh a snapshot is depends on when the last metrics
+    // round finished: nominally a second here, but a round that a busy runner
+    // held up made it six, and a bound in seconds failed on that.
+    expect(first.body.context.age_seconds).toEqual(
+      ageOf(first.body.failure.date, first.body.context.captured_at),
+    );
     // The core's own bundle is always in the snapshot, whatever is loaded.
     expect(
       Object.keys(first.body.context.metrics).some((k: string) => k.startsWith("workers.")),
@@ -289,7 +302,9 @@ describe("fleet failure-context reports", () => {
     expect(first.body.failure.diagnostics).toBeUndefined();
     expect(first.body.diagnostics.state).toEqual("captured");
     expect(typeof first.body.diagnostics.captured_at).toBe("string");
-    expect(first.body.diagnostics.age_seconds).toBeLessThanOrEqual(5);
+    expect(first.body.diagnostics.age_seconds).toEqual(
+      ageOf(first.body.failure.date, first.body.diagnostics.captured_at),
+    );
     const recent = first.body.diagnostics.sections["failures.recent"];
     expect(recent.source).toEqual("core");
     expect(recent.columns.map((c: { name: string }) => c.name)).toEqual([

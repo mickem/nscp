@@ -47,8 +47,7 @@ pkey_ptr generate_ed25519() {
   return pkey_ptr(key);
 }
 
-// A key of the wrong algorithm, for the "not an Ed25519 key" cases. Built the
-// portable way so it also works against OpenSSL 1.1.1.
+// A key of the wrong algorithm, for the "not an Ed25519 key" cases.
 pkey_ptr generate_rsa() {
   EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
   EVP_PKEY *key = nullptr;
@@ -110,9 +109,11 @@ std::string make_cert_expiring_in_seconds(const long seconds) {
   X509_gmtime_adj(X509_getm_notBefore(cert.get()), seconds < 0 ? seconds - 3600 : -3600);
   X509_gmtime_adj(X509_getm_notAfter(cert.get()), seconds);
   X509_set_pubkey(cert.get(), key.get());
-  X509_NAME *name = X509_get_subject_name(cert.get());
+  X509_NAME *name = X509_NAME_new();
   X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("test"), -1, -1, 0);
+  X509_set_subject_name(cert.get(), name);
   X509_set_issuer_name(cert.get(), name);
+  X509_NAME_free(name);
   X509_sign(cert.get(), key.get(), nullptr);
   const std::unique_ptr<BIO, bio_deleter> bio(BIO_new(BIO_s_mem()));
   PEM_write_bio_X509(bio.get(), cert.get());

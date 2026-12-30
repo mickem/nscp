@@ -2677,6 +2677,11 @@ darwin:
         name: command_line
         short_description: ''
       - generic: false
+        long_description: CPU use over the last second as a percentage of every core, with two decimals;
+          unknown unless delta=true
+        name: cpu_pct
+        short_description: ''
+      - generic: false
         long_description: Creation time
         name: creation
         short_description: ''
@@ -2699,6 +2704,10 @@ darwin:
       - generic: false
         long_description: Kernel time in seconds
         name: kernel
+        short_description: ''
+      - generic: false
+        long_description: Resident memory as a percentage of the installed memory, with two decimals
+        name: memory_pct
         short_description: ''
       - generic: false
         long_description: Page fault count
@@ -6196,6 +6205,11 @@ unix:
         name: command_line
         short_description: ''
       - generic: false
+        long_description: CPU use over the last second as a percentage of every core, with two decimals;
+          unknown unless delta=true
+        name: cpu_pct
+        short_description: ''
+      - generic: false
         long_description: Creation time
         name: creation
         short_description: ''
@@ -6218,6 +6232,10 @@ unix:
       - generic: false
         long_description: Kernel time in seconds
         name: kernel
+        short_description: ''
+      - generic: false
+        long_description: Resident memory as a percentage of the installed memory, with two decimals
+        name: memory_pct
         short_description: ''
       - generic: false
         long_description: Page fault count
@@ -11062,6 +11080,11 @@ windows:
         name: command_line
         short_description: ''
       - generic: false
+        long_description: CPU use over the last second as a percentage of every core, with two decimals;
+          unknown unless delta=true
+        name: cpu_pct
+        short_description: ''
+      - generic: false
         long_description: Creation time
         name: creation
         short_description: ''
@@ -11102,6 +11125,10 @@ windows:
           such as csrss.exe or MsMpEng.exe, and other users'' processes when the agent is unprivileged):
           command_line is empty and any counter Windows refused reads unknown'
         name: limited
+        short_description: ''
+      - generic: false
+        long_description: Resident memory as a percentage of the installed memory, with two decimals
+        name: memory_pct
         short_description: ''
       - generic: false
         long_description: Process is new (can inly be used for real-time filters)

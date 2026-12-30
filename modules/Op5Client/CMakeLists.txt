@@ -69,6 +69,8 @@ NSCP_CREATE_TEST(
     op5_module_test
     SOURCES
         op5_module_test.cpp
+        # The submitting client, against a scripted monitor on 127.0.0.1.
+        op5_client_test.cpp
         "${TARGET}.cpp"
         op5_client.cpp
         ${NSCP_DEF_PLUGIN_CPP}

@@ -625,7 +625,7 @@ std::string format_name_common_name(const X509_NAME *name) {
   if (index < 0) return {};
   const X509_NAME_ENTRY *entry = X509_NAME_get_entry(mutable_name, index);
   if (!entry) return {};
-  ASN1_STRING *data = X509_NAME_ENTRY_get_data(const_cast<X509_NAME_ENTRY *>(entry));
+  const ASN1_STRING *data = X509_NAME_ENTRY_get_data(const_cast<X509_NAME_ENTRY *>(entry));
   if (!data) return {};
   unsigned char *utf8 = nullptr;
   const int length = ASN1_STRING_to_UTF8(&utf8, data);
@@ -1086,6 +1086,7 @@ int add_ext(X509 *cert, const int nid, const char *value) {
 using BIO_ptr = std::unique_ptr<BIO, decltype(&::BIO_free)>;
 using EVP_PKEY_ptr = std::unique_ptr<EVP_PKEY, decltype(&::EVP_PKEY_free)>;
 using X509_ptr = std::unique_ptr<X509, decltype(&::X509_free)>;
+using X509_NAME_ptr = std::unique_ptr<X509_NAME, decltype(&::X509_NAME_free)>;
 using BIGNUM_ptr = std::unique_ptr<BIGNUM, decltype(&::BN_free)>;
 using X509_EXTENSION_ptr = std::unique_ptr<X509_EXTENSION, decltype(&::X509_EXTENSION_free)>;
 using EVP_PKEY_CTX_ptr = std::unique_ptr<EVP_PKEY_CTX, decltype(&::EVP_PKEY_CTX_free)>;
@@ -1196,22 +1197,25 @@ void make_certificate(const X509_ptr &cert, EVP_PKEY_ptr &pkey, const std::strin
     throw socket_helpers::socket_exception("Failed to set public key: " + get_open_ssl_error());
   }
 
-  X509_NAME *name = X509_get_subject_name(cert.get());
+  const X509_NAME_ptr name(X509_NAME_new(), ::X509_NAME_free);
   if (!name) {
-    throw socket_helpers::socket_exception("Failed to get subject name: " + get_open_ssl_error());
+    throw socket_helpers::socket_exception("Failed to create subject name: " + get_open_ssl_error());
   }
 
-  if (X509_NAME_add_entry_by_txt(name, "C", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("SE"), -1, -1, 0) == 0) {
+  if (X509_NAME_add_entry_by_txt(name.get(), "C", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("SE"), -1, -1, 0) == 0) {
     throw socket_helpers::socket_exception("Failed to add C: " + get_open_ssl_error());
   }
-  if (X509_NAME_add_entry_by_txt(name, "O", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("NSClient++"), -1, -1, 0) == 0) {
+  if (X509_NAME_add_entry_by_txt(name.get(), "O", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("NSClient++"), -1, -1, 0) == 0) {
     throw socket_helpers::socket_exception("Failed to add O: " + get_open_ssl_error());
   }
-  if (X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>(common_name.c_str()), -1, -1, 0) == 0) {
+  if (X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>(common_name.c_str()), -1, -1, 0) == 0) {
     throw socket_helpers::socket_exception("Failed to add CN: " + get_open_ssl_error());
   }
 
-  if (X509_set_issuer_name(cert.get(), name) == 0) {
+  if (X509_set_subject_name(cert.get(), name.get()) == 0) {
+    throw socket_helpers::socket_exception("Failed to set subject name: " + get_open_ssl_error());
+  }
+  if (X509_set_issuer_name(cert.get(), name.get()) == 0) {
     throw socket_helpers::socket_exception("Failed to set issuer name: " + get_open_ssl_error());
   }
 
@@ -1574,7 +1578,7 @@ boost::asio::ssl::verify_mode socket_helpers::verify_mode_parser(const std::stri
 
 std::string socket_helpers::certificate_spki_sha256(X509 *cert) {
   if (cert == nullptr) return {};
-  X509_PUBKEY *pubkey = X509_get_X509_PUBKEY(cert);
+  const X509_PUBKEY *pubkey = X509_get_X509_PUBKEY(cert);
   if (pubkey == nullptr) return {};
   unsigned char *der = nullptr;
   const int len = i2d_X509_PUBKEY(pubkey, &der);

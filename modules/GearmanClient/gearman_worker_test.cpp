@@ -499,8 +499,9 @@ TEST_F(WorkerTest, announces_its_queues_and_names_itself) {
 TEST_F(WorkerTest, every_worker_gets_its_own_connection) {
   config_.workers = 3;
   start();
-  ASSERT_TRUE(wait_until([this] { return server_.connections() >= 3; }));
-  EXPECT_EQ(server_.client_ids().size(), 3u);
+  // A worker names itself after it has connected, so wait for the names.
+  ASSERT_TRUE(wait_until([this] { return server_.client_ids().size() >= 3; }));
+  EXPECT_EQ(server_.connections(), 3);
 }
 
 // ---------------------------------------------------------------------------

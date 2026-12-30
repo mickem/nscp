@@ -44,6 +44,17 @@ export const responseHandler = (response: Response): Promise<ApiErrorResponse | 
   return Promise.resolve(response.json());
 };
 
+/**
+ * A settings path as it travels in a URL. The agent percent-decodes the path
+ * a settings route names, so every segment is escaped: a section holding a
+ * `%41` would otherwise be decoded into another section's name - and DELETE
+ * is recursive - while a `?` or `#` would end the path early. `/` is the
+ * separator and stays.
+ */
+export function settingsUrlPath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
 export function transformPaginatedResponse<T>(apiResponse: T, meta: FetchBaseQueryMeta) {
   const count = +(meta?.response?.headers.get("X-Pagination-Count") || 0);
   const page = +(meta?.response?.headers.get("X-Pagination-Page") || 0);
@@ -988,7 +999,7 @@ export const nsclientApi = createApi({
     // DELETE /v2/settings<path>?key=<name> -> remove a single key
     deleteSettings: builder.mutation<void, { path: string; key?: string }>({
       query: ({ path, key }) => ({
-        url: `/v2/settings${path}${key ? `?key=${encodeURIComponent(key)}` : ""}`,
+        url: `/v2/settings${settingsUrlPath(path)}${key ? `?key=${encodeURIComponent(key)}` : ""}`,
         method: "DELETE",
         // The settings DELETE endpoint may return an empty body or plain text
         // on success. The default responseHandler calls response.json() which
