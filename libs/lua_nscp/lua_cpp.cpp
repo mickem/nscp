@@ -65,7 +65,7 @@ bool lua::lua_wrapper::get_raw_string(std::string &str, int pos) {
   if (pos == 0) return false;
   if (is_string(pos)) {
     std::size_t len;
-    const char *cstr = lua_tolstring(L, -1, &len);
+    const char *cstr = lua_tolstring(L, pos, &len);
     str = std::string(cstr, len);
   } else if (is_number(pos))
     str = str::xtos(lua_tonumber(L, pos));
@@ -252,7 +252,7 @@ std::string lua::lua_wrapper::get_type_as_string(int pos) {
     case LUA_TSTRING:
       return "<STRING>";
     case LUA_TBOOLEAN:
-      return "<TABLE>";
+      return "<BOOLEAN>";
     case LUA_TLIGHTUSERDATA:
       return "<LIGHTUSERDATA>";
     case LUA_TTABLE:
