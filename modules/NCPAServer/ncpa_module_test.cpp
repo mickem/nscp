@@ -590,17 +590,41 @@ TEST_F(NcpaModule, AWebServerInUseKeepsItsAdministrator) {
   }
 }
 
-// The core loads `<alias> = WEBServer` as WEBServer too.
-TEST_F(NcpaModule, AWebServerLoadedUnderAnAliasKeepsItsAdministrator) {
-  // Whatever its case: the core finds the module file regardless of it.
+// `enabled = WEBServer` is the same as `WEBServer = enabled`, whatever the case:
+// the core finds the module file regardless of it.
+TEST_F(NcpaModule, AWebServerEnabledInReverseKeepsItsAdministrator) {
   for (const char *module : {"WEBServer", "WEBServer.dll", "webserver", "WebServer.dll"}) {
-    core().set_keys("/modules", {{"web", module}});
+    core().set_keys("/modules", {{"enabled", module}});
     ASSERT_TRUE(load());
     const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
     EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
     EXPECT_FALSE(core().was_updated(kDisableAdmin)) << module;
     EXPECT_EQ(r.message().find("admin"), std::string::npos) << r.message();
   }
+}
+
+// Under an alias WEBServer has its settings elsewhere, and enabling it by name
+// as well would start a second one on the same port.
+TEST_F(NcpaModule, AWebServerUnderAnAliasIsRefused) {
+  for (const char *module : {"WEBServer", "WEBServer.dll", "webserver"}) {
+    core().set_keys("/modules", {{"web", module}});
+    ASSERT_TRUE(load());
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+    EXPECT_NE(r.result(), PB::Common::ResultCode::OK) << module;
+    EXPECT_NE(r.message().find("/settings/WEB/web/users"), std::string::npos) << r.message();
+  }
+  EXPECT_TRUE(core().updated_settings().empty());
+  // Without --web-user the install has nothing to do with it.
+  EXPECT_EQ(cli({"install", "--token", "s3cret"}).result(), PB::Common::ResultCode::OK);
+}
+
+TEST_F(NcpaModule, AWebServerUnderAnAliasBesideTheUsualOneIsNotInTheWay) {
+  core().set_keys("/modules", {{"web", "WEBServer"}, {"WEBServer", "enabled"}});
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_TRUE(wrote(core(), kXiUser, "role", "nagiosxi"));
+  EXPECT_FALSE(core().was_updated(kDisableAdmin));
 }
 
 // `WEBServer = web` asks the core for a module named `web`: WEBServer is off.

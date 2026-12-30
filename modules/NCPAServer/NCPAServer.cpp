@@ -477,7 +477,7 @@ bool NCPAServer::web_user_is_token_user(const std::string &name, std::string &er
   return true;
 }
 
-bool NCPAServer::web_server_enabled() {
+bool NCPAServer::web_server_enabled(std::string &alias) {
   // The core reads a /modules line both ways (plugin_manager::parse_plugin):
   // `WEBServer = enabled`, and `<alias> = WEBServer`. `WEBServer = web` is the
   // second form too, and asks for a module named `web`. The name is matched
@@ -493,13 +493,16 @@ bool NCPAServer::web_server_enabled() {
   // not list a key it holds.
   keys.push_back(kWebModule);
   keys.push_back(std::string(kWebModule) + ".dll");
+  bool enabled = false;
   for (const std::string &key : keys) {
     const std::string value = read_setting("/modules", key);
     if (value.empty()) continue;
-    if (is_web(key) && is_on(value)) return true;
-    if (is_web(value) && !is_off(key)) return true;
+    if ((is_web(key) && is_on(value)) || (is_web(value) && is_on(key)))
+      enabled = true;
+    else if (is_web(value) && !is_off(key))
+      alias = key;
   }
-  return false;
+  return enabled;
 }
 
 bool NCPAServer::web_user_available(const std::string &name, const std::string &token, std::string &error) {
@@ -611,10 +614,24 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
     return true;
   }
   const std::string old_token = configured_token();
+  bool web_server_was_enabled = false;
+  std::string web_alias;
   if (!web_user.empty()) {
     std::string error;
     if (!web_user_available(web_user, old_token, error)) {
       pf::set_response_bad(*response, error);
+      return true;
+    }
+    web_server_was_enabled = web_server_enabled(web_alias);
+    if (!web_server_was_enabled && !web_alias.empty()) {
+      // It reads neither the user written here nor `disable admin user`, and
+      // enabling WEBServer beside it starts a second one on the same port.
+      pf::set_response_bad(*response, "--web-user: WEBServer is loaded under the alias '" + web_alias + "' ('" + web_alias +
+                                          " = WEBServer' under /modules), so it reads its users from /settings/WEB/" + web_alias + "/users and not from " +
+                                          kWebUsersSection +
+                                          ". Nothing was changed. Add the user and its role there by hand, or load it as 'WEBServer = enabled' and move "
+                                          "its settings to " +
+                                          kWebServerPath + ".");
       return true;
     }
   }
@@ -684,7 +701,7 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
            << ". Allow TCP 8443 (the WEBServer port) from the monitoring server too." << std::endl;
     // A WEBServer that starts for the first time adds its administrator, with
     // the password every server shares. Nobody asked for that one here.
-    if (!web_server_enabled()) {
+    if (!web_server_was_enabled) {
       const std::string disabled = read_setting(kWebServerPath, kWebDisableAdmin);
       if (disabled.empty() && !web_user_exists("admin")) {
         s.set(kWebServerPath, kWebDisableAdmin, "true");
