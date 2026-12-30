@@ -32,7 +32,15 @@ namespace {
 class test_provider : public settings_manager::provider_interface {
  public:
   test_provider() : logger_(settings_test::make_null_logger()) {}
-  std::string expand_path(std::string file) override { return file; }
+  std::string expand_path(std::string file) override {
+    // The one token these paths meet: where a store that cannot be saved is
+    // staged (settings::pending::default_location()).
+    const std::string token = "${storage-path}";
+    const std::string::size_type pos = file.find(token);
+    if (pos != std::string::npos) file.replace(pos, token.size(), storage_path);
+    return file;
+  }
+  std::string storage_path = "storage-path-not-set";
   nsclient::logging::logger_instance get_logger() const override { return logger_; }
   void apply_path_overrides(std::map<std::string, std::string>) override {}
 
@@ -69,6 +77,7 @@ class SettingsQueryTest : public ::testing::Test {
     ini_ = dir_.file("settings.ini");
     settings_test::write_file(ini_, "");
     provider_ = std::make_unique<test_provider>();
+    provider_->storage_path = dir_.string();
     core_ = std::make_shared<test_core>();
     ASSERT_TRUE(settings_manager::init_settings(provider_.get(), context()));
   }
@@ -465,6 +474,58 @@ TEST_F(SettingsQueryTest, save_writes_the_pending_changes_to_disk) {
 
   EXPECT_NE(settings_test::read_file(ini_).find("value"), std::string::npos);
 }
+
+TEST_F(SettingsQueryTest, status_says_a_writable_store_can_be_saved) {
+  PB::Settings::SettingsRequestMessage request;
+  new_request(request)->mutable_status();
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_FALSE(response.payload(0).status().read_only());
+  EXPECT_TRUE(response.payload(0).status().pending_file().empty());
+}
+
+#ifndef WIN32
+// The packaged Unix layout: the agent reads nsclient.ini through its group and
+// may not write it. A save then has nowhere to go, so it is staged where the
+// agent can write and the answer says how to install it.
+TEST_F(SettingsQueryTest, save_on_a_read_only_store_stages_the_configuration_instead) {
+  // Root writes through any mode, so there is nothing to observe as root.
+  if (::geteuid() == 0) GTEST_SKIP() << "needs an unprivileged account";
+  ASSERT_EQ(0, ::chmod(ini_.string().c_str(), 0440));
+  const std::string staged = (dir_.path() / "nsclient.ini.pending").string();
+  set_value("/section", "key", "value");
+
+  {
+    PB::Settings::SettingsRequestMessage request;
+    new_request(request)->mutable_status();
+    const PB::Settings::SettingsResponseMessage response = run(request);
+    ASSERT_EQ(response.payload_size(), 1);
+    EXPECT_TRUE(response.payload(0).status().read_only()) << "known before anything is saved";
+    EXPECT_EQ(ini_.string(), response.payload(0).status().read_only_file());
+    EXPECT_TRUE(response.payload(0).status().pending_file().empty());
+  }
+
+  PB::Settings::SettingsRequestMessage request;
+  new_request(request)->mutable_control()->set_command(PB::Settings::Command::SAVE);
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_EQ(response.payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_ERROR);
+  EXPECT_TRUE(response.payload(0).control().read_only());
+  EXPECT_EQ(staged, response.payload(0).control().pending_file());
+  EXPECT_NE(response.payload(0).result().message().find("--apply-pending"), std::string::npos) << response.payload(0).result().message();
+  EXPECT_NE(settings_test::read_file(staged).find("value"), std::string::npos);
+  EXPECT_EQ(settings_test::read_file(ini_).find("value"), std::string::npos) << "the store itself was not written";
+
+  // Still unsaved, and the staged file is now reported for whoever looks next.
+  PB::Settings::SettingsRequestMessage again;
+  new_request(again)->mutable_status();
+  const PB::Settings::SettingsResponseMessage status = run(again);
+  EXPECT_TRUE(status.payload(0).status().has_changed());
+  EXPECT_EQ(staged, status.payload(0).status().pending_file());
+}
+#endif
 
 // A SAVE names where the store is written, and nsclient.ini holds the NRPE and
 // NSCA keys, the WEB password and every module's credentials. A remote target

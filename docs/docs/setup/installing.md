@@ -14,6 +14,7 @@ See [Supported platforms](supported-platforms.md) for the Windows and Linux vers
 - [Installing on Linux (.deb / .rpm)](#installing-on-linux-deb-rpm)
   - [Debian / Ubuntu](#debian-ubuntu)
   - [Rocky / RHEL / Fedora-family](#rocky-rhel-fedora-family)
+  - [Saving configuration from the web UI](#saving-configuration-from-the-web-ui)
   - [Installing the web UI bundle](#installing-the-web-ui-bundle)
   - [Offline / air-gapped UI install](#offline-air-gapped-ui-install)
 - [Installing on macOS (.pkg)](#installing-on-macos-pkg)
@@ -191,6 +192,66 @@ a `boot.ini` in a non-standard location, start it with
 `--path-override boot-conf=/path/to/boot.ini`. See
 [Choosing an install prefix](https://github.com/mickem/nscp/blob/main/build.md#choosing-an-install-prefix-linux)
 in the build guide for building against a custom prefix.
+
+### Saving configuration from the web UI
+
+`/etc/nsclient/nsclient.ini` is installed `root:nsclient 0640`: the service
+account reads it and cannot write it. The file holds the agent's credentials
+and decides what the agent runs, so by default the only way to change it is to
+be root on the host. That is also true of changes made in the web UI or over
+the REST API - the agent takes them, and has nowhere to save them.
+
+The agent knows this without trying. `GET /api/v2/settings/status` reports
+`"writable": false` with the file and the reason, and the web UI says so before
+you change anything. There are two ways to go from there.
+
+**Stage the change, and install it as root.** *Save* in the web UI (the button
+reads *Stage for an administrator*) writes the whole configuration, with the
+changes in it, to `/var/lib/nsclient/nsclient.ini.pending` - a file only the
+service account can read - and tells you so. On the host:
+
+```bash
+sudo nscp settings --apply-pending --dry-run   # which keys it changes (names only)
+```
+
+```bash
+sudo nscp settings --apply-pending
+```
+
+```bash
+sudo systemctl restart nsclient
+```
+
+`--apply-pending` replaces `nsclient.ini` in one step and keeps its owner and
+mode. It refuses when `nsclient.ini` was edited after the configuration was
+staged, because the staged file is a whole configuration and would undo that
+edit; stage again, or add `--force`. Until it has been applied the changes exist
+only in the running agent's memory and in the staged file: a restart before
+then drops them from the agent, and the staged file stays.
+
+**Or let the agent save.** If the web UI is how this host is meant to be
+managed:
+
+```bash
+sudo nscp settings --service-writable on
+```
+
+This makes `nsclient.ini` `root:nsclient 0660` and records the choice in
+`/etc/nsclient/.service-writable`, which is what makes a package upgrade keep
+it. `--service-writable off` undoes both.
+
+<!-- @formatter:off -->
+!!! warning
+    A writable `nsclient.ini` means that whoever may change settings through
+    the agent - a web user with the `settings.put` grant, or anything that
+    comes to run as the `nsclient` account - can enable modules and define
+    external scripts that the agent runs from then on. That is how the Windows
+    install has always worked; on Linux and macOS it is a choice, and the
+    packages leave it off.
+<!-- @formatter:on -->
+
+The same applies to the macOS package, with `_nsclient` as the account and
+`/usr/local/etc/nsclient` as the folder.
 
 ### Installing the web UI bundle
 

@@ -126,6 +126,14 @@ message SettingsResponseMessage {
 			Information info = 2;
 		};
 		message Control {
+			// A SAVE the store refused because the agent may not write it:
+			// the file that refused, why, and - when the configuration could
+			// be staged instead - the file somebody who may write the store
+			// installs with `nscp settings --apply-pending`.
+			bool read_only = 1;
+			string file = 2;
+			string reason = 3;
+			string pending_file = 4;
 		};
 		message Status {
 			string context = 1;
@@ -147,6 +155,15 @@ message SettingsResponseMessage {
 			bool reload_failed = 8;
 			repeated string reload_failed_modules = 9;
 			repeated string reload_raced_modules = 10;
+			// Whether a save can work, asked without writing: false with
+			// the store that refuses and the reason when the agent may read
+			// its configuration but not write it (a packaged Unix install).
+			bool read_only = 11;
+			string read_only_file = 12;
+			string read_only_reason = 13;
+			// A configuration staged by an earlier save that nobody has
+			// installed yet; empty when there is none.
+			string pending_file = 14;
 		};
 		message Diff {
 			enum ChangeType {

@@ -34,6 +34,9 @@ class settings_query_handler {
   void parse_validate(PB::Settings::SettingsResponseMessage::Response *rp);
 
  private:
+  bool save_or_stage(PB::Settings::SettingsResponseMessage::Response *rp);
+
+ private:
   void recurse_find(PB::Settings::SettingsResponseMessage::Response::Query *rpp, const std::string base, bool recurse, bool fetch_keys, bool redact);
   // Returns "***" for a non-empty value whose key is registered sensitive
   // when redact is set, otherwise the value unchanged. Mirrors parse_diff's

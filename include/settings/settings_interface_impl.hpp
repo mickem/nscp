@@ -576,31 +576,41 @@ class settings_interface_impl : public settings_interface {
     }
   }
   //////////////////////////////////////////////////////////////////////////
-  /// Save the settings store
-  virtual void save(bool re_save_all) {
-    MUTEX_GUARD();
-
+  /// Hand every pending change to the backend's image of the store: the
+  /// deletions, the new sections and the values. The pending markers are left
+  /// as they are - save() drops them once the backend agrees, and
+  /// save_pending_to() keeps them, because there the store on disk has not
+  /// changed.
+  ///
+  /// @return the sections that hold a cached value
+  std::set<std::string> flush_pending_unsafe() {
     for (const cache_key_type &v : settings_delete_cache_) {
       remove_real_value(v);
     }
     for (const std::string &v : settings_delete_path_cache_) {
       remove_real_path(v);
     }
-
     for (std::string path : path_cache_) {
       set_real_path(path);
     }
-    if (re_save_all) {
-      for (cache_type::iterator it = settings_cache_.begin(); it != settings_cache_.end(); ++it) {
-        it->second.make_dirty();
-      }
-    }
-
     std::set<std::string> paths;
     for (cache_type::const_iterator cit = settings_cache_.begin(); cit != settings_cache_.end(); ++cit) {
       set_real_value((*cit).first, (*cit).second);
       paths.insert((*cit).first.first);
     }
+    return paths;
+  }
+  //////////////////////////////////////////////////////////////////////////
+  /// Save the settings store
+  virtual void save(bool re_save_all) {
+    MUTEX_GUARD();
+
+    if (re_save_all) {
+      for (cache_type::iterator it = settings_cache_.begin(); it != settings_cache_.end(); ++it) {
+        it->second.make_dirty();
+      }
+    }
+    const std::set<std::string> paths = flush_pending_unsafe();
     if (re_save_all) {
       for (const auto &path : paths) {
         set_real_path(path);

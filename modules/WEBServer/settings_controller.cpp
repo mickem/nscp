@@ -565,6 +565,31 @@ void settings_controller::command(Mongoose::Request &request, boost::smatch &wha
         response.setCodeServerError("Failed to " + static_cast<std::string>(command.data()) + " the settings");
         return;
       }
+      // A store the agent may read but not write is not a failure of this
+      // request so much as a state of the host, and what the caller needs
+      // is what to do about it: 409 with the file that refused, the reason
+      // and - when the core could stage the configuration instead - where it
+      // is and the command that installs it. GET .../status reports the same
+      // state as `writable`, so a client can know before it asks.
+      if (pb_response.payload(0).has_control() && pb_response.payload(0).control().read_only()) {
+        const PB::Settings::SettingsResponseMessage::Response::Control &control = pb_response.payload(0).control();
+        json::object refused;
+        refused["status"] = "read-only";
+        refused["message"] = pb_response.payload(0).result().message();
+        refused["file"] = control.file();
+        refused["reason"] = control.reason();
+        if (!control.pending_file().empty()) {
+          refused["pending_file"] = control.pending_file();
+          refused["apply_command"] = "nscp settings --apply-pending";
+        }
+        refused["enable_command"] = "nscp settings --service-writable on";
+        response.setCode(409, "Conflict");
+        // Said explicitly: only a 200 is taken for JSON by default, and the
+        // client has to read this answer to tell it from a failure.
+        response.get_headers()["Content-Type"] = "application/json";
+        response.append(json::serialize(refused));
+        return;
+      }
       // A store that could not be written or read reports it as a message
       // on a result that still says OK (settings_query_handler::parse), so
       // the message is what tells a failure from a success.
@@ -595,6 +620,23 @@ void settings_controller::status(Mongoose::Request &request, boost::smatch &what
   node["context"] = status.context();
   node["type"] = status.type();
   node["has_changed"] = status.has_changed();
+  // Whether `save` can work: false on a host where the agent may read its
+  // configuration and not write it, with the file and the reason. `pending`
+  // is a configuration an earlier save staged that nobody has installed yet.
+  node["writable"] = !status.read_only();
+  if (status.read_only()) {
+    json::object read_only;
+    read_only["file"] = status.read_only_file();
+    read_only["reason"] = status.read_only_reason();
+    read_only["enable_command"] = "nscp settings --service-writable on";
+    node["read_only"] = read_only;
+  }
+  if (!status.pending_file().empty()) {
+    json::object pending;
+    pending["file"] = status.pending_file();
+    pending["apply_command"] = "nscp settings --apply-pending";
+    node["pending"] = pending;
+  }
   // What a client that asked for a reload polls: `generation` counts the
   // reloads that have finished, and the rest is how the last one went.
   json::object reload;

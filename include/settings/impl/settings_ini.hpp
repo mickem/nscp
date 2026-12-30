@@ -13,6 +13,7 @@
 #include <cwctype>
 #include <error/error.hpp>
 #include <file_helpers.hpp>
+#include <settings/pending_config.hpp>
 #include <settings/settings_core.hpp>
 #include <settings/settings_interface_impl.hpp>
 #include <str/utils.hpp>
@@ -240,6 +241,60 @@ class INISettings : public settings_interface_impl {
 
     const SI_Error rc = ini.SaveFile(get_file_name().string().c_str());
     if (rc < 0) throw_SI_error(rc, "Failed to save file");
+  }
+
+  //////////////////////////////////////////////////////////////////////////
+  /// The file behind this store; a directory include has none of its own.
+  std::string get_store_file() override {
+    const boost::filesystem::path file = get_file_name();
+    if (file.empty() || boost::filesystem::is_directory(file)) return "";
+    return file.string();
+  }
+  //////////////////////////////////////////////////////////////////////////
+  /// Whether the file behind this store can be written. This store's own
+  /// file and not those it includes: what a client edits lands here, and an
+  /// include the agent may not write (a fragment configuration management
+  /// owns) fails a save the way it always has, after this file was written.
+  save_status get_save_status() override {
+    save_status status;
+    const boost::filesystem::path file = get_file_name();
+    if (file.empty() || boost::filesystem::is_directory(file)) return status;
+    const pending::probe_result probe = pending::probe_writable(file.string());
+    if (probe.writable) return status;
+    status.writable = false;
+    status.file = file.string();
+    status.reason = probe.reason;
+    return status;
+  }
+
+  //////////////////////////////////////////////////////////////////////////
+  /// Write the file save() would have written to `target`, private to this
+  /// account, and change nothing else.
+  ///
+  /// The pending changes are applied to the parsed file for long enough to
+  /// render it and the file as it is on disk is then parsed back in, so the
+  /// store still reports them as unsaved - which they are.
+  bool save_pending_to(const std::string &target) override {
+    MUTEX_GUARD();
+    load_data();
+    std::string on_disk;
+    if (ini.Save(on_disk) < 0) throw settings_exception(__FILE__, __LINE__, "Failed to render the settings");
+    flush_pending_unsafe();
+    std::string staged;
+    const SI_Error rc = ini.Save(staged, true);
+    ini.Reset();
+    ini.SetUnicode();
+    if (ini.LoadData(on_disk) < 0) {
+      // Not expected - it is what this parser wrote a moment ago - but the
+      // file itself is still the truth, so read that.
+      ini.Reset();
+      is_loaded_ = false;
+      load_data();
+    }
+    if (rc < 0) throw settings_exception(__FILE__, __LINE__, "Failed to render the settings");
+    const std::string error = pending::write_private_file(target, staged);
+    if (!error.empty()) throw settings_exception(__FILE__, __LINE__, "Failed to write " + target + ": " + error);
+    return true;
   }
 
   //////////////////////////////////////////////////////////////////////////

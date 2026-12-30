@@ -171,6 +171,36 @@ class settings_interface {
   /// nsclient.ini file is preserved unless the user asks otherwise.
   virtual void save_sorted() { save(true); }
   //////////////////////////////////////////////////////////////////////////
+  /// Whether save() can be expected to work, asked without writing anything.
+  ///
+  /// The packages install nsclient.ini root-owned and only readable by the
+  /// service account, so on a packaged Unix install the answer for the agent
+  /// is "no" - and a client (the web UI) is better off knowing that before it
+  /// collects a page of changes than after. `file` is the store that refuses
+  /// and `reason` the operating system's words for it. A store that has no notion of this
+  /// (registry, dummy, http) reports writable: its save() says what it thinks.
+  struct save_status {
+    bool writable = true;
+    std::string file;
+    std::string reason;
+  };
+  virtual save_status get_save_status() { return {}; }
+  /// The file this store is kept in, for a store that is one file; empty
+  /// otherwise.
+  virtual std::string get_store_file() { return ""; }
+  //////////////////////////////////////////////////////////////////////////
+  /// Write what save() would have written to `target` instead, and leave
+  /// everything else alone: the store on disk, the pending markers and the
+  /// includes. This is the way out when get_save_status() says no - the
+  /// agent stages the configuration where it can write, and somebody who may
+  /// write the real file installs it (`nscp settings --apply-pending`).
+  ///
+  /// @return false when this kind of store cannot do it
+  virtual bool save_pending_to(const std::string& target) {
+    (void)target;
+    return false;
+  }
+  //////////////////////////////////////////////////////////////////////////
   /// Load settings from the context.
   virtual void load() = 0;
 

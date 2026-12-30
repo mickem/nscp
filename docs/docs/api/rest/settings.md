@@ -183,6 +183,28 @@ Content-Type: application/json
 `save` and `load` answer `{"status":"success"}` once done, and `500` with the
 reason when the store could not be written or read.
 
+`save` answers `409` when the agent may read its configuration file and not
+write it, which is how the Linux and macOS packages install it. Nothing was
+saved; the configuration was written to `pending_file` instead, for somebody
+who may write the real file to install with `nscp settings --apply-pending`
+(see [Saving configuration from the web UI](../../setup/installing.md#saving-configuration-from-the-web-ui)).
+`pending_file` and `apply_command` are missing when staging it failed as well.
+A `reload` after this answer applies the changes to the running agent only:
+they are gone at its next restart unless the staged configuration has been
+installed by then.
+
+```json
+{
+  "status": "read-only",
+  "message": "The agent may not write /etc/nsclient/nsclient.ini (Permission denied (errno=13)), so nothing was saved. …",
+  "file": "/etc/nsclient/nsclient.ini",
+  "reason": "Permission denied (errno=13)",
+  "pending_file": "/var/lib/nsclient/nsclient.ini.pending",
+  "apply_command": "nscp settings --apply-pending",
+  "enable_command": "nscp settings --service-writable on"
+}
+```
+
 `reload` is only queued: the answer comes before anything has been applied,
 and the reload restarts the web server that gave it. So the answer says what
 to wait for instead:
@@ -208,6 +230,7 @@ GET /api/v2/settings/status
   "context": "ini://${shared-path}/nsclient.ini",
   "type": "ini",
   "has_changed": true,
+  "writable": true,
   "reload": {
     "generation": 4,
     "requested": 4,
@@ -221,6 +244,29 @@ GET /api/v2/settings/status
 ```
 
 `has_changed` says whether the agent holds changes that have not been saved.
+
+`writable` says whether a `save` can work, found out without writing anything.
+When it is `false` the answer also has `read_only`, with the `file` that cannot
+be written, the operating system's `reason`
+and the `enable_command` that lets the agent write it. A configuration an
+earlier `save` staged and nobody has installed yet is reported as `pending`,
+with its `file` and the `apply_command`:
+
+```json
+{
+  "writable": false,
+  "read_only": {
+    "file": "/etc/nsclient/nsclient.ini",
+    "reason": "Permission denied (errno=13)",
+    "enable_command": "nscp settings --service-writable on"
+  },
+  "pending": {
+    "file": "/var/lib/nsclient/nsclient.ini.pending",
+    "apply_command": "nscp settings --apply-pending"
+  }
+}
+```
+
 `reload` describes the agent's reloads since it started:
 
 | Field        | Meaning |

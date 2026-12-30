@@ -79,7 +79,16 @@ cli_parser::cli_parser(const std::shared_ptr<NSClient> &core)
          "Move this installation's writable state (configuration, certificates, stored state, logs, cache) to the folder the given layout ('modern' or 'legacy') uses "
          "and record the choice in boot.ini. 'modern' keeps it under %ProgramData% with access restricted to SYSTEM and "
          "administrators; 'legacy' keeps it beside the executable. Needs an elevated prompt. Stop the service first (its database cannot be moved while it is open) and start it afterwards.")
-        ("dry-run", "Show what --migrate-layout would do, without changing anything.")
+        ("dry-run", "Show what --migrate-layout or --apply-pending would do, without changing anything.")
+        ("apply-pending", "Install the configuration the agent staged because it may not write its own: a save from the web UI or the REST API on a host "
+                          "where the configuration file is read-only to the service account. Lists the keys it changes (names only), replaces the "
+                          "configuration file keeping its owner and mode, and removes the staged file. Run as root, then restart the service.")
+        ("force", "With --apply-pending: install the staged configuration even though the configuration file was changed after it was staged.")
+        // No implicit value, for the reason --migrate-layout has none.
+        ("service-writable", po::value<std::string>(),
+         "'on' lets the account the service runs as write the configuration file, so that changes made in the web UI or over the REST API can be saved; "
+         "'off' takes that away again. Unix only, run as root. The packages install the file read-only to the service account because it holds "
+         "credentials and decides what the agent runs; a package upgrade keeps whichever was chosen here.")
         ("migrate-from", po::value<std::string>(), "Migrate (copy) settings from old given store to current store")
         ("generate", po::value<std::string>()->implicit_value("settings"), "Deprecated use update in stead.")
         ("update", po::value<std::string>()->implicit_value("settings"), "Save config file (adding comments in place and moving sensitive keys to/from credential manager).")
@@ -361,6 +370,10 @@ int cli_parser::parse_settings(int argc, char *argv[]) {
         } else {
           ret = settings_cli.migrate_layout(vm["migrate-layout"].as<std::string>(), vm.count("dry-run") == 1);
         }
+      } else if (vm.count("apply-pending")) {
+        ret = settings_cli.apply_pending(vm.count("force") == 1, vm.count("dry-run") == 1);
+      } else if (vm.count("service-writable")) {
+        ret = settings_cli.service_writable(vm["service-writable"].as<std::string>());
       } else if (vm.count("migrate-from")) {
         ret = settings_cli.migrate_from(vm["migrate-from"].as<std::string>());
       } else if (vm.count("set")) {
