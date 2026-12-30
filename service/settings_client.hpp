@@ -52,9 +52,10 @@ class settings_client {
   // Install the configuration a save staged because the agent may not write
   // its own (settings/pending_config.hpp). Run by whoever may: root.
   int apply_pending(bool force, bool dry_run);
-  // Let the service account write the configuration file ("on"), or take
-  // that away again ("off"). Unix only; the choice is recorded beside the
-  // file so that a package upgrade keeps it.
+  // Let the service account write the configuration file ("on"), give it an
+  // overlay file of its own to save to instead ("overlay"), or take either
+  // away again ("off"). Unix only; "on" is recorded beside the file so that
+  // a package upgrade keeps it, "overlay" in the file itself.
   int service_writable(const std::string& mode);
   void error_msg(const char* file, const int line, std::string msg);
   void debug_msg(const char* file, const int line, std::string msg);

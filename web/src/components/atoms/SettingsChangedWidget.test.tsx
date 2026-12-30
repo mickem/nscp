@@ -21,7 +21,7 @@ const readOnly: Partial<SettingsStatus> = {
   read_only: {
     file: FILE,
     reason: "Permission denied (errno=13)",
-    enable_command: "nscp settings --service-writable on",
+    enable_command: "nscp settings --service-writable overlay",
   },
 };
 
@@ -53,7 +53,7 @@ describe("SettingsChangedWidget", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(FILE);
-    expect(alert).toHaveTextContent("nscp settings --service-writable on");
+    expect(alert).toHaveTextContent("nscp settings --service-writable overlay");
   });
 
   it("stages the changes instead of saving, and does not reload", async () => {
@@ -64,7 +64,7 @@ describe("SettingsChangedWidget", () => {
       reason: "Permission denied (errno=13)",
       pending_file: PENDING,
       apply_command: "nscp settings --apply-pending",
-      enable_command: "nscp settings --service-writable on",
+      enable_command: "nscp settings --service-writable overlay",
     };
     const fetchMock = installFetchMock({
       "/api/v2/settings/status": jsonResponse(status({ ...readOnly, has_changed: true })),

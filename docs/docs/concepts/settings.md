@@ -480,7 +480,9 @@ writes the configuration to a file of its own instead, and root installs it:
 | Command | What it does |
 |---------|--------------|
 | `nscp settings --apply-pending` | Installs the configuration the agent staged, keeping the owner and mode of `nsclient.ini`. Lists the keys it changes, by name. `--dry-run` only lists; `--force` installs even though `nsclient.ini` was edited after the staging. |
-| `nscp settings --service-writable on` | Lets the service account write `nsclient.ini` from now on, across package upgrades. `off` takes it away again. |
+| `nscp settings --service-writable overlay` | Gives the agent a file of its own to save to, laid over `nsclient.ini`, which stays untouched. Where both set a key the overlay wins. |
+| `nscp settings --service-writable on` | Lets the service account write `nsclient.ini` itself from now on, across package upgrades. |
+| `nscp settings --service-writable off` | Takes either away again; what an overlay holds is moved into `nsclient.ini` first. |
 
 See [Saving configuration from the web UI](../setup/installing.md#saving-configuration-from-the-web-ui)
 for what each means for who controls the agent.

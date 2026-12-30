@@ -16,4 +16,4 @@ agent save by itself, and survives package upgrades. **A script that calls
 `"status": "read-only"` where it got `500`**. Windows is unaffected. See
 [Saving configuration from the web UI](installing.md#saving-configuration-from-the-web-ui)
 and the
-[security notice](../security/notices.md#letting-the-service-account-write-nsclientini-is-an-explicit-choice-on-unix).
+[security notice](../security/notices.md#letting-the-service-account-save-its-configuration-is-an-explicit-choice-on-unix).

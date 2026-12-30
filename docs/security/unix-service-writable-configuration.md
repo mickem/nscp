@@ -1,5 +1,5 @@
 ---
-title: "Letting the service account write nsclient.ini is an explicit choice on Unix"
+title: "Letting the service account save its configuration is an explicit choice on Unix"
 fixed_in: next
 severity: "Informational"
 modules: [WEBServer, core, packaging]
@@ -12,8 +12,8 @@ that comes to run as the service account - from making a change that outlives
 the process: enabling a module, or defining an external script, that the agent
 runs from then on. It also meant the web UI could not save anything.
 
-This release keeps that default and adds two ways around it, both of which
-need root on the host:
+This release keeps that default and adds three ways around it, each of which
+needs root on the host:
 
 * **A save is staged, not written.** The agent writes the configuration it
   would have saved to `nsclient.ini.pending` in its state directory, mode
@@ -25,6 +25,14 @@ need root on the host:
   `nsclient.ini` was edited after the staging. **The staged file is written by
   the service account, so applying it is trusting what the agent was told to
   save - look at `--dry-run` first.**
+* **`nscp settings --service-writable overlay`** leaves the file as it is
+  and adds `[/overlay] file = ...` to it. The agent then saves to that file -
+  in its state directory, created `0600` - and reads it laid over
+  `nsclient.ini`, the overlay winning. Whether there is an overlay, and where,
+  is read from `nsclient.ini` alone, so the service account cannot give itself
+  one. Once there is one, though, it can hold anything `nsclient.ini` can:
+  **this is the writable file with better housekeeping, not a restricted
+  one**, and an `nscp` command run as root reads the overlay as well.
 * **`nscp settings --service-writable on`** makes the file `0660` for the
   service account's group and records the choice in `.service-writable` beside
   it, which the post-install scripts read on upgrade. From then on a web user
@@ -35,7 +43,8 @@ The status endpoint now tells a caller with `settings.get` that the
 configuration is read-only and where it is; the path was already part of the
 same answer (`context`).
 
-**What to do:** nothing, unless you turn `--service-writable on`. If you do,
+**What to do:** nothing, unless you turn `--service-writable` to `overlay` or
+`on`. If you do,
 treat the `settings.put` grant and the web admin password as equivalent to
 being the service account on that host, and review what `--apply-pending
 --dry-run` lists before applying a configuration somebody else staged.

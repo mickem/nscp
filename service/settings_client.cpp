@@ -413,8 +413,8 @@ int nsclient_core::settings_client::apply_pending(const bool force, const bool d
 }
 
 int nsclient_core::settings_client::service_writable(const std::string &mode) {
-  if (mode != "on" && mode != "off") {
-    std::cerr << "Use --service-writable on or --service-writable off." << std::endl;
+  if (mode != "on" && mode != "off" && mode != "overlay") {
+    std::cerr << "Use --service-writable on, --service-writable overlay or --service-writable off." << std::endl;
     return 1;
   }
 #ifdef WIN32
@@ -436,6 +436,43 @@ int nsclient_core::settings_client::service_writable(const std::string &mode) {
     // packages' post-install scripts set it on every upgrade, and they read
     // this to know which one to set.
     const std::string marker = (boost::filesystem::path(file).parent_path() / settings::pending::service_writable_marker()).string();
+
+    // Leaving the overlay, in either direction: what was saved through it
+    // has to move into the file first, or it would stop applying the moment
+    // the file no longer names an overlay.
+    if (mode != "overlay" && !get_core()->get()->get_overlay_file().empty()) {
+      const std::string overlay = get_core()->get()->get_overlay_file();
+      const int moved = get_core()->get()->fold_overlay();
+      get_core()->get()->remove_key(settings::pending::overlay_section(), settings::pending::overlay_key());
+      get_core()->get()->save(false);
+      // fold_overlay() wrote the file anew, with the mode it had.
+      std::cout << "The overlay " << overlay << " is no longer used; the " << moved << " key(s) it held are in " << file << " now." << std::endl;
+    }
+
+    if (mode == "overlay") {
+      // The file itself goes back to what the packages install: the point of
+      // an overlay is that the agent never writes it.
+      if (::chmod(file.c_str(), (info.st_mode & 07777) & ~static_cast<mode_t>(S_IWGRP | S_IWOTH)) != 0) {
+        std::cerr << "Cannot change the mode of " << file << ": " << settings::pending::errno_text(errno) << " - run this as root." << std::endl;
+        return 1;
+      }
+      if (::unlink(marker.c_str()) != 0 && errno != ENOENT) {
+        std::cerr << "Cannot remove " << marker << ": " << settings::pending::errno_text(errno) << std::endl;
+        return 1;
+      }
+      const std::string location = settings::pending::overlay_default_location();
+      if (get_core()->get()->get_overlay_file().empty()) {
+        get_core()->get()->set_string(settings::pending::overlay_section(), settings::pending::overlay_key(), location);
+        get_core()->get()->save(false);
+      }
+      std::cout << "Changes made in the web UI or over the REST API are now saved to " << get_core()->expand_path(location) << ", which is laid over " << file
+                << ": where both set a key, the overlay wins. " << file << " itself stays as it is." << std::endl;
+      std::cout << "That also means anybody who may change settings through the agent decides what it runs after the next restart. Undo with 'nscp settings "
+                   "--service-writable off', which moves what the overlay holds into "
+                << file << "." << std::endl;
+      std::cout << "Restart the service for it to take effect." << std::endl;
+      return 0;
+    }
     if (mode == "off") {
       if (::chmod(file.c_str(), (info.st_mode & 07777) & ~static_cast<mode_t>(S_IWGRP | S_IWOTH)) != 0) {
         std::cerr << "Cannot change the mode of " << file << ": " << settings::pending::errno_text(errno) << std::endl;

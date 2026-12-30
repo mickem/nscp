@@ -57,6 +57,13 @@ inline const char *default_location() { return "${storage-path}/nsclient.ini.pen
 // how they know which one.
 inline const char *service_writable_marker() { return ".service-writable"; }
 
+// The overlay: where an agent that may not write nsclient.ini saves instead,
+// when nsclient.ini says it has one ([/overlay] file = ...). This is the
+// location `nscp settings --service-writable overlay` writes there.
+inline const char *overlay_default_location() { return "${storage-path}/nsclient.overlay.ini"; }
+inline const char *overlay_section() { return "/overlay"; }
+inline const char *overlay_key() { return "file"; }
+
 // Larger than any configuration, small enough that a file somebody swapped in
 // cannot make `nscp settings --apply-pending` read a disk image into memory.
 constexpr std::size_t max_size = 16 * 1024 * 1024;

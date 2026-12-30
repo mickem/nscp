@@ -396,7 +396,7 @@ bool settings_query_handler::save_or_stage(PB::Settings::SettingsResponseMessage
       control->set_pending_file(pending);
       message += " The configuration was written to " + pending +
                  " instead: run 'nscp settings --apply-pending' as an administrator to install it, then restart the service. To let the agent save its "
-                 "own configuration from now on, run 'nscp settings --service-writable on'.";
+                 "changes from now on, run 'nscp settings --service-writable overlay'.";
     }
   } catch (const std::exception &e) {
     message += " Staging it failed as well: " + utf8::utf8_from_native(e.what());

@@ -100,7 +100,7 @@ export default function SettingsChangedWidget() {
         <Box sx={{ paddingBottom: 3 }}>
           <Alert severity="info" onClose={() => setHideReadOnly(true)}>
             This agent may not write its configuration file ({status?.read_only?.file}), so changes made here are staged
-            for an administrator instead of saved. To let it save, run <code>{status?.read_only?.enable_command}</code> as
+            for an administrator instead of saved. To let it save them itself, run <code>{status?.read_only?.enable_command}</code> as
             an administrator on the host.
           </Alert>
         </Box>

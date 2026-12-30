@@ -10,7 +10,9 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <cerrno>
+#include <cwchar>
 #include <cwctype>
+#include <list>
 #include <error/error.hpp>
 #include <file_helpers.hpp>
 #include <settings/pending_config.hpp>
@@ -36,9 +38,100 @@ class INISettings : public settings_interface_impl {
   std::string filename_;
   bool use_credentials_;
 
+  // The overlay: a second file, in a folder the agent owns, laid over this
+  // one. Named by [/overlay] file in this file - so whoever may write this
+  // file decides whether there is one - and empty when there is none.
+  //
+  // It is how an agent that may read its configuration and not write it
+  // (the packaged Unix layout) can still save: what a client changes is
+  // written to the overlay, the overlay wins when both set a key, and this
+  // file is never rewritten by the agent. A key the overlay takes away from
+  // this file is recorded there as removed (removed_section()).
+  //
+  // Everything below that reads or writes "the real store" goes through both,
+  // so the base class - the cache, the pending markers, the change list - sees
+  // one store and does not know.
+  CSimpleIni overlay_;
+  std::string overlay_file_;
+  // The overlay differs from its file.
+  bool overlay_dirty_;
+  // Where the pending changes are being written: decided by save() each
+  // time, from whether this file can be written.
+  bool save_to_overlay_;
+
+  typedef std::pair<std::wstring, std::wstring> wide_key;
+  static wide_key widen(const settings_core::key_path_type &key) { return wide_key(utf8::cvt<std::wstring>(key.first), utf8::cvt<std::wstring>(key.second)); }
+  // The overlay section listing the keys of [path] it takes away from this
+  // file. No settings path starts with '~', and the prefix keeps these out of
+  // every listing.
+  static std::wstring removed_section(const std::wstring &path) { return std::wstring(removed_prefix()) + path; }
+  static const wchar_t *removed_prefix() { return L"~removed:"; }
+  static bool is_removed_section(const std::wstring &section) { return section.compare(0, std::wcslen(removed_prefix()), removed_prefix()) == 0; }
+
+  bool has_overlay() const { return !overlay_file_.empty(); }
+  bool is_removed(const wide_key &key) const { return has_overlay() && overlay_.GetValue(removed_section(key.first).c_str(), key.second.c_str()) != nullptr; }
+  // A value as the agent sees it: the overlay's, else this file's unless the
+  // overlay took it away.
+  const wchar_t *lookup(const wide_key &key) const {
+    if (has_overlay()) {
+      if (const wchar_t *value = overlay_.GetValue(key.first.c_str(), key.second.c_str(), nullptr)) return value;
+      if (is_removed(key)) return nullptr;
+    }
+    return ini.GetValue(key.first.c_str(), key.second.c_str(), nullptr);
+  }
+  // The keys of a section as the agent sees them: this file's in the order
+  // GetAllKeys gives them, less the removed ones, then those only the overlay
+  // has.
+  std::list<std::wstring> visible_keys(const std::wstring &path) const {
+    std::list<std::wstring> keys;
+    CSimpleIni::TNamesDepend own;
+    ini.GetAllKeys(path.c_str(), own);
+    for (const CSimpleIni::Entry &e : own) {
+      if (!is_removed(wide_key(path, e.pItem))) keys.emplace_back(e.pItem);
+    }
+    if (has_overlay()) {
+      CSimpleIni::TNamesDepend extra;
+      overlay_.GetAllKeys(path.c_str(), extra);
+      for (const CSimpleIni::Entry &e : extra) {
+        if (ini.GetValue(path.c_str(), e.pItem, nullptr) == nullptr || is_removed(wide_key(path, e.pItem))) keys.emplace_back(e.pItem);
+      }
+    }
+    return keys;
+  }
+  // Every section name, this file's first.
+  std::list<std::string> visible_sections() const {
+    std::list<std::string> names;
+    CSimpleIni::TNamesDepend own;
+    ini.GetAllSections(own);
+    for (const CSimpleIni::Entry &e : own) names.push_back(utf8::cvt<std::string>(e.pItem));
+    if (has_overlay()) {
+      CSimpleIni::TNamesDepend extra;
+      overlay_.GetAllSections(extra);
+      for (const CSimpleIni::Entry &e : extra) {
+        if (is_removed_section(e.pItem) || ini.GetSectionSize(e.pItem) >= 0) continue;
+        names.push_back(utf8::cvt<std::string>(e.pItem));
+      }
+    }
+    return names;
+  }
+  // Forget what the overlay says about a key, because this file is about to
+  // say it instead: the last one to write a key wins, whichever file it
+  // wrote.
+  void drop_from_overlay(const wide_key &key) {
+    if (!has_overlay()) return;
+    if (overlay_.Delete(key.first.c_str(), key.second.c_str(), true)) overlay_dirty_ = true;
+    if (overlay_.Delete(removed_section(key.first).c_str(), key.second.c_str(), true)) overlay_dirty_ = true;
+  }
+
  public:
   INISettings(settings_core *core, std::string alias, std::string context)
-      : settings_interface_impl(core, alias, context), ini(false, false, false), is_loaded_(false), use_credentials_(false) {
+      : settings_interface_impl(core, alias, context),
+        ini(false, false, false),
+        is_loaded_(false),
+        use_credentials_(false),
+        overlay_(false, false, false),
+        overlay_dirty_(false),
+        save_to_overlay_(false) {
     load_data();
   }
 
@@ -52,7 +145,7 @@ class INISettings : public settings_interface_impl {
   /// @return the string value
   op_string get_real_string(settings_core::key_path_type key) override {
     load_data();
-    const wchar_t *val = ini.GetValue(utf8::cvt<std::wstring>(key.first).c_str(), utf8::cvt<std::wstring>(key.second).c_str(), NULL);
+    const wchar_t *val = lookup(widen(key));
     if (val == nullptr) return {};
     const auto value = utf8::cvt<std::string>(val);
     if (boost::starts_with(value, CREDENTIAL_MARKER)) {
@@ -71,9 +164,7 @@ class INISettings : public settings_interface_impl {
   /// @param path the path to look up
   /// @param key the key to lookup
   /// @return true/false if the key exists.
-  bool has_real_key(settings_core::key_path_type key) override {
-    return ini.GetValue(utf8::cvt<std::wstring>(key.first).c_str(), utf8::cvt<std::wstring>(key.second).c_str()) != nullptr;
-  }
+  bool has_real_key(settings_core::key_path_type key) override { return lookup(widen(key)) != nullptr; }
 
   // FIXME: this treats an existing but empty section as missing.
   // CSimpleIni::GetSectionSize returns -1 when the section is not there and 0
@@ -84,7 +175,11 @@ class INISettings : public settings_interface_impl {
   // no production callers today and the correction widens what
   // get_real_sections()/get_changes() consider real - it wants its own change
   // with coverage for the empty-section case.
-  bool has_real_path(std::string path) override { return ini.GetSectionSize(utf8::cvt<std::wstring>(path).c_str()) > 0; }
+  bool has_real_path(std::string path) override {
+    const std::wstring section = utf8::cvt<std::wstring>(path);
+    if (!has_overlay()) return ini.GetSectionSize(section.c_str()) > 0;
+    return !visible_keys(section).empty();
+  }
 
   static std::string render_comment(const boost::optional<settings_core::key_description> &desc) {
     if (!desc.has_value()) {
@@ -114,8 +209,9 @@ class INISettings : public settings_interface_impl {
     if (!value.is_dirty()) return;
     try {
       const auto desc = get_core()->get_registered_key(key.first, key.second);
-      const std::string comment = render_comment(desc);
-      ini.Delete(utf8::cvt<std::wstring>(key.first).c_str(), utf8::cvt<std::wstring>(key.second).c_str());
+      const std::wstring comment = utf8::cvt<std::wstring>(render_comment(desc));
+      const wide_key name = widen(key);
+      std::wstring text = utf8::cvt<std::wstring>(value.get_string());
 
       // The registered set, not the masking heuristic: diverting a value here
       // rewrites the key in the file and, off Windows, logs that the mapping is
@@ -129,17 +225,27 @@ class INISettings : public settings_interface_impl {
 #ifdef WIN32
         const auto alias = make_credential_alias(key.first, key.second);
         save_credential(alias, value.get_string());
-        ini.SetValue(utf8::cvt<std::wstring>(key.first).c_str(), utf8::cvt<std::wstring>(key.second).c_str(),
-                     utf8::cvt<std::wstring>(CREDENTIAL_MARKER + "Se credential manager: " + alias).c_str(), utf8::cvt<std::wstring>(comment).c_str());
-        return;
+        text = utf8::cvt<std::wstring>(CREDENTIAL_MARKER + "Se credential manager: " + alias);
 #else
         get_logger()->warning(
             "settings", __FILE__, __LINE__,
             "Credential mapping currently only supported on windows (storing key as clerar text): " + make_skey(key.first, key.second) + " in clear text");
 #endif
       }
-      ini.SetValue(utf8::cvt<std::wstring>(key.first).c_str(), utf8::cvt<std::wstring>(key.second).c_str(), utf8::cvt<std::wstring>(value.get_string()).c_str(),
-                   utf8::cvt<std::wstring>(comment).c_str());
+      if (save_to_overlay_) {
+        overlay_.Delete(name.first.c_str(), name.second.c_str());
+        overlay_.Delete(removed_section(name.first).c_str(), name.second.c_str(), true);
+        // A value this file already has needs no entry: without one the
+        // overlay simply stops having an opinion, which also keeps a key set
+        // back to what it was out of the overlay.
+        const wchar_t *own = ini.GetValue(name.first.c_str(), name.second.c_str(), nullptr);
+        if (own == nullptr || text != own) overlay_.SetValue(name.first.c_str(), name.second.c_str(), text.c_str(), comment.c_str());
+        overlay_dirty_ = true;
+        return;
+      }
+      drop_from_overlay(name);
+      ini.Delete(name.first.c_str(), name.second.c_str());
+      ini.SetValue(name.first.c_str(), name.second.c_str(), text.c_str(), comment.c_str());
     } catch (settings_exception &e) {
       get_logger()->error("settings", __FILE__, __LINE__, "Failure when writing key: " + make_skey(key.first, key.second) + ": " + e.what());
     } catch (...) {
@@ -148,6 +254,9 @@ class INISettings : public settings_interface_impl {
   }
 
   void set_real_path(std::string path) override {
+    // A section with nothing in it only matters to the file that is being
+    // written; in the overlay it would be an empty header.
+    if (save_to_overlay_) return;
     try {
       const settings_core::path_description desc = get_core()->get_registered_path(path);
       const std::string comment = render_comment(desc);
@@ -162,9 +271,36 @@ class INISettings : public settings_interface_impl {
   }
 
   void remove_real_value(settings_core::key_path_type key) override {
-    ini.Delete(utf8::cvt<std::wstring>(key.first).c_str(), utf8::cvt<std::wstring>(key.second).c_str(), true);
+    const wide_key name = widen(key);
+    if (save_to_overlay_) {
+      overlay_.Delete(name.first.c_str(), name.second.c_str(), true);
+      // This file still has it and the agent may not take it out, so the
+      // overlay says it is gone.
+      if (ini.GetValue(name.first.c_str(), name.second.c_str(), nullptr) != nullptr) {
+        overlay_.SetValue(removed_section(name.first).c_str(), name.second.c_str(), L"1");
+      }
+      overlay_dirty_ = true;
+      return;
+    }
+    drop_from_overlay(name);
+    ini.Delete(name.first.c_str(), name.second.c_str(), true);
   }
-  void remove_real_path(std::string path) override { ini.Delete(utf8::cvt<std::wstring>(path).c_str(), NULL, true); }
+  void remove_real_path(std::string path) override {
+    const std::wstring section = utf8::cvt<std::wstring>(path);
+    if (save_to_overlay_) {
+      overlay_.Delete(section.c_str(), NULL, true);
+      CSimpleIni::TNamesDepend own;
+      ini.GetAllKeys(section.c_str(), own);
+      for (const CSimpleIni::Entry &e : own) overlay_.SetValue(removed_section(section).c_str(), e.pItem, L"1");
+      overlay_dirty_ = true;
+      return;
+    }
+    if (has_overlay()) {
+      if (overlay_.Delete(section.c_str(), NULL, true)) overlay_dirty_ = true;
+      if (overlay_.Delete(removed_section(section).c_str(), NULL, true)) overlay_dirty_ = true;
+    }
+    ini.Delete(section.c_str(), NULL, true);
+  }
 
   //////////////////////////////////////////////////////////////////////////
   /// Get all (sub) sections (given a path).
@@ -174,12 +310,10 @@ class INISettings : public settings_interface_impl {
   /// @param list The list to append nodes to
   /// @return a list of sections
   void get_real_sections(std::string path, string_list &list) override {
-    CSimpleIni::TNamesDepend lst;
+    const std::list<std::string> lst = visible_sections();
     std::string::size_type path_len = path.length();
-    ini.GetAllSections(lst);
     if (path.empty()) {
-      for (const CSimpleIni::Entry &e : lst) {
-        std::string key = utf8::cvt<std::string>(e.pItem);
+      for (std::string key : lst) {
         if (key.length() > 1) {
           const std::string::size_type pos = key.find('/', 1);
           if (pos != std::string::npos) key = key.substr(0, pos);
@@ -187,8 +321,7 @@ class INISettings : public settings_interface_impl {
         list.push_back(key);
       }
     } else {
-      for (const CSimpleIni::Entry &e : lst) {
-        std::string key = utf8::cvt<std::string>(e.pItem);
+      for (std::string key : lst) {
         if (key.length() > path_len + 1 && key.substr(0, path_len) == path) {
           const std::string::size_type pos = key.find('/', path_len + 1);
           if (pos == std::string::npos && path_len > 1) {
@@ -221,15 +354,18 @@ class INISettings : public settings_interface_impl {
   /// @return a list of sections
   void get_real_keys(std::string path, string_list &list) override {
     load_data();
-    CSimpleIni::TNamesDepend lst;
-    ini.GetAllKeys(utf8::cvt<std::wstring>(path).c_str(), lst);
-    for (const CSimpleIni::Entry &e : lst) {
-      list.push_back(utf8::cvt<std::string>(e.pItem));
+    for (const std::wstring &key : visible_keys(utf8::cvt<std::wstring>(path))) {
+      list.push_back(utf8::cvt<std::string>(key));
     }
   }
   //////////////////////////////////////////////////////////////////////////
   /// Save the settings store
   void save(bool re_save_all) override {
+    // Where this save goes. This file, whenever it can be written - so an
+    // administrator's `nscp settings` and an agent that owns its
+    // configuration behave as they always have - and the overlay when there
+    // is one and this file is not ours to write.
+    save_to_overlay_ = writes_go_to_overlay();
     settings_interface_impl::save(re_save_all);
 
     // A directory include ([/includes] pointing at a folder) is a container
@@ -239,8 +375,67 @@ class INISettings : public settings_interface_impl {
     // used to abort every settings write on an agent with a directory include.
     if (boost::filesystem::is_directory(get_file_name())) return;
 
+    if (save_to_overlay_) {
+      save_to_overlay_ = false;
+      write_overlay();
+      return;
+    }
     const SI_Error rc = ini.SaveFile(get_file_name().string().c_str());
     if (rc < 0) throw_SI_error(rc, "Failed to save file");
+    // Keys this save took back from the overlay (drop_from_overlay).
+    if (overlay_dirty_) write_overlay();
+  }
+
+  //////////////////////////////////////////////////////////////////////////
+  /// The overlay file this store is configured with, or empty.
+  std::string get_overlay_file() override {
+    MUTEX_GUARD();
+    load_data();
+    return overlay_file_;
+  }
+
+  //////////////////////////////////////////////////////////////////////////
+  /// Write what the overlay holds into this file and remove the overlay
+  /// file: its values replace this file's, and the keys it took away are
+  /// taken out. For whoever may write this file, when the overlay is being
+  /// turned off - without this, everything saved through it would stop
+  /// applying.
+  ///
+  /// @return how many keys were moved, or -1 when there is no overlay
+  int fold_overlay() override {
+    MUTEX_GUARD();
+    load_data();
+    if (!has_overlay()) return -1;
+    int moved = 0;
+    CSimpleIni::TNamesDepend sections;
+    overlay_.GetAllSections(sections);
+    sections.sort(CSimpleIni::Entry::LoadOrder());
+    for (const CSimpleIni::Entry &section : sections) {
+      const std::wstring name = section.pItem;
+      CSimpleIni::TNamesDepend keys;
+      overlay_.GetAllKeys(section.pItem, keys);
+      keys.sort(CSimpleIni::Entry::LoadOrder());
+      for (const CSimpleIni::Entry &key : keys) {
+        if (is_removed_section(name)) {
+          ini.Delete(name.substr(std::wcslen(removed_prefix())).c_str(), key.pItem, true);
+        } else {
+          ini.SetValue(section.pItem, key.pItem, overlay_.GetValue(section.pItem, key.pItem, L""), nullptr, true);
+        }
+        ++moved;
+      }
+    }
+    const SI_Error rc = ini.SaveFile(get_file_name().string().c_str());
+    if (rc < 0) throw_SI_error(rc, "Failed to save file");
+    boost::system::error_code ec;
+    boost::filesystem::remove(pending::fs_path(overlay_file_), ec);
+    if (ec) throw settings_exception(__FILE__, __LINE__, "Failed to remove " + overlay_file_ + ": " + utf8::utf8_from_native(ec.message()));
+    overlay_.Reset();
+    overlay_file_.clear();
+    overlay_dirty_ = false;
+    // Every cached value was read through the overlay; the file is the
+    // truth now.
+    clear_cached_values_unsafe();
+    return moved;
   }
 
   //////////////////////////////////////////////////////////////////////////
@@ -255,14 +450,28 @@ class INISettings : public settings_interface_impl {
   /// file and not those it includes: what a client edits lands here, and an
   /// include the agent may not write (a fragment configuration management
   /// owns) fails a save the way it always has, after this file was written.
+  ///
+  /// With an overlay the question is about whichever file a save would
+  /// write: this one when it can be written, the overlay otherwise.
   save_status get_save_status() override {
     save_status status;
     const boost::filesystem::path file = get_file_name();
     if (file.empty() || boost::filesystem::is_directory(file)) return status;
-    const pending::probe_result probe = pending::probe_writable(file.string());
+    pending::probe_result probe = pending::probe_writable(file.string());
     if (probe.writable) return status;
+    std::string refused = file.string();
+    std::string overlay;
+    {
+      MUTEX_GUARD();
+      overlay = overlay_file_;
+    }
+    if (!overlay.empty()) {
+      probe = pending::probe_writable(overlay);
+      if (probe.writable) return status;
+      refused = overlay;
+    }
     status.writable = false;
-    status.file = file.string();
+    status.file = refused;
     status.reason = probe.reason;
     return status;
   }
@@ -277,17 +486,24 @@ class INISettings : public settings_interface_impl {
   bool save_pending_to(const std::string &target) override {
     MUTEX_GUARD();
     load_data();
-    std::string on_disk;
-    if (ini.Save(on_disk) < 0) throw settings_exception(__FILE__, __LINE__, "Failed to render the settings");
+    std::string on_disk, overlay_on_disk;
+    if (ini.Save(on_disk) < 0 || overlay_.Save(overlay_on_disk) < 0) throw settings_exception(__FILE__, __LINE__, "Failed to render the settings");
+    const bool overlay_was_dirty = overlay_dirty_;
+    // Into this file's image: the staged file is what replaces this file.
+    save_to_overlay_ = false;
     flush_pending_unsafe();
     std::string staged;
     const SI_Error rc = ini.Save(staged, true);
     ini.Reset();
     ini.SetUnicode();
-    if (ini.LoadData(on_disk) < 0) {
+    overlay_.Reset();
+    overlay_.SetUnicode();
+    overlay_dirty_ = overlay_was_dirty;
+    if (ini.LoadData(on_disk) < 0 || overlay_.LoadData(overlay_on_disk) < 0) {
       // Not expected - it is what this parser wrote a moment ago - but the
-      // file itself is still the truth, so read that.
+      // files themselves are still the truth, so read those.
       ini.Reset();
+      overlay_.Reset();
       is_loaded_ = false;
       load_data();
     }
@@ -304,6 +520,8 @@ class INISettings : public settings_interface_impl {
   /// section, which is kept as the first section (the convention in
   /// generated configs is for `[/modules]` to come first).
   void save_sorted() override {
+    // Sorting rewrites this file, so that is where the pending changes go.
+    save_to_overlay_ = false;
     settings_interface_impl::save(true);
 
     // Same as save(): a directory include has no file of its own to rewrite.
@@ -401,6 +619,22 @@ class INISettings : public settings_interface_impl {
       if (path.empty() && key_names.empty()) continue;
       out.emplace_back(source, path, key_names);
     }
+    if (!has_overlay()) return;
+    // What the overlay adds or replaces is read at the next start as well,
+    // and a misspelled section in it is as unread as one in this file.
+    CSimpleIni::TNamesDepend overlaid;
+    overlay_.GetAllSections(overlaid);
+    overlaid.sort(CSimpleIni::Entry::LoadOrder());
+    for (const CSimpleIni::Entry &ePath : overlaid) {
+      if (is_removed_section(ePath.pItem)) continue;
+      CSimpleIni::TNamesDepend keys;
+      overlay_.GetAllKeys(ePath.pItem, keys);
+      keys.sort(CSimpleIni::Entry::LoadOrder());
+      std::list<std::string> key_names;
+      for (const CSimpleIni::Entry &eKey : keys) key_names.push_back(utf8::cvt<std::string>(eKey.pItem));
+      if (key_names.empty()) continue;
+      out.emplace_back(overlay_file_, utf8::cvt<std::string>(ePath.pItem), key_names);
+    }
   }
 
   void real_clear_cache() override {
@@ -429,6 +663,8 @@ class INISettings : public settings_interface_impl {
     const SI_Error rc = ini.LoadFile(f.c_str());
     if (rc < 0) throw_SI_error(rc, "Failed to load file");
 
+    load_overlay();
+
     get_core()->register_path(999, "/includes", "INCLUDED FILES", "Files to be included in the configuration", false, false);
     CSimpleIni::TNamesDepend lst;
     ini.GetAllKeys(L"/includes", lst);
@@ -436,13 +672,81 @@ class INISettings : public settings_interface_impl {
     // that sets a key wins, so they must be attached in the order the file
     // lists them (#565).
     lst.sort(CSimpleIni::Entry::LoadOrder());
-    for (const auto &cit : lst) {
-      const std::string alias = utf8::cvt<std::string>(cit.pItem);
-      const std::string child = utf8::cvt<std::string>(ini.GetValue(L"/includes", cit.pItem));
-      get_core()->register_key(999, "/includes", utf8::cvt<std::string>(cit.pItem), "string", "INCLUDED FILE", "Included configuration", "", true, false);
+    // Includes the overlay adds come after this file's; one it replaces or
+    // takes away is read through lookup() like any other key.
+    std::list<std::wstring> aliases;
+    for (const auto &cit : lst) aliases.emplace_back(cit.pItem);
+    if (has_overlay()) {
+      CSimpleIni::TNamesDepend extra;
+      overlay_.GetAllKeys(L"/includes", extra);
+      extra.sort(CSimpleIni::Entry::LoadOrder());
+      for (const auto &cit : extra) {
+        if (ini.GetValue(L"/includes", cit.pItem, nullptr) == nullptr) aliases.emplace_back(cit.pItem);
+      }
+    }
+    for (const std::wstring &name : aliases) {
+      const wchar_t *value = lookup(wide_key(L"/includes", name));
+      if (value == nullptr) continue;
+      const std::string alias = utf8::cvt<std::string>(name);
+      const std::string child = utf8::cvt<std::string>(value);
+      get_core()->register_key(999, "/includes", alias, "string", "INCLUDED FILE", "Included configuration", "", true, false);
       if (!child.empty()) add_child_unsafe(alias, child);
     }
     is_loaded_ = true;
+  }
+
+  // Read the overlay this file names, if it names one. From this file alone:
+  // the overlay is written by the agent, and whether the agent has one is
+  // for whoever may write this file to say.
+  void load_overlay() {
+    overlay_.Reset();
+    overlay_.SetUnicode();
+    overlay_file_.clear();
+    overlay_dirty_ = false;
+    const wchar_t *configured = ini.GetValue(utf8::cvt<std::wstring>(pending::overlay_section()).c_str(), utf8::cvt<std::wstring>(pending::overlay_key()).c_str(), nullptr);
+    if (configured == nullptr || *configured == 0) return;
+    get_core()->register_path(999, pending::overlay_section(), "OVERLAY", "A second configuration file, kept where the agent can write, that is laid over this one",
+                              false, false);
+    get_core()->register_key(999, pending::overlay_section(), pending::overlay_key(), "string", "OVERLAY FILE",
+                             "Where the agent saves changes when it may not write this file. What it holds wins over this file.", "", true, false);
+    const std::string file = core_->expand_path(utf8::cvt<std::string>(configured));
+    if (!pending::fs_path(file).is_absolute()) {
+      get_logger()->error("settings", __FILE__, __LINE__, "Ignoring the overlay '" + file + "': it has to be an absolute path");
+      return;
+    }
+    overlay_file_ = file;
+    boost::system::error_code ec;
+    if (!boost::filesystem::is_regular_file(pending::fs_path(file), ec)) return;
+    get_logger()->debug("settings", __FILE__, __LINE__, "Loading overlay: " + file);
+    const SI_Error rc = overlay_.LoadFile(file.c_str());
+    if (rc < 0) {
+      // Not fatal: the agent still has the configuration its administrator
+      // wrote, and says what it could not read on top of it.
+      overlay_.Reset();
+      get_logger()->error("settings", __FILE__, __LINE__, "Failed to read the overlay " + file + ": what was saved through it does not apply");
+    }
+  }
+
+  bool writes_go_to_overlay() {
+    if (!has_overlay()) return false;
+    const boost::filesystem::path file = get_file_name();
+    if (file.empty() || boost::filesystem::is_directory(file)) return false;
+    return !pending::probe_writable(file.string()).writable;
+  }
+
+  // Write the overlay to its file. A file that is there is rewritten in
+  // place, so it stays the service account's when root takes a key back
+  // from it; a new one is made private, since it holds what nsclient.ini
+  // holds.
+  void write_overlay() {
+    boost::system::error_code ec;
+    if (!boost::filesystem::exists(pending::fs_path(overlay_file_), ec)) {
+      const std::string error = pending::write_private_file(overlay_file_, "");
+      if (!error.empty()) throw settings_exception(__FILE__, __LINE__, "Failed to create the overlay " + overlay_file_ + ": " + error);
+    }
+    const SI_Error rc = overlay_.SaveFile(overlay_file_.c_str());
+    if (rc < 0) throw settings_exception(__FILE__, __LINE__, "Failed to save the overlay " + overlay_file_);
+    overlay_dirty_ = false;
   }
   void throw_SI_error(SI_Error err, std::string msg) {
     std::string error_str = "unknown error";

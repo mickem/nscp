@@ -188,6 +188,12 @@ class settings_interface {
   /// The file this store is kept in, for a store that is one file; empty
   /// otherwise.
   virtual std::string get_store_file() { return ""; }
+  /// The overlay file laid over this store, for a store that has one: where
+  /// its saves go when its own file cannot be written. Empty otherwise.
+  virtual std::string get_overlay_file() { return ""; }
+  /// Move what the overlay holds into the store itself and remove the
+  /// overlay file. @return the keys moved, or -1 when there is no overlay.
+  virtual int fold_overlay() { return -1; }
   //////////////////////////////////////////////////////////////////////////
   /// Write what save() would have written to `target` instead, and leave
   /// everything else alone: the store on disk, the pending markers and the

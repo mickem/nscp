@@ -86,9 +86,11 @@ cli_parser::cli_parser(const std::shared_ptr<NSClient> &core)
         ("force", "With --apply-pending: install the staged configuration even though the configuration file was changed after it was staged.")
         // No implicit value, for the reason --migrate-layout has none.
         ("service-writable", po::value<std::string>(),
-         "'on' lets the account the service runs as write the configuration file, so that changes made in the web UI or over the REST API can be saved; "
-         "'off' takes that away again. Unix only, run as root. The packages install the file read-only to the service account because it holds "
-         "credentials and decides what the agent runs; a package upgrade keeps whichever was chosen here.")
+         "How changes made in the web UI or over the REST API are saved on a host where the configuration file is read-only to the account the service "
+         "runs as. 'overlay' gives the agent a file of its own to save to, laid over the configuration file, which stays untouched; 'on' lets the agent "
+         "write the configuration file itself; 'off' takes either away again, moving what an overlay holds into the configuration file. Unix only, run as "
+         "root. The packages install the file read-only because it holds credentials and decides what the agent runs; a package upgrade keeps whichever "
+         "was chosen here.")
         ("migrate-from", po::value<std::string>(), "Migrate (copy) settings from old given store to current store")
         ("generate", po::value<std::string>()->implicit_value("settings"), "Deprecated use update in stead.")
         ("update", po::value<std::string>()->implicit_value("settings"), "Save config file (adding comments in place and moving sensitive keys to/from credential manager).")

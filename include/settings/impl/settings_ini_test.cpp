@@ -1033,3 +1033,233 @@ TEST(settings_ini, the_staged_file_is_private_and_never_written_through_a_link) 
   EXPECT_EQ(static_cast<mode_t>(0600), info.st_mode & 0777);
 }
 #endif
+
+// ---------------------------------------------------------------------------
+// The overlay: a file of the agent's own, laid over one it may not write.
+// ---------------------------------------------------------------------------
+
+namespace {
+// A file with [/overlay] file = <overlay> ahead of `body`.
+std::string with_overlay(const boost::filesystem::path &overlay, const std::string &body) {
+  return "[/overlay]\nfile=" + overlay.generic_string() + "\n" + body;
+}
+
+// Take write access to `file` away from this process, as the packages do for
+// the service account. False when that cannot be observed: root writes
+// through any mode.
+bool make_read_only(const boost::filesystem::path &file) {
+#ifndef WIN32
+  if (::geteuid() == 0) return false;
+#endif
+  boost::filesystem::permissions(file, boost::filesystem::owner_read | boost::filesystem::group_read);
+  return true;
+}
+// So that the temporary folder can be removed again on Windows.
+void make_writable(const boost::filesystem::path &file) {
+  boost::system::error_code ec;
+  boost::filesystem::permissions(file, boost::filesystem::owner_read | boost::filesystem::owner_write, ec);
+}
+}  // namespace
+
+TEST(settings_ini_overlay, what_the_overlay_sets_wins_and_what_it_adds_is_listed) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto overlay = dir.file("a.overlay.ini");
+  write_file(file, with_overlay(overlay, "[/foo]\nbar=from the file\nkept=as is\n"));
+  write_file(overlay, "[/foo]\nbar=from the overlay\nextra=added\n[/only/overlay]\nkey=value\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+
+  EXPECT_EQ(overlay.generic_string(), s.get_overlay_file());
+  EXPECT_EQ("from the overlay", s.get_string("/foo", "bar").value());
+  EXPECT_EQ("as is", s.get_string("/foo", "kept").value());
+  EXPECT_EQ("added", s.get_string("/foo", "extra").value());
+  EXPECT_EQ("value", s.get_string("/only/overlay", "key").value());
+  EXPECT_EQ((settings::settings_interface::string_list{"bar", "extra", "kept"}), s.get_keys("/foo"));
+  const settings::settings_interface::string_list sections = s.get_sections("");
+  EXPECT_NE(sections.end(), std::find(sections.begin(), sections.end(), "/only"));
+}
+
+TEST(settings_ini_overlay, a_file_that_names_no_overlay_has_none) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  EXPECT_TRUE(s.get_overlay_file().empty());
+  EXPECT_EQ(-1, s.fold_overlay());
+}
+
+// Whoever may write the file decides whether the agent has an overlay and
+// where; a relative name would be wherever the agent happened to be started.
+TEST(settings_ini_overlay, an_overlay_that_is_not_an_absolute_path_is_ignored) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  write_file(file, "[/overlay]\nfile=somewhere/overlay.ini\n[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  EXPECT_TRUE(s.get_overlay_file().empty());
+  EXPECT_EQ("baz", s.get_string("/foo", "bar").value());
+}
+
+TEST(settings_ini_overlay, a_save_to_a_file_the_agent_may_not_write_goes_to_the_overlay) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto overlay = dir.file("a.overlay.ini");
+  const std::string original = with_overlay(overlay, "[/foo]\nbar=from the file\ngone=soon\n");
+  write_file(file, original);
+  if (!make_read_only(file)) GTEST_SKIP() << "needs an unprivileged account";
+  mock_settings_core core;
+  {
+    settings::INISettings s(&core, "test", ini_context(file));
+    EXPECT_TRUE(s.get_save_status().writable) << "the overlay is where it saves";
+    s.set_string("/foo", "bar", "changed");
+    s.set_string("/new", "key", "value");
+    s.remove_key("/foo", "gone");
+    s.save(false);
+
+    EXPECT_TRUE(s.get_changes().empty()) << "saved, so nothing is pending";
+    EXPECT_EQ("changed", s.get_string("/foo", "bar").value());
+    EXPECT_FALSE(s.get_string("/foo", "gone").is_initialized());
+    EXPECT_EQ((settings::settings_interface::string_list{"bar"}), s.get_keys("/foo"));
+  }
+  // The file is as its administrator left it...
+  EXPECT_EQ(original, settings_test::read_file(file));
+#ifndef WIN32
+  // ...the overlay holds what nsclient.ini holds, so it is the agent's alone...
+  struct stat info {};
+  ASSERT_EQ(0, ::stat(overlay.string().c_str(), &info));
+  EXPECT_EQ(static_cast<mode_t>(0600), info.st_mode & 0777);
+#endif
+  // ...and the next start reads the same configuration back.
+  settings::INISettings reread(&core, "reread", ini_context(file));
+  EXPECT_EQ("changed", reread.get_string("/foo", "bar").value());
+  EXPECT_EQ("value", reread.get_string("/new", "key").value());
+  EXPECT_FALSE(reread.get_string("/foo", "gone").is_initialized());
+  EXPECT_FALSE(reread.has_key("/foo", "gone"));
+  make_writable(file);
+}
+
+TEST(settings_ini_overlay, a_key_taken_away_can_be_set_again_and_one_set_back_leaves_the_overlay) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto overlay = dir.file("a.overlay.ini");
+  write_file(file, with_overlay(overlay, "[/foo]\nbar=from the file\ngone=soon\n"));
+  if (!make_read_only(file)) GTEST_SKIP() << "needs an unprivileged account";
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  s.remove_key("/foo", "gone");
+  s.set_string("/foo", "bar", "changed");
+  s.save(false);
+  ASSERT_FALSE(s.get_string("/foo", "gone").is_initialized());
+
+  s.set_string("/foo", "gone", "back");
+  // What the file says anyway: the overlay has no reason to say it too.
+  s.set_string("/foo", "bar", "from the file");
+  s.save(false);
+
+  settings::INISettings reread(&core, "reread", ini_context(file));
+  EXPECT_EQ("back", reread.get_string("/foo", "gone").value());
+  EXPECT_EQ("from the file", reread.get_string("/foo", "bar").value());
+  const std::string stored = settings_test::read_file(overlay);
+  EXPECT_EQ(std::string::npos, stored.find("bar")) << stored;
+  EXPECT_EQ(std::string::npos, stored.find("~removed")) << stored;
+  make_writable(file);
+}
+
+TEST(settings_ini_overlay, removing_a_section_hides_the_keys_the_file_has_in_it) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto overlay = dir.file("a.overlay.ini");
+  write_file(file, with_overlay(overlay, "[/dead]\none=1\ntwo=2\n[/alive]\nkey=value\n"));
+  if (!make_read_only(file)) GTEST_SKIP() << "needs an unprivileged account";
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  s.remove_path("/dead");
+  s.save(false);
+
+  EXPECT_TRUE(s.get_changes().empty());
+  settings::INISettings reread(&core, "reread", ini_context(file));
+  EXPECT_TRUE(reread.get_keys("/dead").empty());
+  EXPECT_FALSE(reread.get_string("/dead", "one").is_initialized());
+  EXPECT_EQ("value", reread.get_string("/alive", "key").value());
+  make_writable(file);
+}
+
+// An administrator's `nscp settings --set`, or an agent that owns its file:
+// the file is written as it always was, and since the overlay would win, the
+// key is taken back from it - the last one to write a key wins.
+TEST(settings_ini_overlay, a_save_to_a_writable_file_goes_to_the_file_and_takes_the_key_back) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto overlay = dir.file("a.overlay.ini");
+  write_file(file, with_overlay(overlay, "[/foo]\nbar=from the file\n"));
+  write_file(overlay, "[/foo]\nbar=from the overlay\nother=stays\n");
+  mock_settings_core core;
+  {
+    settings::INISettings s(&core, "test", ini_context(file));
+    ASSERT_EQ("from the overlay", s.get_string("/foo", "bar").value());
+    s.set_string("/foo", "bar", "set by root");
+    s.save(false);
+    EXPECT_EQ("set by root", s.get_string("/foo", "bar").value());
+  }
+  EXPECT_NE(std::string::npos, settings_test::read_file(file).find("set by root"));
+  const std::string stored = settings_test::read_file(overlay);
+  EXPECT_EQ(std::string::npos, stored.find("from the overlay")) << stored;
+  EXPECT_NE(std::string::npos, stored.find("stays")) << stored;
+
+  settings::INISettings reread(&core, "reread", ini_context(file));
+  EXPECT_EQ("set by root", reread.get_string("/foo", "bar").value());
+  EXPECT_EQ("stays", reread.get_string("/foo", "other").value());
+}
+
+TEST(settings_ini_overlay, folding_moves_what_the_overlay_holds_into_the_file) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto overlay = dir.file("a.overlay.ini");
+  write_file(file, with_overlay(overlay, "[/foo]\nbar=from the file\ngone=soon\nkept=as is\n"));
+  write_file(overlay, "[/foo]\nbar=from the overlay\n[/new]\nkey=value\n[~removed:/foo]\ngone=1\n");
+  mock_settings_core core;
+  {
+    settings::INISettings s(&core, "test", ini_context(file));
+    ASSERT_FALSE(s.get_string("/foo", "gone").is_initialized());
+    EXPECT_EQ(3, s.fold_overlay());
+    EXPECT_TRUE(s.get_overlay_file().empty());
+    EXPECT_EQ("from the overlay", s.get_string("/foo", "bar").value());
+  }
+  EXPECT_FALSE(boost::filesystem::exists(overlay));
+
+  // Read without an overlay at all, the file now says the same thing.
+  auto plain = dir.file("plain.ini");
+  std::string folded = settings_test::read_file(file);
+  write_file(plain, folded);
+  settings::INISettings reread(&core, "reread", ini_context(plain));
+  EXPECT_EQ("from the overlay", reread.get_real_string({"/foo", "bar"}).value());
+  EXPECT_EQ("as is", reread.get_real_string({"/foo", "kept"}).value());
+  EXPECT_EQ("value", reread.get_real_string({"/new", "key"}).value());
+  EXPECT_FALSE(reread.has_real_key({"/foo", "gone"}));
+}
+
+// `nscp settings --validate` reports what the agent reads at its next start;
+// a section in the overlay is part of that, under the overlay's own name.
+TEST(settings_ini_overlay, the_inventory_names_the_overlay_as_the_source_of_what_it_holds) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto overlay = dir.file("a.overlay.ini");
+  write_file(file, with_overlay(overlay, "[/foo]\nbar=baz\n"));
+  write_file(overlay, "[/from/overlay]\nkey=value\n[~removed:/foo]\nbar=1\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+
+  settings::inventory inventory;
+  s.get_inventory(inventory);
+  bool found = false;
+  for (const auto &entry : inventory) {
+    EXPECT_EQ(std::string::npos, entry.path.find("~removed")) << "bookkeeping, not configuration";
+    if (entry.path == "/from/overlay") {
+      found = true;
+      EXPECT_EQ(overlay.generic_string(), entry.source);
+    }
+  }
+  EXPECT_TRUE(found);
+}

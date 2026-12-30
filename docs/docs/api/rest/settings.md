@@ -201,7 +201,7 @@ installed by then.
   "reason": "Permission denied (errno=13)",
   "pending_file": "/var/lib/nsclient/nsclient.ini.pending",
   "apply_command": "nscp settings --apply-pending",
-  "enable_command": "nscp settings --service-writable on"
+  "enable_command": "nscp settings --service-writable overlay"
 }
 ```
 
@@ -248,7 +248,9 @@ GET /api/v2/settings/status
 `writable` says whether a `save` can work, found out without writing anything.
 When it is `false` the answer also has `read_only`, with the `file` that cannot
 be written, the operating system's `reason`
-and the `enable_command` that lets the agent write it. A configuration an
+and the `enable_command` that lets the agent save. An agent with an
+[overlay](../../setup/installing.md#saving-configuration-from-the-web-ui) is
+`writable`: its saves go there. A configuration an
 earlier `save` staged and nobody has installed yet is reported as `pending`,
 with its `file` and the `apply_command`:
 
@@ -258,7 +260,7 @@ with its `file` and the `apply_command`:
   "read_only": {
     "file": "/etc/nsclient/nsclient.ini",
     "reason": "Permission denied (errno=13)",
-    "enable_command": "nscp settings --service-writable on"
+    "enable_command": "nscp settings --service-writable overlay"
   },
   "pending": {
     "file": "/var/lib/nsclient/nsclient.ini.pending",

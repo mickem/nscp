@@ -203,7 +203,7 @@ the REST API - the agent takes them, and has nowhere to save them.
 
 The agent knows this without trying. `GET /api/v2/settings/status` reports
 `"writable": false` with the file and the reason, and the web UI says so before
-you change anything. There are two ways to go from there.
+you change anything. There are three ways to go from there.
 
 **Stage the change, and install it as root.** *Save* in the web UI (the button
 reads *Stage for an administrator*) writes the whole configuration, with the
@@ -229,8 +229,42 @@ edit; stage again, or add `--force`. Until it has been applied the changes exist
 only in the running agent's memory and in the staged file: a restart before
 then drops them from the agent, and the staged file stays.
 
-**Or let the agent save.** If the web UI is how this host is meant to be
-managed:
+**Or give the agent an overlay to save to.** If the web UI is how this host is
+meant to be managed:
+
+```bash
+sudo nscp settings --service-writable overlay
+```
+
+```bash
+sudo systemctl restart nsclient
+```
+
+This adds two lines to `nsclient.ini` and changes nothing else about it:
+
+```ini
+[/overlay]
+file = ${storage-path}/nsclient.overlay.ini
+```
+
+From then on a save writes to `/var/lib/nsclient/nsclient.overlay.ini`, a file
+only the service account can read, and `nsclient.ini` stays exactly as you -
+or your configuration management, or the package - left it. The agent reads
+both: **where both set a key, the overlay wins**, and a key removed in the web
+UI is recorded in the overlay as removed. A few things follow from that:
+
+* An edit made to `nsclient.ini` by hand does not apply to a key the overlay
+  also sets. `nscp settings --validate` lists what each file holds; to take a
+  key back, set it with `sudo nscp settings --path ... --key ... --set ...`,
+  which writes `nsclient.ini` and removes the key from the overlay - the last
+  one to write a key wins.
+* Back up `/var/lib/nsclient/nsclient.overlay.ini` with `nsclient.ini`: the
+  configuration is the two together.
+* `sudo nscp settings --service-writable off` moves everything the overlay
+  holds into `nsclient.ini` and removes the overlay, so turning it off loses
+  nothing.
+
+**Or let the agent write `nsclient.ini` itself.**
 
 ```bash
 sudo nscp settings --service-writable on
@@ -238,16 +272,20 @@ sudo nscp settings --service-writable on
 
 This makes `nsclient.ini` `root:nsclient 0660` and records the choice in
 `/etc/nsclient/.service-writable`, which is what makes a package upgrade keep
-it. `--service-writable off` undoes both.
+it. One file, as on Windows, at the price of the agent rewriting a file under
+`/etc` that the package and your configuration management also think is
+theirs. `--service-writable off` undoes it.
 
 <!-- @formatter:off -->
 !!! warning
-    A writable `nsclient.ini` means that whoever may change settings through
+    Either of the last two means that whoever may change settings through
     the agent - a web user with the `settings.put` grant, or anything that
     comes to run as the `nsclient` account - can enable modules and define
     external scripts that the agent runs from then on. That is how the Windows
     install has always worked; on Linux and macOS it is a choice, and the
-    packages leave it off.
+    packages leave it off. The overlay is no safer than the writable file in
+    this respect - it is tidier, not more restricted - and `nscp` run as
+    root reads it too.
 <!-- @formatter:on -->
 
 The same applies to the macOS package, with `_nsclient` as the account and

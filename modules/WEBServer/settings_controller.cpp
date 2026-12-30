@@ -582,7 +582,7 @@ void settings_controller::command(Mongoose::Request &request, boost::smatch &wha
           refused["pending_file"] = control.pending_file();
           refused["apply_command"] = "nscp settings --apply-pending";
         }
-        refused["enable_command"] = "nscp settings --service-writable on";
+        refused["enable_command"] = "nscp settings --service-writable overlay";
         response.setCode(409, "Conflict");
         // Said explicitly: only a 200 is taken for JSON by default, and the
         // client has to read this answer to tell it from a failure.
@@ -628,7 +628,7 @@ void settings_controller::status(Mongoose::Request &request, boost::smatch &what
     json::object read_only;
     read_only["file"] = status.read_only_file();
     read_only["reason"] = status.read_only_reason();
-    read_only["enable_command"] = "nscp settings --service-writable on";
+    read_only["enable_command"] = "nscp settings --service-writable overlay";
     node["read_only"] = read_only;
   }
   if (!status.pending_file().empty()) {
