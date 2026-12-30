@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/join.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/filesystem/operations.hpp>
@@ -479,10 +480,11 @@ bool NCPAServer::web_user_is_token_user(const std::string &name, std::string &er
 bool NCPAServer::web_server_enabled() {
   // The core reads a /modules line both ways (plugin_manager::parse_plugin):
   // `WEBServer = enabled`, and `<alias> = WEBServer`. `WEBServer = web` is the
-  // second form too, and asks for a module named `web`.
+  // second form too, and asks for a module named `web`. The name is matched
+  // whatever its case, as the core finds the module file (find_file).
   const auto is_web = [](std::string name) {
-    if (name.length() > 4 && name.substr(name.length() - 4) == ".dll") name = name.substr(0, name.length() - 4);
-    return name == kWebModule;
+    if (boost::algorithm::iends_with(name, ".dll")) name = name.substr(0, name.length() - 4);
+    return boost::algorithm::iequals(name, kWebModule);
   };
   const auto is_on = [](const std::string &value) { return value == "enabled" || value == "1" || value == "true"; };
   const auto is_off = [](const std::string &value) { return value == "disabled" || value == "0" || value == "false"; };

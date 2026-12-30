@@ -191,7 +191,8 @@ A quick breakdown of the options:
   [Passwords](#passwords)).
 * `--disable-admin`: Lock out the built-in admin user — no admin row is created, the REST script-upload endpoint
   becomes unreachable. Recommended for monitoring-only deployments. Mutually exclusive with `--password`; create a
-  dedicated user separately (see below).
+  dedicated user separately (see below). A later `nscp web install` keeps the lockout, with or without `--password`, and
+  generates no password while it is in force. To use `admin` again, set `disable admin user = false` yourself.
 
 For a monitoring-only deployment (no remote reconfiguration through the WEB UI), combine `--disable-admin` with a
 dedicated user:

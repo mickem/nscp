@@ -592,7 +592,8 @@ TEST_F(NcpaModule, AWebServerInUseKeepsItsAdministrator) {
 
 // The core loads `<alias> = WEBServer` as WEBServer too.
 TEST_F(NcpaModule, AWebServerLoadedUnderAnAliasKeepsItsAdministrator) {
-  for (const char *module : {"WEBServer", "WEBServer.dll"}) {
+  // Whatever its case: the core finds the module file regardless of it.
+  for (const char *module : {"WEBServer", "WEBServer.dll", "webserver", "WebServer.dll"}) {
     core().set_keys("/modules", {{"web", module}});
     ASSERT_TRUE(load());
     const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
