@@ -196,6 +196,7 @@ if(WIN32)
             drive_trend_test.cpp
             used_history_test.cpp
             check_drive_growth_test.cpp
+            check_drive_user_space_test.cpp
             growth_spots_test.cpp
             check_files_test.cpp
             check_largest_files_test.cpp
@@ -302,6 +303,7 @@ else()
             drive_trend_test.cpp
             used_history_test.cpp
             check_drive_growth_test.cpp
+            check_drive_user_space_test.cpp
             growth_spots.cpp
             growth_spots_test.cpp
             check_files.cpp
