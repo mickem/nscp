@@ -4,13 +4,15 @@
 #include "NCPAServer.h"
 
 #include <algorithm>
-#include <cctype>
 #include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/join.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/program_options.hpp>
 #include <boost/thread/thread.hpp>
+#include <cctype>
+#include <list>
 #include <net/connection_log_throttle.hpp>
 #include <net/socket/allowed_hosts.hpp>
 #include <net/socket/socket_helpers.hpp>
@@ -24,7 +26,6 @@
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <nscp/password_hash.hpp>
-#include <list>
 #include <set>
 #include <sstream>
 #include <str/utf8.hpp>
@@ -539,6 +540,18 @@ std::vector<std::string> NCPAServer::web_users_with_password(const std::string &
   return ret;
 }
 
+std::vector<std::string> NCPAServer::other_web_users(const std::string &name) {
+  std::vector<std::string> ret;
+  for (const std::string &user : nscapi::settings_proxy::create(get_id(), get_core())->get_sections(kWebUsersSection)) {
+    if (user.empty() || user.find('/') != std::string::npos || user == name || user == "admin") continue;
+    // WEBServer refuses every login to a user without a password.
+    if (read_setting(kWebUsersPath + user, "password").empty()) continue;
+    const std::string role = read_setting(kWebUsersPath + user, "role");
+    ret.push_back("'" + user + "' (" + (role.empty() ? std::string("no role") : "role '" + role + "'") + ")");
+  }
+  return ret;
+}
+
 bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
@@ -674,10 +687,16 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
       if (disabled.empty() && !web_user_exists("admin")) {
         s.set(kWebServerPath, kWebDisableAdmin, "true");
         result << "WEBServer was not enabled before, so its built-in administrator is kept out ('" << kWebDisableAdmin << " = true' under " << kWebServerPath
-               << "). To use it, set that to false and give it a password with `nscp web password --set <password>`." << std::endl;
+               << "). To use it, set that to false and give it a password with `nscp web password --set <password> --only-web`." << std::endl;
       } else if (disabled != "true" && disabled != "1") {
         result << "WARNING: WEBServer was not enabled before, and its administrator 'admin' can now log in too. Set '" << kWebDisableAdmin << " = true' under "
                << kWebServerPath << " unless you use it." << std::endl;
+      }
+      // The users somebody added while WEBServer was in use come back with it.
+      const std::vector<std::string> others = other_web_users(web_user);
+      if (!others.empty()) {
+        result << "WARNING: WEBServer was not enabled before, and these web users that were already configured can now log in too: "
+               << boost::algorithm::join(others, ", ") << ". Remove the ones you do not use from " << kWebUsersSection << "." << std::endl;
       }
     }
   }

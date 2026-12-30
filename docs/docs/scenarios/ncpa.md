@@ -132,17 +132,20 @@ $ nscp ncpa install --token s3cr3t-ncpa-token --allowed-hosts 127.0.0.1,10.0.0.5
 Token set (stored hashed).
 Allowed hosts: 127.0.0.1,10.0.0.5
 Enabled WEBServer, with a user 'nagiosxi' that logs in with the NCPA token. Its role 'nagiosxi' reads the agent's state and runs checks without arguments. Allow TCP 8443 (the WEBServer port) from the monitoring server too.
-WEBServer was not enabled before, so its built-in administrator is kept out ('disable admin user = true' under /settings/WEB/server). To use it, set that to false and give it a password with `nscp web password --set <password>`.
+WEBServer was not enabled before, so its built-in administrator is kept out ('disable admin user = true' under /settings/WEB/server). To use it, set that to false and give it a password with `nscp web password --set <password> --only-web`.
 Restart NSClient++ for the change to take effect.
 ```
 
-A `WEBServer` that starts for the first time adds an administrator, `admin`, with the password from
-`/settings/default`. When `WEBServer` was off, `--web-user` therefore sets `disable admin user = true`, so the only
-account you get is the one you asked for. It leaves an agent that already runs `WEBServer` alone. If `WEBServer` was
-off but an `admin` user is already configured, or `disable admin user` is set to `false`, nothing is changed and the
-command warns that `admin` can log in. `WEBServer` counts as running under an alias too (`web = WEBServer`). To use
-`admin` later, set `disable admin user` to `false`, or run `nscp web install --password <password>`, which does that;
-without `--password`, `nscp web install` and `nscp web password --set` warn that `admin` is still disabled.
+A `WEBServer` that starts for the first time adds an administrator, `admin`, with the password from `/settings/default`.
+When `WEBServer` was off, `--web-user` therefore sets `disable admin user = true`, so that account does not come along
+with the one you asked for. Web users that were already configured do come back with `WEBServer`: the command names each
+one that has a password, with its role. It leaves an agent that already runs `WEBServer` alone. If `WEBServer` was off
+but an `admin` user is already configured, or `disable admin user` is set to `false`, nothing is changed and the command
+warns that `admin` can log in. `WEBServer` counts as running under an alias too (`web = WEBServer`). To use `admin`
+later, set `disable admin user` to `false` and give it a password with `nscp web password --set <password> --only-web`.
+`nscp web install --password <password>` does both, but like `nscp web password --set` without `--only-web` it also
+changes the password in `/settings/default`, which `check_nt` uses. Without `--password`, `nscp web install` warns that
+`admin` is still disabled, and so does `nscp web password --set`.
 
 On an agent whose token is already set, `nscp ncpa install --web-user nagiosxi` adds the user and leaves the token
 as it is. The REST API listens on port `8443` and shares `allowed hosts` and the certificate with the NCPA listener,

@@ -548,7 +548,35 @@ TEST_F(NcpaModule, AWebUserDoesNotBringTheAdministratorAlong) {
     EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
     EXPECT_TRUE(wrote(core(), kWeb, kDisableAdmin, "true"));
     EXPECT_NE(r.message().find(kDisableAdmin), std::string::npos) << r.message();
+    // Without --only-web the hint would change the password check_nt uses too.
+    EXPECT_NE(r.message().find("--only-web"), std::string::npos) << r.message();
   }
+}
+
+// Users added while WEBServer was in use come back with it, so they are named.
+TEST_F(NcpaModule, OtherWebUsersThatComeBackAreWarnedAbout) {
+  core().set_sections("/settings/WEB/server/users", {"admin", "nagiosxi", "operator", "norole", "nopassword"});
+  core().set_setting("/settings/WEB/server/users/operator", "role", "full");
+  core().set_setting("/settings/WEB/server/users/operator", "password", kHashed);
+  core().set_setting("/settings/WEB/server/users/norole", "password", kHashed);
+  core().set_setting("/settings/WEB/server/users/nopassword", "role", "client");
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_NE(r.message().find("can now log in too: 'operator' (role 'full'), 'norole' (no role). Remove"), std::string::npos) << r.message();
+  EXPECT_EQ(r.message().find("nopassword"), std::string::npos) << r.message();
+}
+
+// They could log in already where WEBServer was in use.
+TEST_F(NcpaModule, OtherWebUsersOfAWebServerInUseAreNotWarnedAbout) {
+  core().set_setting("/modules", "WEBServer", "enabled");
+  core().set_sections("/settings/WEB/server/users", {"operator"});
+  core().set_setting("/settings/WEB/server/users/operator", "role", "full");
+  core().set_setting("/settings/WEB/server/users/operator", "password", kHashed);
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_EQ(r.message().find("operator"), std::string::npos) << r.message();
 }
 
 TEST_F(NcpaModule, AWebServerInUseKeepsItsAdministrator) {
