@@ -779,6 +779,19 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
 )
 
+# The cache behind the Windows process owners. It makes no Windows calls, so it
+# is tested on every platform.
+NSCP_CREATE_TEST(
+    account_name_cache_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/win/account_name_cache_test.cpp
+        ${NSCP_INCLUDEDIR}/win/account_name_cache.hpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
 NSCP_CREATE_TEST(
     scripts_test
     SOURCES

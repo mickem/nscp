@@ -14,7 +14,7 @@ windows:
     note: Only the top-level windows of the agent's own desktop are seen.
   - source: '`OpenProcessToken` + `LookupAccountSidW`'
     provides: username, uid
-    note: Only with resolve-owner=true; the account lookup can block on domain accounts. The token is also asked for on a limited process, but a protected process may refuse it, and username and uid then stay empty.
+    note: Only with resolve-owner=true; the account lookup can block on domain accounts. A name is cached per account until the agent restarts, a failed lookup for five minutes. The token is also asked for on a limited process, but a protected process may refuse it, and username and uid then stay empty.
   - source: '`NtQuerySystemInformation(SystemProcessInformation)` and `GetSystemTimes`, sampled once a second by the collector'
     provides: kernel, user, time and cpu_pct as a percentage with delta=true
     requires:

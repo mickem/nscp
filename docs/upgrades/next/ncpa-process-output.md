@@ -22,8 +22,8 @@ your graphs if you poll `processes`, and on Windows set `process cpu = true`.
   the CPU use is measured over. Raise a `check_ncpa.py -T` of a second or two.
 - **The first checks after a start can be slow** where accounts are in a
   directory (a domain, LDAP): the list names the owners. Each account is looked
-  up once and remembered until the agent restarts, on Windows once by each of
-  the server's `threads`. `short_output=1`
+  up once and remembered until the agent restarts; on Windows one that could
+  not be looked up is tried again after five minutes. `short_output=1`
   looks none up, unless `username=` is asked for.
 - **Windows: the CPU use needs the collector.** Set `process cpu = true` under
   `/settings/system/windows`; `nscp ncpa install` does it for a new setup. Without it

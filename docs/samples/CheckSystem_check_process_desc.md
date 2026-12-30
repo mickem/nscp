@@ -43,6 +43,12 @@ matching process's token to populate `username`/`uid`. It is opt-in because
 `LookupAccountSid` can block for seconds on domain / Azure-AD accounts. Scope the
 check to specific processes when using it on a busy host.
 
+Each account is looked up once and its name is then remembered until the agent
+restarts, for every check that asks for it. An account that could not be
+resolved, because a domain controller did not answer or the account has been
+deleted, leaves `username` empty and is looked up again when it is asked for
+after five minutes.
+
 ```
 check_process process=sqlservr.exe resolve-owner=true "crit=username not like 'NT SERVICE'" "detail-syntax=%(exe) owner=%(username)"
 check_process process=nginx.exe "warn=state != 'running'" "crit=rss > 2G"
