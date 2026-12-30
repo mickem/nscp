@@ -307,5 +307,27 @@ describe("REST settings controller", () => {
           expect(password.value).not.toContain("default-password");
         });
     });
+
+    // A default is not masked the way a value is. The fixture has a shared
+    // password and no admin row, so WEBServer seeds the row on boot - and it
+    // used to register the row's password with the stored hash as its default,
+    // which this endpoint then handed to any settings.get role.
+    it("GET /descriptions gives no default for a sensitive key", async () => {
+      await request(REST_URL)
+        .get("/api/v2/settings/descriptions")
+        .set("Authorization", `Bearer ${key}`)
+        .trustLocalhost(true)
+        .expect(200)
+        .then((response) => {
+          const keys = response.body as { path: string; key: string; type: string; default_value: string }[];
+          const admin = keys.find((n) => n.path === "/settings/WEB/server/users/admin" && n.key === "password");
+          expect(admin).toBeDefined();
+          const leaking = keys
+            .filter((n) => n.type === "password" && n.default_value !== "")
+            .map((n) => `${n.path}.${n.key}`);
+          expect(leaking).toEqual([]);
+          expect(JSON.stringify(response.body)).not.toContain("pbkdf2-sha256$");
+        });
+    });
   });
 });
