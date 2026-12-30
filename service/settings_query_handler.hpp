@@ -39,6 +39,9 @@ class settings_query_handler {
   // when redact is set, otherwise the value unchanged. Mirrors parse_diff's
   // masking so every read path treats sensitive keys the same way.
   static std::string redact_value(const std::string &path, const std::string &key, const std::string &value, bool redact);
+  // The registered default of a key as a reader may see it: empty where
+  // redact_value() would mask a value of that key.
+  static std::string redact_default(const std::string &path, const std::string &key, const std::string &value, bool redact);
   void settings_add_plugin_data(const std::set<unsigned int> &plugins, PB::Settings::Information *info);
   logging::logger_instance get_logger() const { return logger_; }
 };

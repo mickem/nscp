@@ -657,35 +657,6 @@ TEST_F(SettingsHandlerTest, AddSensitiveKeyMakesItSensitive) {
   EXPECT_TRUE(impl_->is_sensitive_key("/settings/sample", "some key"));
 }
 
-// The registered default of a key is shown, unmasked, to anyone who may read
-// the key descriptions. WEBServer registered the admin row's password with the
-// stored hash as its default, which handed the hash to every settings.get
-// role beside a value of "***".
-TEST_F(SettingsHandlerTest, SensitiveKeyLosesTheDefaultItWasRegisteredWith) {
-  impl_->register_key(0xffff, "/settings/sample", "password", "password", "T", "D", "pbkdf2-sha256$100000$aa$bb", false, false);
-  impl_->add_sensitive_key(0xffff, "/settings/sample", "password");
-  const auto desc = impl_->get_registered_key("/settings/sample", "password");
-  ASSERT_TRUE(desc.has_value());
-  EXPECT_EQ(desc.value().default_value, "");
-}
-
-TEST_F(SettingsHandlerTest, KeyAlreadySensitiveIsRegisteredWithoutADefault) {
-  // The order a reload, or a second module, registers in.
-  impl_->add_sensitive_key(0xffff, "/settings/sample", "password");
-  impl_->register_key(0xffff, "/settings/sample", "password", "password", "T", "D", "pbkdf2-sha256$100000$aa$bb", false, false);
-  const auto desc = impl_->get_registered_key("/settings/sample", "password");
-  ASSERT_TRUE(desc.has_value());
-  EXPECT_EQ(desc.value().default_value, "");
-}
-
-TEST_F(SettingsHandlerTest, DefaultOfAnOrdinaryKeyIsKept) {
-  impl_->register_key(0xffff, "/settings/sample", "port", "string", "T", "D", "8443", false, false);
-  impl_->add_sensitive_key(0xffff, "/settings/sample", "password");
-  const auto desc = impl_->get_registered_key("/settings/sample", "port");
-  ASSERT_TRUE(desc.has_value());
-  EXPECT_EQ(desc.value().default_value, "8443");
-}
-
 TEST_F(SettingsHandlerTest, DefaultPasswordIsSensitiveWithoutAnyModule) {
   // The shared password is core-owned: NRPE, NSCA, NSClient and the web
   // server all fall back to it, but only some of them declare it with

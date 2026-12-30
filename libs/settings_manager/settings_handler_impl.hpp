@@ -247,8 +247,6 @@ class settings_handler_impl : public settings_core {
     if (!writeLock.owns_lock()) {
       throw settings_exception(__FILE__, __LINE__, "Failed to lock registry mutex: " + path + "." + key);
     }
-    // A sensitive key has no registered default: see add_sensitive_key().
-    if (sensitive_keys_.find(make_sensitive_key(path, key)) != sensitive_keys_.end()) defValue.clear();
     reg_paths_type::iterator it = registred_paths_.find(path);
     if (it == registred_paths_.end()) {
       registred_paths_[path] = path_description(plugin_id, "", "", false, is_sample);
@@ -272,18 +270,6 @@ class settings_handler_impl : public settings_core {
       throw settings_exception(__FILE__, __LINE__, "Failed to lock registry mutex: " + path + "." + key);
     }
     sensitive_keys_.emplace(make_sensitive_key(path, key));
-    // A registered default is not a value: nothing masks it. It is handed to
-    // anyone who may read the key descriptions (GET /api/v2/settings/
-    // descriptions, `settings --list`), so a module that registered a
-    // credential - or the hash of one - as the default of its own key
-    // published it beside the masked value. Whatever the module passed, a
-    // sensitive key is described without one; the module still reads the key
-    // with the default it holds itself.
-    const reg_paths_type::iterator it = registred_paths_.find(path);
-    if (it != registred_paths_.end()) {
-      const path_description::keys_type::iterator kit = it->second.keys.find(key);
-      if (kit != it->second.keys.end()) kit->second.default_value.clear();
-    }
   }
 
   void register_tpl(unsigned int plugin_id, std::string path, std::string title, std::string data) {

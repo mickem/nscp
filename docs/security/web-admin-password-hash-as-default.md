@@ -12,17 +12,19 @@ When the agent starts with a shared password under `/settings/default` and no
 `admin` user from that password, and it registered the user's `password` key
 with the stored value as its default. So the response carried the admin's
 `pbkdf2-sha256$…` hash in `default_value`, next to a `value` of `***`. On an
-agent whose shared password is still in clear text the hash is of that password.
+agent whose shared password is still in clear text the hash is of that password,
+and on a build without password hashing the default was the password itself.
 
 Anyone with the `settings.get` grant could read it and try to recover the
-password offline. Of the built-in roles only `full` has that grant; the role
-`nscp ncpa install --web-user` creates has it too, and so may a custom role. An
-agent whose configuration already holds the `admin` section, which is what
-`nscp web install` writes, did not register the hash.
+password offline. That is every role granted `*` (the built-in `full`, and
+`legacy = *` or `view = *` where an older configuration still has them), the
+role `nscp ncpa install --web-user` creates, and any custom role that lists the
+grant. An agent whose configuration already holds the `admin` section, which is
+what `nscp web install` writes, did not register the hash.
 
-The key is now registered without a default, and the core no longer keeps a
-default for any key a module declares as a password, whatever the module passes.
+The key is now registered without a default, and the descriptions leave out the
+default of every key whose value they mask, whatever a module registered.
 
-**What to do:** if the agent has web users other than the administrator that
-hold `settings.get`, and its configuration had a shared password but no `admin`
+**What to do:** if the agent has web users other than the administrator whose
+role holds `settings.get` or `*`, and its configuration had a shared password but no `admin`
 user section, change the password with `nscp web password --set <password>`.
