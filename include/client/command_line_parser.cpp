@@ -32,6 +32,7 @@ struct payload_builder {
 
   types type;
   std::string separator;
+  std::vector<std::string> batch;
   payload_builder() : submit_payload(nullptr), exec_payload(nullptr), query_payload(nullptr), type(type_none), separator("|") {}
 
   void set_type(types type_) { type = type_; }
@@ -70,7 +71,11 @@ struct payload_builder {
       for (const std::string &a : value) get_query_payload()->add_arguments(a);
     }
   }
-  void set_batch(const std::vector<std::string> &data);
+  // Only remembers the records: program_options runs the notifiers in
+  // alphabetical order, so "batch" is seen before "separator" is known.
+  void set_batch(const std::vector<std::string> &data) { batch.insert(batch.end(), data.begin(), data.end()); }
+  // Split what batch= named into payloads. Called once the options are parsed.
+  void expand_batch();
 
   // Forget everything the option notifiers built. A request naming target= is
   // parsed a second time once that target has been applied, so an explicit
@@ -84,6 +89,7 @@ struct payload_builder {
     submit_payload = nullptr;
     exec_payload = nullptr;
     query_payload = nullptr;
+    batch.clear();
   }
 
  private:
@@ -644,6 +650,7 @@ void client::configuration::i_do_query(destination_container &s, destination_con
         if (!client_pre(s, d)) return;
       }
 
+      builder.expand_batch();
       if (builder.is_query()) {
         PB::Commands::QueryResponseMessage local_response;
         if (!handler->query(s, d, builder.query_message, local_response)) {
@@ -814,6 +821,7 @@ bool client::configuration::i_do_exec(destination_container &s, destination_cont
         return true;
       }
 
+      builder.expand_batch();
       if (builder.type == payload_builder::type_query) {
         PB::Commands::QueryResponseMessage local_response;
         if (!handler->query(s, d, builder.query_message, local_response)) {
@@ -947,9 +955,9 @@ void payload_builder::set_result(const std::string &value) {
   }
 }
 
-void payload_builder::set_batch(const std::vector<std::string> &data) {
+void payload_builder::expand_batch() {
   if (is_submit()) {
-    for (const std::string &e : data) {
+    for (const std::string &e : batch) {
       submit_payload = submit_message.add_payload();
       std::vector<std::string> line;
       boost::iter_split(line, e, boost::algorithm::first_finder(separator));
@@ -958,7 +966,7 @@ void payload_builder::set_batch(const std::vector<std::string> &data) {
       if (!line.empty()) set_command(line[0]);
     }
   } else if (type == type_exec) {
-    for (const std::string &e : data) {
+    for (const std::string &e : batch) {
       exec_payload = exec_message.add_payload();
       std::list<std::string> line;
       boost::iter_split(line, e, boost::algorithm::first_finder(separator));
@@ -971,7 +979,7 @@ void payload_builder::set_batch(const std::vector<std::string> &data) {
       }
     }
   } else {
-    for (const std::string &e : data) {
+    for (const std::string &e : batch) {
       query_payload = query_message.add_payload();
       std::list<std::string> line;
       boost::iter_split(line, e, boost::algorithm::first_finder(separator));
