@@ -3,8 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+#include <list>
+#include <memory>
 #include <parsers/where/node.hpp>
 #include <parsers/where/variable.hpp>
+#include <stdexcept>
 #include <string>
 
 using namespace parsers::where;
@@ -1094,6 +1098,248 @@ TEST(OptionalIntVariableNode, InferTypeRoutesStringSuggestionToString) {
   EXPECT_EQ(type_string, node->get_type());
   EXPECT_EQ(type_int, node->infer_type(converter, type_int));
   EXPECT_EQ(type_int, node->get_type());
+}
+
+TEST(OptionalIntVariableNode, EvaluateIsTheNumberOrTheNoValueString) {
+  auto node = make_opt_node();
+  auto set_ctx = make_var_context_with_object(with_opt(3));
+  EXPECT_EQ(3, node->evaluate(set_ctx)->get_int_value(set_ctx));
+  auto unset_ctx = make_var_context_with_object(without_opt());
+  EXPECT_EQ("unknown", node->evaluate(unset_ctx)->get_string_value(unset_ctx));
+  EXPECT_FALSE(unset_ctx->has_error());
+}
+
+TEST(OptionalIntVariableNode, NoObjectIsATypedUnsureDefaultAndAWarning) {
+  auto node = make_opt_node();
+  auto ctx = make_var_context();
+  EXPECT_TRUE(node->get_value(ctx, type_float).is(type_float));
+  EXPECT_TRUE(node->get_value(ctx, type_float).is_unsure);
+  EXPECT_TRUE(node->get_value(ctx, type_string).is(type_string));
+  EXPECT_TRUE(node->get_value(ctx, type_string).is_unsure);
+  EXPECT_FALSE(node->evaluate(ctx)->get_value(ctx, type_int).is_true());
+  EXPECT_EQ("ovar?", node->to_string(ctx));
+  EXPECT_TRUE(ctx->has_warn());
+  EXPECT_FALSE(ctx->has_error());
+}
+
+TEST(OptionalIntVariableNode, AnUnsupportedTypeIsAnError) {
+  auto node = make_opt_node();
+  auto ctx = make_var_context_with_object(with_opt(3));
+  node->get_value(ctx, type_tbd);
+  EXPECT_NE(ctx->get_error().find("Invalid type ovar"), std::string::npos) << ctx->get_error();
+}
+
+// ======================================================================
+// optional_float_variable_node
+// ======================================================================
+
+namespace {
+typedef optional_float_variable_node<mock_variable_context> opt_float_node_type;
+
+// The value is float_val, absent when it is negative; str_val is the text the
+// source wrote it as.
+boost::optional<double> positive_float(mock_object o, evaluation_context) {
+  if (o.float_val < 0) return boost::none;
+  return o.float_val;
+}
+
+std::shared_ptr<opt_float_node_type> make_opt_float_node(bool with_text, bool always_text = false) {
+  return std::make_shared<opt_float_node_type>("fopt", &positive_float, with_text ? make_str_fun() : mock_variable_context::bound_string_type(), "n/a",
+                                               std::list<opt_float_node_type::float_performance_generator>{}, always_text);
+}
+
+mock_object with_float(double v, const std::string& text = "") { return mock_object{0, v, text}; }
+}  // namespace
+
+TEST(OptionalFloatVariableNode, APresentValueKeepsItsDecimals) {
+  auto node = make_opt_float_node(false);
+  auto ctx = make_var_context_with_object(with_float(3.5));
+  EXPECT_DOUBLE_EQ(3.5, node->get_value(ctx, type_float).get_float());
+  EXPECT_DOUBLE_EQ(3.5, node->evaluate(ctx)->get_float_value(ctx));
+  EXPECT_EQ("3.5", node->to_string(ctx));
+}
+
+TEST(OptionalFloatVariableNode, AnAbsentValueIsNoValueToNumbersAndTextToStrings) {
+  auto node = make_opt_float_node(true);
+  auto ctx = make_var_context_with_object(with_float(-1, "-"));
+  EXPECT_TRUE(node->get_value(ctx, type_float).is_no_value);
+  EXPECT_TRUE(node->get_value(ctx, type_int).is_no_value);
+  EXPECT_EQ("n/a", node->get_value(ctx, type_string).get_string());
+  EXPECT_EQ("n/a", node->evaluate(ctx)->get_string_value(ctx));
+  EXPECT_FALSE(ctx->has_error());
+}
+
+TEST(OptionalFloatVariableNode, TheSourceTextIsShownWhenThereIsOne) {
+  auto ctx = make_var_context_with_object(with_float(3.5, "3.50"));
+  EXPECT_EQ("3.50", make_opt_float_node(true)->to_string(ctx));
+  // ...and for an absent value only where the registration asks for it.
+  auto absent = make_var_context_with_object(with_float(-1, "broken"));
+  EXPECT_EQ("n/a", make_opt_float_node(true, false)->to_string(absent));
+  EXPECT_EQ("broken", make_opt_float_node(true, true)->to_string(absent));
+}
+
+TEST(OptionalFloatVariableNode, AnIntThatDoesNotFitSaturatesAndIsUnsure) {
+  auto node = make_opt_float_node(false);
+  auto fits = make_var_context_with_object(with_float(3.0));
+  EXPECT_EQ(3, node->get_value(fits, type_int).get_int());
+  EXPECT_FALSE(node->get_value(fits, type_int).is_unsure);
+  auto huge = make_var_context_with_object(with_float(1e300));
+  EXPECT_EQ((std::numeric_limits<long long>::max)(), node->get_value(huge, type_int).get_int());
+  EXPECT_TRUE(node->get_value(huge, type_int).is_unsure);
+}
+
+TEST(OptionalFloatVariableNode, NoObjectIsATypedUnsureDefaultAndAWarning) {
+  auto node = make_opt_float_node(false);
+  auto ctx = make_var_context();
+  for (const value_type t : {type_int, type_float, type_string}) {
+    const value_container v = node->get_value(ctx, t);
+    EXPECT_TRUE(v.is(t));
+    EXPECT_TRUE(v.is_unsure);
+    EXPECT_FALSE(v.is_no_value);
+  }
+  EXPECT_FALSE(node->evaluate(ctx)->get_value(ctx, type_int).is_true());
+  EXPECT_EQ("fopt?", node->to_string(ctx));
+  EXPECT_TRUE(ctx->has_warn());
+}
+
+TEST(OptionalFloatVariableNode, EveryNumericComparisonIsAFloatComparison) {
+  auto node = make_opt_float_node(false);
+  auto converter = make_converter();
+  EXPECT_EQ(type_float, node->infer_type(converter, type_int)) << "load > 3 must not truncate 3.5 to 3";
+  EXPECT_EQ(type_string, node->infer_type(converter, type_string));
+  EXPECT_EQ(type_float, node->infer_type(converter, type_tbd));
+}
+
+// ======================================================================
+// summary_string_variable_node
+// ======================================================================
+
+namespace {
+typedef summary_string_variable_node<mock_variable_context> summary_str_var_node;
+
+std::string status_of(mock_summary* s) { return s ? s->status : "none"; }
+}  // namespace
+
+TEST(SummaryStringVariableNode, ReadsTheSummaryWithoutAnObject) {
+  summary_str_var_node node("status", &status_of);
+  mock_summary summary{0, "warning"};
+  auto ctx = make_var_context();
+  native(ctx)->set_summary(&summary);
+  EXPECT_FALSE(node.require_object(ctx));
+  EXPECT_EQ("warning", node.get_value(ctx, type_string).get_string());
+  EXPECT_EQ("warning", node.evaluate(ctx)->get_string_value(ctx));
+  EXPECT_EQ("warning", node.to_string(ctx));
+  EXPECT_FALSE(ctx->has_error());
+}
+
+TEST(SummaryStringVariableNode, StaysAStringWhateverItIsComparedWith) {
+  summary_str_var_node node("status", &status_of);
+  EXPECT_EQ(type_string, node.infer_type(make_converter(), type_int));
+  EXPECT_EQ(type_string, node.infer_type(make_converter()));
+}
+
+TEST(SummaryStringVariableNode, IsNotANumber) {
+  summary_str_var_node node("status", &status_of);
+  for (const value_type t : {type_int, type_float}) {
+    auto ctx = make_var_context();
+    EXPECT_FALSE(node.get_value(ctx, t).is(t));
+    EXPECT_EQ("Function not numeric: status", ctx->get_error());
+  }
+  auto ctx = make_var_context();
+  node.get_value(ctx, type_tbd);
+  EXPECT_EQ("Unknown type: status", ctx->get_error());
+}
+
+TEST(SummaryStringVariableNode, AMissingFunctionIsAnError) {
+  summary_str_var_node node("status", summary_str_var_node::function_type());
+  auto ctx = make_var_context();
+  node.get_value(ctx, type_string);
+  EXPECT_EQ("Invalid function: status", ctx->get_error());
+  ctx->clear();
+  EXPECT_FALSE(node.evaluate(ctx)->get_value(ctx, type_int).is_true());
+  EXPECT_EQ("Failed to evaluate status no function", ctx->get_error());
+  EXPECT_EQ("(str)var:status", node.to_string(ctx));
+}
+
+// ======================================================================
+// An accessor that throws. A keyword's getter reads optionals through
+// .value(), so a value that is missing where the check assumed one arrives
+// here as an exception (#1499): it has to become an error on the check,
+// naming the keyword, and never escape the filter.
+// ======================================================================
+
+namespace {
+template <class R>
+R no_such_value() {
+  throw std::runtime_error("no such value");
+}
+
+void expect_reported(const std::shared_ptr<any_node>& node, const std::list<value_type>& types) {
+  for (const value_type t : types) {
+    auto ctx = make_var_context_with_object(mock_object{});
+    value_container v = value_container::create_int(1);
+    ASSERT_NO_THROW(v = node->get_value(ctx, t)) << node->to_string();
+    EXPECT_FALSE(v.is(t)) << node->to_string() << " must not look like a value of the type asked for";
+    EXPECT_NE(ctx->get_error().find("tvar"), std::string::npos) << ctx->get_error();
+    EXPECT_NE(ctx->get_error().find("no such value"), std::string::npos) << ctx->get_error();
+  }
+  auto ctx = make_var_context_with_object(mock_object{});
+  std::shared_ptr<any_node> result;
+  ASSERT_NO_THROW(result = node->evaluate(ctx)) << node->to_string();
+  ASSERT_NE(nullptr, result);
+  EXPECT_FALSE(result->get_value(ctx, type_int).is_true()) << node->to_string();
+  EXPECT_NE(ctx->get_error().find("no such value"), std::string::npos) << ctx->get_error();
+}
+
+const mock_variable_context::bound_int_type int_throws = [](mock_object, evaluation_context) { return no_such_value<long long>(); };
+const mock_variable_context::bound_float_type float_throws = [](mock_object, evaluation_context) { return no_such_value<double>(); };
+const mock_variable_context::bound_string_type string_throws = [](mock_object, evaluation_context) { return no_such_value<std::string>(); };
+}  // namespace
+
+TEST(ThrowingAccessor, IntVariable) {
+  expect_reported(std::make_shared<int_var_node>("tvar", type_int, int_throws, std::list<int_var_node::int_performance_generator>()), {type_int, type_float});
+}
+
+TEST(ThrowingAccessor, FloatVariable) {
+  expect_reported(std::make_shared<float_var_node>("tvar", type_float, float_throws, std::list<float_var_node::float_performance_generator>()),
+                  {type_int, type_float});
+}
+
+TEST(ThrowingAccessor, StringVariable) { expect_reported(std::make_shared<str_var_node>("tvar", type_string, string_throws), {type_string}); }
+
+TEST(ThrowingAccessor, DualVariableInEachOfItsTypes) {
+  for (const value_type t : {type_int, type_float, type_string}) {
+    const auto node =
+        std::make_shared<dual_var_node>("tvar", type_int, int_throws, float_throws, string_throws, std::list<dual_var_node::int_performance_generator>());
+    node->infer_type(make_converter(), t);
+    expect_reported(node, {type_int, type_float, type_string});
+  }
+}
+
+TEST(ThrowingAccessor, OptionalVariables) {
+  expect_reported(std::make_shared<opt_node_type>(
+                      "tvar", type_int, [](mock_object, evaluation_context) { return no_such_value<boost::optional<long long>>(); }, "unknown",
+                      std::list<opt_node_type::int_performance_generator>()),
+                  {type_int, type_float, type_string});
+  expect_reported(std::make_shared<opt_float_node_type>(
+                      "tvar", [](mock_object, evaluation_context) { return no_such_value<boost::optional<double>>(); },
+                      mock_variable_context::bound_string_type(), "n/a", std::list<opt_float_node_type::float_performance_generator>()),
+                  {type_int, type_float, type_string});
+}
+
+TEST(ThrowingAccessor, SummaryVariables) {
+  expect_reported(std::make_shared<summary_int_var_node>("tvar", [](mock_summary*) { return no_such_value<long long>(); }), {type_int});
+  const auto node = std::make_shared<summary_str_var_node>("tvar", [](mock_summary*) { return no_such_value<std::string>(); });
+  auto ctx = make_var_context();
+  EXPECT_FALSE(node->evaluate(ctx)->get_value(ctx, type_int).is_true());
+  EXPECT_EQ("Failed to evaluate tvar: no such value", ctx->get_error());
+}
+
+TEST(ThrowingAccessor, CustomFunction) {
+  custom_function_node node("tvar", [](value_type, evaluation_context, node_type) { return no_such_value<node_type>(); }, factory::create_int(1), type_int);
+  auto ctx = make_var_context();
+  EXPECT_FALSE(node.evaluate(ctx)->get_value(ctx, type_int).is_true());
+  EXPECT_EQ("Failed to evaluate tvar: no such value", ctx->get_error());
 }
 
 // ======================================================================

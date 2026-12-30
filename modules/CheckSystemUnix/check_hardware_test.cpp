@@ -225,6 +225,39 @@ TEST(CheckHardwareUnix, ChassisNames) {
   EXPECT_EQ(hardware_check::chassis_type_to_string(99), "Unknown (99)");
 }
 
+TEST(CheckHardwareUnix, EveryChassisTypeHasItsSmbiosName) {
+  // SMBIOS 7.4.1. A filter such as chassis = 'Laptop' compares these words.
+  const std::vector<std::pair<long long, std::string>> names = {{2, "Unknown"},
+                                                                {3, "Desktop"},
+                                                                {4, "Low Profile Desktop"},
+                                                                {5, "Pizza Box"},
+                                                                {6, "Mini Tower"},
+                                                                {7, "Tower"},
+                                                                {8, "Portable"},
+                                                                {9, "Laptop"},
+                                                                {11, "Hand Held"},
+                                                                {12, "Docking Station"},
+                                                                {13, "All in One"},
+                                                                {14, "Sub Notebook"},
+                                                                {15, "Space-Saving"},
+                                                                {16, "Lunch Box"},
+                                                                {17, "Main System Chassis"},
+                                                                {18, "Expansion Chassis"},
+                                                                {19, "SubChassis"},
+                                                                {20, "Bus Expansion Chassis"},
+                                                                {21, "Peripheral Chassis"},
+                                                                {22, "Storage Chassis"},
+                                                                {24, "Sealed-Case PC"},
+                                                                {30, "Tablet"},
+                                                                {31, "Convertible"},
+                                                                {32, "Detachable"},
+                                                                {33, "IoT Gateway"},
+                                                                {34, "Embedded PC"},
+                                                                {35, "Mini PC"},
+                                                                {36, "Stick PC"}};
+  for (const auto &n : names) EXPECT_EQ(hardware_check::chassis_type_to_string(n.first), n.second) << n.first;
+}
+
 // --- entry point ----------------------------------------------------------------------
 
 TEST(CheckHardwareUnix, EntryPoint32) {

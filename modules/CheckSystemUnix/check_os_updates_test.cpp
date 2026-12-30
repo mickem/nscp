@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 using os_updates::filter_obj;
 
 // ============================================================================
@@ -334,4 +336,72 @@ TEST(CheckOsUpdates, a_rapid_security_response_counts_as_security_by_its_version
   EXPECT_EQ(obj.security, 1);
   EXPECT_TRUE(obj.packages[0].security);
   EXPECT_FALSE(obj.packages[1].security);
+}
+
+// ---------- Lines the parsers do not expect ----------
+
+TEST(CheckOsUpdates, parse_apt_ignores_lines_that_are_not_packages) {
+  const filter_obj o = os_updates::parse_apt_output(
+      "Listing... Done\n"
+      "E: could not open lock/file\n"
+      "no-slash-here 1.0 amd64\n"
+      "trailing/slash-only\n"
+      "curl/stable 8.5.0\n");
+  // Only the last is a package; its version runs to the end of the line.
+  ASSERT_EQ(1u, o.packages.size()) << o.get_packages();
+  EXPECT_EQ("curl", o.packages[0].name);
+  EXPECT_EQ("8.5.0", o.packages[0].version);
+  EXPECT_FALSE(o.packages[0].security);
+}
+
+TEST(CheckOsUpdates, parse_dnf_keeps_dots_in_names_and_takes_names_without_an_arch) {
+  const filter_obj o = os_updates::parse_dnf_output(
+      "Last metadata expiration check: 0:10:00 ago\n"
+      "python3.11.x86_64  3.11.9-1.fc39  updates\n"
+      "noarch-less        1.0            base-security\n"
+      "two columns\n");
+  ASSERT_EQ(2u, o.packages.size()) << o.get_packages();
+  EXPECT_EQ("python3.11", o.packages[0].name);
+  EXPECT_EQ("noarch-less", o.packages[1].name);
+  EXPECT_EQ(1, o.security);
+}
+
+TEST(CheckOsUpdates, parse_zypper_ignores_short_rows) {
+  const filter_obj o = os_updates::parse_zypper_output(
+      "S | Repository | Name | Available Version | Arch\n"
+      "--+------------+------+-------------------+-------\n"
+      "v | only | three\n"
+      "v | repo-oss | vim | 9.1 | x86_64\n");
+  ASSERT_EQ(1u, o.packages.size()) << o.get_packages();
+  EXPECT_EQ("vim", o.packages[0].name);
+}
+
+TEST(CheckOsUpdates, parse_pacman_takes_the_new_version_and_copes_without_one) {
+  const filter_obj o = os_updates::parse_pacman_output("linux 6.6.1 -> 6.6.2\nvim 9.1\nlonely\n");
+  ASSERT_EQ(3u, o.packages.size());
+  EXPECT_EQ("6.6.2", o.packages[0].version);
+  EXPECT_EQ("9.1", o.packages[1].version);
+  EXPECT_EQ("", o.packages[2].version);
+  EXPECT_EQ(0, o.security);
+}
+
+TEST(CheckOsUpdates, fetch_updates_runs_the_command_of_the_manager_it_is_given) {
+  std::string command;
+  const auto run = [&command](const std::string &answer) {
+    return [&command, answer](const std::string &c) {
+      command = c;
+      return answer;
+    };
+  };
+  filter_obj o = os_updates::fetch_updates("dnf", run("curl.x86_64 8.5.0 updates-security\n"));
+  EXPECT_EQ("dnf", o.manager);
+  EXPECT_EQ(1, o.count);
+  EXPECT_EQ(1, o.security);
+  EXPECT_EQ(0u, command.find("dnf ")) << command;
+
+  o = os_updates::fetch_updates("zypper", run("v | repo-oss | vim | 9.1 | x86_64\n"));
+  EXPECT_EQ("zypper", o.manager);
+  EXPECT_EQ(1, o.count);
+  // Without this a pending licence question would hang the check.
+  EXPECT_NE(std::string::npos, command.find("--non-interactive")) << command;
 }
