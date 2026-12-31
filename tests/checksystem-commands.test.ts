@@ -926,6 +926,20 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
 
   // `total` adds one record that sums the interfaces the filter keeps. It is a
   // valued option over REST (`total=true`, `total=only`), on both platforms.
+  it("check_network has the counters since boot beside the rates", async () => {
+    const args = {
+      filter: "none",
+      warning: "none",
+      critical: "received_total < 0 or tx_dropped < 0 or discards_in < 0 or errors_out < 0",
+      "top-syntax": "${list}",
+      "detail-syntax":
+        "${name}=${received_total}/${sent_total}/${received_packets_total}/${sent_packets_total}/${rx_errors}/${tx_errors}/${rx_dropped}/${tx_dropped}/${errors_in}/${errors_out}/${discards_in}/${discards_out}",
+    };
+    const q = await pollQuery(key, "check_network", args, (r) => /=\d/.test(messageOf(r)));
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/=\d+(\/\d+){11}(,|$)/);
+  });
+
   it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
     const args = {
       total: "true",
@@ -1926,6 +1940,18 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     });
     expect(q.result).toBe(OK); // no default thresholds
     expect(messageOf(q)).toMatch(/in=[\d.]+ out=[\d.]+ count=\d+/);
+  });
+
+  it("check_swap_io rates=false answers at once with the totals (Unix)", async () => {
+    if (onWindows) return;
+    const q = await executeQuery(key, "check_swap_io", {
+      rates: "false",
+      critical: "swap_in_total_bytes < 0 or swap_in >= 0",
+    });
+    expect(q.result).toBe(OK); // swap_in is unknown, which is no number
+    expect(messageOf(q)).toMatch(/in \d+ bytes, out \d+ bytes since boot/);
+    const measured = await executeQuery(key, "check_swap_io", { rates: "true" });
+    expect(messageOf(measured)).toMatch(/pages\/s/);
   });
 
   it("check_os_version reports the distribution (Unix)", async () => {

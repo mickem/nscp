@@ -206,7 +206,8 @@ Units are only declared where the value really is measured in something:
 `bytes`, `seconds`, `percent`, `celsius`, `milliseconds`, `mhz`. A per-second
 rate (`system.network.eth0.received`, `disk.io.sda.read_bytes_per_sec`)
 declares none — the sample is a rate, and a name ending in `_bytes` would say
-otherwise. Neither does a plain count.
+otherwise. The counters since boot beside them (`system.network.eth0.received_bytes`)
+do. A plain count declares none.
 
 Because OpenMetrics requires the name of a family that declares a unit to end
 with that unit, declaring one can rename the family:
@@ -225,7 +226,7 @@ ends in the unit. The unit is still in the `?meta=1` metadata.
 | Protobuf value    | Type        | Sample                          | Used for |
 |-------------------|-------------|---------------------------------|----------|
 | `gauge_value`     | `gauge`     | `name{…} v`                     | anything that can go down again — the great majority |
-| `counter_value`   | `counter`   | `name_total{…} v`               | a count that only grows while the agent runs: jobs run, errors seen, `times_seen` |
+| `counter_value`   | `counter`   | `name_total{…} v`               | a count that only grows while the agent runs: jobs run, errors seen, `times_seen`, bytes received since boot |
 | `untyped_value`   | `unknown`   | `name{…} v`                     | a number whose direction is genuinely unknown |
 | `string_value`    | `info`      | `<section>_info{key="value",…} 1` | uptime, boot time, MAC address, power source |
 | `summary_value`   | `summary`   | `name{quantile="…"}`, `name_sum`, `name_count` | nothing yet |

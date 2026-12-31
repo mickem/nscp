@@ -114,7 +114,8 @@ In addition to the byte-rate counters, `check_network` exposes per-second
 packet, error and discard rates. Each is derived from the cumulative 
 `Win32_PerfRawData_Tcpip_Network*` counters, so a healthy NIC reports 
 approximately `0` errors/discards per second and any sustained non-zero 
-rate is an alertable signal. All six emit perfdata.
+rate is an alertable signal. All six emit perfdata. Errors and discards are
+never rounded down to nothing: a single one in the sample reads as 1 per second.
 
 | Variable       | Description                            |
 |----------------|----------------------------------------|
@@ -130,6 +131,24 @@ check_network "filter=name = 'Ethernet 1'" \
               "warning=errors_in > 0 or errors_out > 0" \
               "critical=discards_in > 10 or discards_out > 10"
 ```
+
+The counters those rates are taken from are there as well, as they stand since
+boot, under the same names on every platform:
+
+* `received_total` and `sent_total` in bytes, `received_packets_total` and
+  `sent_packets_total`;
+* `rx_errors`, `tx_errors`, `rx_dropped` and `tx_dropped`.
+
+They only grow, so a threshold on one stays exceeded until the machine is
+restarted: alert on the rates and graph the counters. On the first sample after
+an adapter appears there is nothing to compare with, and its rates are 0.
+
+#### Linux and macOS
+
+`errors_in`, `errors_out`, `discards_in` and `discards_out` are the errors and
+drops per second here too, at least 1 when there was any, and the counters since
+boot have the names above. macOS does not count the packets it drops on the way out, so `tx_dropped` and
+`discards_out` are 0 there.
 
 #### NIC team membership
 
@@ -182,13 +201,7 @@ A sum has no adapter behind it, so `MAC` is empty and there is no link speed:
 speed is unknown. On Linux and macOS its `link_status` is `up` when at least
 one of the interfaces is, `down` when all of them are and `unknown` otherwise.
 The `is_total` keyword is 1 on the total and 0 on an interface, for a threshold
-that should treat the two differently. On Linux and macOS:
-
-```
-check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
-```
-
-On Windows, where the error keywords are `errors_in` and `errors_out`:
+that should treat the two differently:
 
 ```
 check_network total=true "critical=(is_total = 1 and throughput > 100000000) or errors_in > 0"

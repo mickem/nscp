@@ -7,17 +7,17 @@ windows:
     provides: swap_count (number of paging files)
 linux:
   - source: '`/proc/vmstat` (`pswpin`, `pswpout`)'
-    provides: swap_in, swap_out, swap_in_bytes, swap_out_bytes
+    provides: swap_in, swap_out, swap_in_bytes, swap_out_bytes, swap_in_total_bytes, swap_out_total_bytes
     privilege: none
-    note: Read twice, one second apart, when the check runs.
+    note: Read twice, one second apart, when the check runs; once with `rates=false`.
     without: 'UNKNOWN "Failed to read /proc/vmstat"'
   - source: '`/proc/swaps`'
     provides: swap_count
     privilege: none
 macos:
   - source: '`host_statistics64(HOST_VM_INFO64)` (`swapins`, `swapouts`)'
-    provides: swap_in, swap_out, swap_in_bytes, swap_out_bytes
-    note: Read twice, about one second apart, when the check runs.
+    provides: swap_in, swap_out, swap_in_bytes, swap_out_bytes, swap_in_total_bytes, swap_out_total_bytes
+    note: Read twice, about one second apart, when the check runs; once with `rates=false`.
     without: 'UNKNOWN "Failed to read VM statistics: ..."'
   - source: '`sysctl vm.swapusage`'
     provides: swap_count (1 while any swap file exists)

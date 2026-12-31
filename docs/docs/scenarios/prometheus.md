@@ -219,10 +219,10 @@ Available on **both platforms** from `CheckSystem`:
 
 | Family prefix              | Examples                                                                         |
 |----------------------------|----------------------------------------------------------------------------------|
-| `system_cpu_*`             | `system_cpu_idle_percent`, `..._user_*`, `..._kernel_*`, labelled by `core`      |
+| `system_cpu_*`             | `system_cpu_idle_percent`, `..._user_*`, `..._kernel_*`, labelled by `core`; on Linux and macOS also the counters `system_cpu_idle_seconds_total`, `..._user_*`, `..._kernel_*` |
 | `system_mem_*`             | families differ per platform — see below                                        |
 | `system_uptime_*`          | `system_uptime_ticks_raw`, `system_uptime_boot_raw`                              |
-| `system_network_*`         | `received`, `sent`, `total` (bytes/s), labelled by `nic`                          |
+| `system_network_*`         | labelled by `nic`: the rates `received`, `sent`, `total` (bytes/s; `BytesReceivedPersec` and so on on Windows), and the counters `received_bytes_total`, `sent_bytes_total`, `received_packets_total`, `sent_packets_total`, `rx_errors_total`, `tx_errors_total`, `rx_dropped_total`, `tx_dropped_total` |
 | `system_temperature_*`     | thermal sensors, labelled by `zone` (WMI/ACPI on Windows, sysfs on Linux)        |
 | `system_battery_*`         | charge/health, labelled by `battery`, on machines that have one                   |
 | `system_cpu_frequency_*`   | current/max clock, labelled by `cpu` (a socket on Windows), where exposed        |
@@ -349,9 +349,22 @@ Or per-module under `[/settings/WEB/server]`.
 
 A metric is typed as a `counter` only where the value is monotonic for the
 lifetime of the agent — `workers_jobs`, `scheduler_jobs`, `scheduler_errors`,
-`system_process_history_<exe>_times_seen` and the real-time filter counts.
+`system_process_history_<exe>_times_seen` and the real-time filter counts - or
+for as long as the machine is up: what an interface has carried
+(`system_network_received_bytes_total`), the CPU time spent
+(`system_cpu_user_seconds_total`) and the bytes swapped
+(`system_mem_swap_in_bytes_total`), the last two on Linux and macOS.
 Those are the ones `rate()` and `increase()` are meaningful on, and their
 sample carries the `_total` suffix the spec reserves for them.
+
+```promql
+# bytes received per second over the last five minutes, bursts between two scrapes included
+rate(system_network_received_bytes_total{nic="eth0"}[5m])
+```
+
+The counters are published per interface and core. The `total` row of the
+interfaces has none, as a sum drops when one is unplugged, which `rate()` takes
+for a restart: add them up in the query.
 
 Everything else is a gauge, including names that read like counts:
 `system_network_<nic>_total` is a per-second rate, `system_os_updates_count` is
