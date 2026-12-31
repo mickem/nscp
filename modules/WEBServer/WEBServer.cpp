@@ -1105,9 +1105,11 @@ bool WEBServer::cli_add_role(const PB::Commands::ExecuteRequestMessage::Request 
 }
 
 namespace {
+// The password comes first: with the key set back and none of its own, the
+// admin logs in with the shared password from /settings/default.
 const char *const kEnableAdminHint =
-    "To use it, run `nscp settings --path /settings/WEB/server --key \"disable admin user\" --set false` and give it a password with "
-    "`nscp web password --set <password> --only-web`.";
+    "To use it, give it a password with `nscp web password --set <password> --only-web` first, then run "
+    "`nscp settings --path /settings/WEB/server --key \"disable admin user\" --set false`.";
 }  // namespace
 
 bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {

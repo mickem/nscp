@@ -7,4 +7,5 @@ action: none
 again without `--password` generated a password, wrote it to `/settings/default` (which `check_nt` uses) and printed a
 login that the server then refused. It now sets no password there and says that `admin` is disabled. With `--password`
 the password is stored as before, but the command no longer presents it as a login. Neither form enables `admin` again:
-set `disable admin user = false` for that.
+for that, give it a password with `nscp web password --set <password> --only-web` first, then set `disable admin user =
+false`.

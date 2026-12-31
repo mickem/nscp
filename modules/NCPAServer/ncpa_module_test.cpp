@@ -549,7 +549,8 @@ TEST_F(NcpaModule, AWebUserDoesNotBringTheAdministratorAlong) {
     EXPECT_TRUE(wrote(core(), kWeb, kDisableAdmin, "true"));
     EXPECT_NE(r.message().find(kDisableAdmin), std::string::npos) << r.message();
     // Without --only-web the hint would change the password check_nt uses too.
-    EXPECT_NE(r.message().find("--only-web"), std::string::npos) << r.message();
+    // And until it has a password of its own, admin has the shared one.
+    EXPECT_NE(r.message().find("--only-web` first, then set that to false"), std::string::npos) << r.message();
   }
 }
 

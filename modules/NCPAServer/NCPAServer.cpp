@@ -706,7 +706,7 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
       if (disabled.empty() && !web_user_exists("admin")) {
         s.set(kWebServerPath, kWebDisableAdmin, "true");
         result << "WEBServer was not enabled before, so its built-in administrator is kept out ('" << kWebDisableAdmin << " = true' under " << kWebServerPath
-               << "). To use it, set that to false and give it a password with `nscp web password --set <password> --only-web`." << std::endl;
+               << "). To use it, give it a password with `nscp web password --set <password> --only-web` first, then set that to false." << std::endl;
       } else if (disabled != "true" && disabled != "1") {
         result << "WARNING: WEBServer was not enabled before, and its administrator 'admin' can now log in too. Set '" << kWebDisableAdmin << " = true' under "
                << kWebServerPath << " unless you use it." << std::endl;
