@@ -3,10 +3,11 @@
  * password key must not have one.
  *
  * An agent with a shared password under /settings/default and no admin user
- * section has its admin user seeded by WEBServer on boot. WEBServer used to
- * register that user's `password` key with the stored hash as the default, and
- * GET /api/v2/settings/descriptions then returned the hash in `default_value`,
- * beside a `value` of "***", to any role holding settings.get.
+ * section has its admin user seeded by WEBServer on boot. WEBServer registers
+ * that user's `password` key with the stored hash as the default, and
+ * GET /api/v2/settings/descriptions used to return the hash in `default_value`,
+ * beside a `value` of "***", to any role holding settings.get. The descriptions
+ * now leave out the default of a key whose value they mask.
  *
  * The shared REST fixture writes the admin section itself, so nothing is
  * seeded there: this suite configures its own agent without one.
