@@ -14,6 +14,7 @@
 #include <string>
 #include <threads/stop_signal.hpp>
 #include <utility>
+#include <win/wmi/raw_counter.hpp>
 
 namespace wmi_impl {
 class ComError {
@@ -86,6 +87,10 @@ struct row {
   // For mandatory fields: throws when the property is NULL (WMI returns NULL
   // for optional properties it has no sample for, e.g. Win32_Processor.LoadPercentage).
   long long get_int(const std::string& col) const;
+  // For a counter of a Win32_PerfRawData_* class: get_int, which also tells a
+  // 32-bit property (it wraps) from a 64-bit one. Which one a property is
+  // differs between classes and Windows versions, so it is read off the value.
+  raw_counter get_counter(const std::string& col) const;
   // For optional fields: boost::none when the property is NULL or unset; still
   // throws for a property that does not exist or a value that is not numeric.
   boost::optional<long long> get_int_opt(const std::string& col) const;

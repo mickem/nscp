@@ -27,9 +27,13 @@ std::string helper::perf_query =
 // The same goes for the average queue length (PERF_COUNTER_100NS_QUEUELEN_TYPE,
 // a 64-bit sum of queue length times 100 ns): delta(AvgDiskQueueLength) /
 // delta(Timestamp_Sys100NS), where the formatted class truncates 0.7 to 0.
-std::string helper::raw_latency_query =
+// And the totals since boot: the raw values of the byte and operation rates
+// are the counters themselves, and those of the two busy shares are the time
+// spent on requests, in 100 ns.
+std::string helper::raw_query =
     "select Name, AvgDiskSecPerRead, AvgDiskSecPerRead_Base, AvgDiskSecPerWrite, AvgDiskSecPerWrite_Base,"
-    " AvgDiskSecPerTransfer, AvgDiskSecPerTransfer_Base, Frequency_PerfTime, AvgDiskQueueLength, Timestamp_Sys100NS"
+    " AvgDiskSecPerTransfer, AvgDiskSecPerTransfer_Base, Frequency_PerfTime, AvgDiskQueueLength, Timestamp_Sys100NS,"
+    " DiskReadBytesPersec, DiskWriteBytesPersec, DiskReadsPersec, DiskWritesPersec, PercentDiskReadTime, PercentDiskWriteTime"
     " from Win32_PerfRawData_PerfDisk_LogicalDisk";
 std::string helper::perf_namespace = "root\\CIMV2";
 
@@ -71,13 +75,14 @@ disks_type disk_io_data::query_perf(HANDLE abort_event) {
   return disks;
 }
 
-// Latency and average queue length from the raw counters, since the previous
-// sample. The first sample only seeds prev_raw_, leaving both at 0.
-void disk_io_data::apply_latency(disks_type &disks, HANDLE abort_event) {
+// The totals from the raw counters, and the latency and average queue length
+// since the previous sample. The first sample only seeds prev_raw_, leaving
+// those two at 0.
+void disk_io_data::apply_raw(disks_type &disks, HANDLE abort_event) {
   std::map<std::string, disk_io *> by_name;
   for (disk_io &d : disks) by_name[d.name] = &d;
 
-  wmi_impl::query raw_q(helper::raw_latency_query, helper::perf_namespace, "", "");
+  wmi_impl::query raw_q(helper::raw_query, helper::perf_namespace, "", "");
   wmi_impl::row_enumerator raw_row = raw_q.execute(abort_event);
   std::map<std::string, raw_latency_sample> current;
   while (raw_row.has_next()) {
@@ -93,11 +98,25 @@ void disk_io_data::apply_latency(disks_type &disks, HANDLE abort_event) {
     s.queue_time = static_cast<unsigned long long>(r.get_int("AvgDiskQueueLength"));
     s.timestamp_100ns = static_cast<unsigned long long>(r.get_int("Timestamp_Sys100NS"));
     const auto frequency = static_cast<unsigned long long>(r.get_int("Frequency_PerfTime"));
+    const wmi_impl::raw_counter reads = r.get_counter("DiskReadsPersec");
+    const wmi_impl::raw_counter writes = r.get_counter("DiskWritesPersec");
+    const auto pit = prev_raw_.find(name);
+    s.reads = pit == prev_raw_.end() ? reads.first() : reads.after(pit->second.reads);
+    s.writes = pit == prev_raw_.end() ? writes.first() : writes.after(pit->second.writes);
     current[name] = s;
 
     const auto dit = by_name.find(name);
-    const auto pit = prev_raw_.find(name);
-    if (dit == by_name.end() || pit == prev_raw_.end()) continue;
+    if (dit == by_name.end()) continue;
+    disk_io::totals since_boot;
+    since_boot.read_bytes = r.get_int("DiskReadBytesPersec");
+    since_boot.write_bytes = r.get_int("DiskWriteBytesPersec");
+    since_boot.reads = s.reads;
+    since_boot.writes = s.writes;
+    since_boot.read_ms = r.get_int("PercentDiskReadTime") / 10000;
+    since_boot.write_ms = r.get_int("PercentDiskWriteTime") / 10000;
+    dit->second->since_boot = since_boot;
+
+    if (pit == prev_raw_.end()) continue;
     const raw_latency_sample &p = pit->second;
     dit->second->read_latency = avg_latency_ms(s.read_ticks, p.read_ticks, s.read_ops, p.read_ops, frequency);
     dit->second->write_latency = avg_latency_ms(s.write_ticks, p.write_ticks, s.write_ops, p.write_ops, frequency);
@@ -132,14 +151,15 @@ bool disk_io_data::fetch(const threads::stop_signal *stop) {
 
   // A latency failure must not take down the rates: keep the formatted data
   // and report the problem; on a permanent error stop querying the raw class.
-  if (fetch_latency_) {
+  if (fetch_raw_) {
     try {
-      apply_latency(disks, abort_event);
+      apply_raw(disks, abort_event);
     } catch (const wmi_impl::wmi_exception &e) {
       if (e.get_code() == WBEM_E_INVALID_QUERY || e.get_code() == WBEM_E_NOT_FOUND) {
-        fetch_latency_ = false;
+        fetch_raw_ = false;
         set(disks);
-        throw nsclient::nsclient_exception("Failed to fetch disk latency (raw performance counter not available), disabling latency (rates still work)...");
+        throw nsclient::nsclient_exception(
+            "Failed to fetch disk latency (raw performance counter not available), disabling latency and totals (rates still work)...");
       }
       set(disks);
       throw nsclient::nsclient_exception("Failed to fetch disk latency (rates still work): " + e.reason());

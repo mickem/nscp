@@ -633,3 +633,39 @@ TEST(DiskIo, BuildMetricsDescribesEveryValueAndOnlyUnitsTheLatencies) {
   ASSERT_NE(rate, nullptr);
   EXPECT_EQ(rate->unit(), "");
 }
+
+TEST(DiskIo, BuildMetricsPublishesTheTotalsAsCounters) {
+  disk_io_check::disk_io d;
+  d.name = "sda";
+  disk_io_check::disk_io::totals t;
+  t.read_bytes = 6000000000LL;
+  t.writes = 12;
+  t.write_ms = 34;
+  d.since_boot = t;
+  PB::Metrics::MetricsBundle bundle;
+  d.build_metrics(&bundle);
+  // Six counters: nothing says how long the disk was busy.
+  ASSERT_EQ(bundle.value_size(), 18);
+  const PB::Metrics::Metric *read = metric_named(bundle, "sda.read_bytes");
+  ASSERT_NE(read, nullptr);
+  ASSERT_TRUE(read->has_counter_value());
+  EXPECT_DOUBLE_EQ(read->counter_value().value(), 6000000000.0);
+  EXPECT_EQ(read->unit(), "bytes");
+  EXPECT_DOUBLE_EQ(metric_named(bundle, "sda.writes")->counter_value().value(), 12);
+  EXPECT_EQ(metric_named(bundle, "sda.writes")->unit(), "");
+  EXPECT_DOUBLE_EQ(metric_named(bundle, "sda.write_time")->counter_value().value(), 34);
+  EXPECT_EQ(metric_named(bundle, "sda.write_time")->unit(), "milliseconds");
+
+  t.busy_ms = 56;
+  d.since_boot = t;
+  PB::Metrics::MetricsBundle busy;
+  d.build_metrics(&busy);
+  ASSERT_NE(metric_named(busy, "sda.busy_time"), nullptr);
+  EXPECT_DOUBLE_EQ(metric_named(busy, "sda.busy_time")->counter_value().value(), 56);
+
+  // A sum falls when a disk is detached, which reads as a restart.
+  d.name = "_Total";
+  PB::Metrics::MetricsBundle sum;
+  d.build_metrics(&sum);
+  EXPECT_EQ(sum.value_size(), 12);
+}

@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <win/wmi/raw_counter.hpp>
 
 #include "check_disk_io.hpp"
 
@@ -30,11 +31,12 @@ disk_io_check::disks_type one_disk() {
   return disks;
 }
 
-PB::Common::ResultCode run_io_check(const std::vector<std::string> &args, PB::Commands::QueryResponseMessage::Response &response) {
+PB::Common::ResultCode run_io_check(const std::vector<std::string> &args, PB::Commands::QueryResponseMessage::Response &response,
+                                    const disk_io_check::disks_type &disks = one_disk()) {
   PB::Commands::QueryRequestMessage::Request request;
   request.set_command("check_disk_io");
   for (const std::string &a : args) request.add_arguments(a);
-  disk_io_check::check::check_disk_io(request, &response, one_disk());
+  disk_io_check::check::check_disk_io(request, &response, disks);
   return response.result();
 }
 
@@ -178,4 +180,63 @@ TEST(DiskIoData, StoredDataTracksTheLastSet) {
   // set() is what a partial (latency-only) failure calls before raising its
   // error; the collector reads this to tell that apart from a dead source.
   EXPECT_TRUE(data.stored_data());
+}
+
+// ============================================================================
+// Totals since boot
+// ============================================================================
+
+TEST(CheckDiskIoTotals, AreKeywordsWithTheirOwnPerfdata) {
+  disk_io_check::disks_type disks = one_disk();
+  disk_io_check::disk_io::totals t;
+  t.read_bytes = 6000000000LL;
+  t.write_bytes = 2;
+  t.reads = 3;
+  t.writes = 4;
+  t.read_ms = 5;
+  t.write_ms = 6;
+  t.busy_ms = 7;
+  disks.front().since_boot = t;
+
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(run_io_check({"warning=read_bytes_total > 5000000000", "critical=busy_time_total > 7",
+                          "detail-syntax=${read_bytes_total} ${write_bytes_total} ${reads_total} ${writes_total} ${read_time_total} ${write_time_total} "
+                          "${busy_time_total}"},
+                         response, disks),
+            PB::Common::ResultCode::WARNING);
+  EXPECT_EQ(all_messages(response), "WARNING: 6000000000 2 3 4 5 6 7");
+  EXPECT_TRUE(has_perf(response, "C:_read_bytes_total"));
+  EXPECT_TRUE(has_perf(response, "C:_busy_time_total"));
+}
+
+TEST(CheckDiskIoTotals, ReadUnknownWhereThereAreNone) {
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(run_io_check({"warning=reads_total >= 0", "critical=busy_time_total >= 0", "detail-syntax=${reads_total}/${busy_time_total}"}, response),
+            PB::Common::ResultCode::OK);
+  EXPECT_EQ(all_messages(response), "OK: unknown/unknown");
+}
+
+// ============================================================================
+// 32-bit WMI counters
+// ============================================================================
+
+TEST(RawCounter, A32BitCounterGoesOnWhenItStartsOver) {
+  using wmi_impl::raw_counter;
+  // Past 2^31 it is still a positive number.
+  EXPECT_EQ(raw_counter::from_32bit(0x80000000u).first(), 2147483648LL);
+  long long total = raw_counter::from_32bit(4294967290u).first();
+  total = raw_counter::from_32bit(4u).after(total);
+  EXPECT_EQ(total, 4294967300LL);
+  EXPECT_EQ(raw_counter::from_32bit(4u).after(total), 4294967300LL);
+  // And around a second time, from the total alone.
+  total = raw_counter::from_32bit(2000000000u).after(total);
+  total = raw_counter::from_32bit(4000000000u).after(total);
+  EXPECT_EQ(raw_counter::from_32bit(10u).after(total), 2 * 4294967296LL + 10);
+}
+
+TEST(RawCounter, ACounterThatBeganAgainIsReportedAsItStands) {
+  using wmi_impl::raw_counter;
+  EXPECT_EQ(raw_counter::from_32bit(3u).after(1000), 3);
+  EXPECT_EQ(raw_counter::from_64bit(6000000000ull).after(1000), 6000000000LL);
+  EXPECT_EQ(raw_counter::from_64bit(3).after(6000000000LL), 3);
 }

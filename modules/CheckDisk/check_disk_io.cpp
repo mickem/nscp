@@ -40,6 +40,17 @@ void disk_io::build_metrics(PB::Metrics::MetricsBundle *section) const {
   io.metric("write_latency").help("Average time one write took over the interval").unit("milliseconds").gauge(write_latency);
   io.metric("total_latency").help("Average time one operation took over the interval").unit("milliseconds").gauge(total_latency);
   io.metric("avg_queue_length").help("Average number of requests outstanding on the disk over the interval").gauge(avg_queue_length);
+  // The counters, for rate(). Not on the sum: it falls when a disk is
+  // detached, which a reader takes for a restart.
+  if (!since_boot || name == "_Total") return;
+  const totals &t = since_boot.value();
+  io.metric("read_bytes").help("Bytes read since boot").unit("bytes").counter(t.read_bytes);
+  io.metric("write_bytes").help("Bytes written since boot").unit("bytes").counter(t.write_bytes);
+  io.metric("reads").help("Read operations since boot").counter(t.reads);
+  io.metric("writes").help("Write operations since boot").counter(t.writes);
+  io.metric("read_time").help("Time spent on reads since boot, added up over reads served side by side").unit("milliseconds").counter(t.read_ms);
+  io.metric("write_time").help("Time spent on writes since boot, added up over writes served side by side").unit("milliseconds").counter(t.write_ms);
+  if (t.busy_ms) io.metric("busy_time").help("Time the disk had anything outstanding since boot").unit("milliseconds").counter(t.busy_ms.value());
 }
 
 double average_queue_length(const unsigned long long busy_delta, const unsigned long long wall_delta) {
@@ -95,6 +106,20 @@ filter_obj_handler::filter_obj_handler() {
       .add_float_perf("ms", "", "_write_latency")
       .add_float("total_latency", &filter_obj::get_total_latency, "Average latency per I/O (read + write) in milliseconds (over the collection interval)")
       .add_float_perf("ms", "", "_total_latency");
+
+  typedef disk_io::totals totals;
+  const auto total = [](long long totals::*member) { return [member](const std::shared_ptr<filter_obj> &obj) { return obj->get_since_boot(member); }; };
+  registry_.add_optional_int_var("read_bytes_total", total(&totals::read_bytes), "unknown", "Bytes read since boot")
+      .add_optional_int_var("write_bytes_total", total(&totals::write_bytes), "unknown", "Bytes written since boot")
+      .add_optional_int_var("reads_total", total(&totals::reads), "unknown", "Read operations since boot")
+      .add_optional_int_var("writes_total", total(&totals::writes), "unknown", "Write operations since boot")
+      .add_optional_int_var("read_time_total", total(&totals::read_ms), "unknown",
+                            "Milliseconds spent on reads since boot, added up over reads served side by side")
+      .add_optional_int_var("write_time_total", total(&totals::write_ms), "unknown",
+                            "Milliseconds spent on writes since boot, added up over writes served side by side")
+      .add_optional_int_var(
+          "busy_time_total", [](const std::shared_ptr<filter_obj> &obj) { return obj->get_busy_time_total(); }, "unknown",
+          "Milliseconds the disk had anything outstanding since boot (Linux; unknown elsewhere and on _Total)");
 
   // Byte rates are the norm here and the filter grammar has no arithmetic, so
   // without these a template can only print the raw count (#1392).

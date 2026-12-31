@@ -140,6 +140,7 @@ bool disk_io_data::fetch(const threads::stop_signal *) {
   total.name = "_Total";
   // Aggregated latency deltas across all disks for the _Total row (the average
   // must be weighted by operation count, so per-disk latencies cannot be used).
+  disk_io::totals total_since_boot;
   unsigned long long total_read_ms = 0, total_write_ms = 0, total_reads = 0, total_writes = 0;
 
   std::string line;
@@ -162,6 +163,16 @@ bool disk_io_data::fetch(const threads::stop_signal *) {
     disk_io d;
     d.name = name;
     d.queue_length = static_cast<long long>(v[8]);
+    disk_io::totals since_boot;
+    since_boot.reads = static_cast<long long>(v[0]);
+    since_boot.read_bytes = static_cast<long long>(v[2]) * SECTOR_BYTES;
+    since_boot.read_ms = static_cast<long long>(v[3]);
+    since_boot.writes = static_cast<long long>(v[4]);
+    since_boot.write_bytes = static_cast<long long>(v[6]) * SECTOR_BYTES;
+    since_boot.write_ms = static_cast<long long>(v[7]);
+    since_boot.busy_ms = static_cast<long long>(v[9]);
+    d.since_boot = since_boot;
+    total_since_boot.add(since_boot);
 
     auto it = prev_raw_.find(name);
     if (dt > 0 && it != prev_raw_.end() && it->second.size() == raw.size()) {
@@ -200,6 +211,7 @@ bool disk_io_data::fetch(const threads::stop_signal *) {
     disks.push_back(d);
   }
   total.percent_idle_time = 100 - total.percent_disk_time;
+  total.since_boot = total_since_boot;
   if (total_reads > 0) total.read_latency = static_cast<double>(total_read_ms) / static_cast<double>(total_reads);
   if (total_writes > 0) total.write_latency = static_cast<double>(total_write_ms) / static_cast<double>(total_writes);
   if (total_reads + total_writes > 0)
