@@ -356,19 +356,6 @@ parsers::where::node_type calculate_total_used(std::shared_ptr<filter_obj> objec
   return parsers::where::factory::create_int(str::to_int64_saturating(number));
 }
 
-parsers::where::node_type calculate_user_used(std::shared_ptr<filter_obj> object, parsers::where::evaluation_context context,
-                                              parsers::where::node_type subject) {
-  parsers::where::helpers::read_arg_type value = parsers::where::helpers::read_arguments(context, subject, "%");
-  double number = value.get<1>();
-  std::string unit = value.get<2>();
-
-  if (unit == "%") {
-    number = (static_cast<double>(object->get_user_free(context)) * number) / 100.0;
-  } else {
-    number = parsers::where::helpers::apply_byte_unit(context, number, unit);
-  }
-  return parsers::where::factory::create_int(str::to_int64_saturating(number));
-}
 int do_convert_type(const std::string &keyword) {
   if (keyword == "fixed") return DRIVE_FIXED;
   if (keyword == "cdrom") return DRIVE_CDROM;
@@ -451,10 +438,10 @@ struct filter_obj_handler : public native_context {
       ("type", type_custom_type, &filter_obj::get_type, "Type of drive")
       ("free_pct", &filter_obj::get_total_free_pct, "Shorthand for total_free_pct (% free space)")
       ("total_free_pct", &filter_obj::get_total_free_pct, "% free space")
-      ("user_free_pct", type_custom_user_free, &filter_obj::get_user_free_pct, "% free space available to user")
+      ("user_free_pct", &filter_obj::get_user_free_pct, "% free space available to user")
       ("used_pct", &filter_obj::get_total_used_pct, "Shorthand for total_used_pct (% used space)")
       ("total_used_pct", &filter_obj::get_total_used_pct, "% used space")
-      ("user_used_pct", type_custom_user_used, &filter_obj::get_user_used_pct, "% used space available to user")
+      ("user_used_pct", &filter_obj::get_user_used_pct, "% used space available to user")
       ("mounted", parsers::where::type_int, &filter_obj::get_is_mounted, "Check if a drive is mounted")
       ("removable", &filter_obj::get_removable, "1 (true) if drive is removable")
       ("hotplug", &filter_obj::get_hotplug, "1 (true) if drive is hotplugable")
@@ -536,8 +523,8 @@ struct filter_obj_handler : public native_context {
     registry_.add_converter(type_custom_trend_span, &duration_keyword::parse_duration<std::shared_ptr<filter_obj>>);
     registry_.add_converter(type_custom_total_free, &calculate_total_used)
         .add_converter(type_custom_total_used, &calculate_total_used)
-        .add_converter(type_custom_user_free, &calculate_user_used)
-        .add_converter(type_custom_user_used, &calculate_user_used)
+        .add_converter(type_custom_user_free, &calculate_total_used)
+        .add_converter(type_custom_user_used, &calculate_total_used)
         .add_converter(type_custom_full_in,
                        [](std::shared_ptr<filter_obj>, parsers::where::evaluation_context context, parsers::where::node_type subject) {
                          return drive_trend::parse_time_node(context, subject);
