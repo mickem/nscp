@@ -142,14 +142,16 @@ TEST(ncpa_walk, aggregate_collapses_a_list_but_keeps_it_a_list) {
   EXPECT_EQ(walk(leaf("percent", cores, "%", false), ctx), golden(R"({"percent":[[9E0],"%"]})"));
 }
 
-TEST(ncpa_walk, delta_on_a_rate_leaf_only_renames_the_unit) {
-  // Everything the NSClient++ collector publishes for an interface or a disk
-  // is already per-second, so differencing two samples of it would report ~0.
-  auto node = leaf("bytes_sent", values_type{value::from_double(2048)}, "B");
-  node->set_rate(true);
+TEST(ncpa_walk, delta_on_a_counter_with_a_measured_rate_shows_the_rate) {
+  // What the collector measured, not the difference to the last request.
+  auto node = leaf("bytes_sent", values_type{value::from_int(6000000)}, "B");
+  node->set_rates(values_type{value::from_int(2048)});
   walk_context ctx;
+  EXPECT_EQ(walk(node, ctx), R"({"bytes_sent":[6000000,"B"]})");
+  ctx.opts.units = "k";
+  EXPECT_EQ(walk(node, ctx), golden(R"({"bytes_sent":[6E3,"kB"]})"));
   ctx.opts.delta = true;
-  EXPECT_EQ(walk(node, ctx), golden(R"({"bytes_sent":[2.048E3,"B/s"]})"));
+  EXPECT_EQ(walk(node, ctx), golden(R"({"bytes_sent":[2.05E0,"kB/s"]})"));
 }
 
 TEST(ncpa_walk, delta_without_a_store_reports_zero_rather_than_a_raw_counter) {

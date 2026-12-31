@@ -56,13 +56,14 @@ leaf_node &leaf_node::set_scalar(const bool scalar) {
   return *this;
 }
 
-leaf_node &leaf_node::set_rate(const bool rate) {
-  rate_ = rate;
+leaf_node &leaf_node::set_rates(values_type rates) {
+  rates_ = std::move(rates);
   return *this;
 }
 
 void leaf_node::resolve(const walk_context &ctx, values_type &out, std::string &unit_out) const {
-  out = values_;
+  const bool measured = ctx.opts.delta && !rates_.empty();
+  out = measured ? rates_ : values_;
   // An explicit `unit` replaces the node's own, which also takes it out of the
   // set adjust_scale will rescale - so `-U` disables `-u`, as in NCPA.
   unit_out = ctx.opts.unit.empty() ? unit_ : ctx.opts.unit;
@@ -71,11 +72,7 @@ void leaf_node::resolve(const walk_context &ctx, values_type &out, std::string &
 
   if (ctx.opts.delta) {
     unit_out += "/s";
-    // A value the 1 Hz collector already publishes as a per-second rate needs
-    // no differencing: two consecutive rates differenced would report ~0, which
-    // is exactly the silent wrong answer `delta` is meant to avoid. The unit
-    // still gains the "/s" NCPA appends, because the value really is a rate.
-    if (!rate_) {
+    if (!measured) {
       if (ctx.deltas != nullptr) {
         ctx.deltas->deltaize(ctx.accessor + "." + name() + ctx.remote_addr, out);
       } else {

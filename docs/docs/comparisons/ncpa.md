@@ -104,37 +104,38 @@ check's verdict on the value it measured.
 | `cpu/percent`, `cpu/count`                    | ✅          | ✅    |
 | `cpu/user`, `cpu/system`, `cpu/idle`          | 🟡 ²       | ✅    |
 | `memory/virtual`                              | ✅          | ✅    |
-| `memory/swap`                                 | 🟡 ³       | ✅    |
-| `disk/logical/<mount>`                        | 🟡 ⁴       | ✅    |
-| `disk/physical`, `disk/mount`                 | ❌          | ✅    |
-| `interface/<name>`                            | 🟡 ⁵       | ✅    |
+| `memory/swap`                                 | ✅          | ✅    |
+| `disk/logical/<mount>`                        | 🟡 ³       | ✅    |
+| `disk/physical`                               | 🟡 ¹⁰      | ✅    |
+| `disk/mount`                                  | ❌          | ✅    |
+| `interface/<name>`                            | 🟡 ⁴       | ✅    |
 | `services`                                    | ✅          | ✅    |
-| `processes`, counted by name or path          | 🟡 ⁹       | ✅    |
-| `processes`, by user, command line, CPU, memory | ✅ ¹⁰     | ✅    |
-| `system`                                      | 🟡 ⁶       | ✅    |
+| `processes`, counted by name or path          | 🟡 ⁸       | ✅    |
+| `processes`, by user, command line, CPU, memory | ✅ ⁹      | ✅    |
+| `system`                                      | 🟡 ⁵       | ✅    |
 | `user/count`, `user/list`                     | ✅          | ✅    |
-| `plugins/<name>`                              | ✅ ⁷        | ✅ ⁷  |
-| `windowscounters/`                            | ❌ ⁸        | ✅    |
-| `logs/` (Windows event log)                   | ❌ ⁸        | ✅    |
+| `plugins/<name>`                              | ✅ ⁶        | ✅ ⁶  |
+| `windowscounters/`                            | ❌ ⁷        | ✅    |
+| `logs/` (Windows event log)                   | ❌ ⁷        | ✅    |
 | Backup token for rotation                     | ✅          | ✅    |
 
-1. These answer UNKNOWN with a message saying so; without thresholds the options work. A threshold on an
-   interface's `delta` value does work, since NSClient++ holds those as rates already.
+1. These answer UNKNOWN with a message saying so; without thresholds the options work. A threshold does work on the
+   `delta` of an interface value and of a disk's bytes and counts, which NSClient++ measures as rates.
 2. Percentages of the last sample; NCPA reports milliseconds of CPU time since boot.
-3. Without `swapped_in` and `swapped_out`.
-4. Without `opts`, `max_file_length` and `max_path_length`.
-5. Without `dropin` and `dropout`. The values are per-second rates, not counters since boot, so without `delta`
-   they differ from NCPA's. The Windows loopback interface is not listed.
-6. Without `timezone` and `os_release`, and with one of `release` and `version` depending on the platform.
+3. Without `opts`, `max_file_length` and `max_path_length`.
+4. With `delta` the rate of the last sample, where NCPA averages since the last request. The Windows loopback
+   interface is not listed.
+5. Without `timezone` and `os_release`, and with one of `release` and `version` depending on the platform.
    `processor` is the architecture; NCPA's is what `uname -p` prints, and the CPU's name on Windows.
-7. NCPA runs the files in its plugin directory. NSClient++ runs its queries, aliases and external scripts, and
+6. NCPA runs the files in its plugin directory. NSClient++ runs its queries, aliases and external scripts, and
    refuses arguments unless `allow arguments` is set.
-8. The same data is reached through `plugins/check_pdh` and `plugins/check_eventlog`, with different arguments, so
+7. The same data is reached through `plugins/check_pdh` and `plugins/check_eventlog`, with different arguments, so
    services that use these two nodes have to be rewritten.
-9. With the "Processes Matched" list and the CPU and memory performance data. Names are matched with case, where NCPA ignores it, and on Windows a path can differ in case
+8. With the "Processes Matched" list and the CPU and memory performance data. Names are matched with case, where NCPA ignores it, and on Windows a path can differ in case
    from NCPA's (`C:\WINDOWS\system32` against `C:\Windows\System32`).
-10. On Windows a process's CPU use needs `process cpu = true` under `/settings/system/windows`, which
-    `nscp ncpa install` sets.
+9. On Windows a process's CPU use needs `process cpu = true` under `/settings/system/windows`, which
+   `nscp ncpa install` sets.
+10. Whole disks, on Linux and macOS. Empty on Windows, where `plugins/check_disk_io` has the values per volume.
 
 The [NCPAServer reference](../reference/client/NCPAServer.md#differences-from-a-real-ncpa-agent) lists every
 difference, down to rounding.
