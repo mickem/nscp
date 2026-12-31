@@ -513,6 +513,24 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     if (!disable_admin_user && !session->has_user("admin")) {
       session->add_user("admin", "full", admin_password);
     }
+    if (!disable_admin_user) {
+      // An account without a password is refused at login like a wrong
+      // password is, which gives the operator nothing to go on. Two ways to
+      // get here: no /settings/default/password to seed the admin from, or an
+      // admin section that carries no password of its own - which is what
+      // agents before this check left behind when the module was enabled
+      // ahead of the password (see ensure_user). Such a row is not filled in
+      // from the shared password here: it is on disk, an operator may have
+      // put it there, and turning an account that cannot log in into one that
+      // can is theirs to do.
+      const web_server::user_config_instance admin_row = users_.find_object("admin");
+      const bool has_password = admin_row ? !admin_row->password.empty() : !admin_password.empty();
+      if (!has_password) {
+        NSC_LOG_ERROR(std::string("WEB user 'admin' has no password and cannot log in") +
+                      (admin_row ? " ([/settings/WEB/server/users/admin] has no password key)" : " (/settings/default/password is not set)") +
+                      ". Set one with: nscp web password --set <password>");
+      }
+    }
 
     // Every user and role is in place now, so the sessions persisted at the
     // last clean shutdown can be vetted against the current configuration and
@@ -1699,13 +1717,24 @@ void WEBServer::ensure_user(const nscapi::settings_helper::settings_registry &se
   // and in the session (so it can authenticate this run before the
   // normalStart loop populates session from users_).
   const std::string the_path = path + "/" + user;
+  // Nothing to seed from yet. This runs on every module load, including the
+  // ones `nscp settings --set` does while a configuration is being put
+  // together one key at a time - typically with the module enabled before
+  // /settings/default/password is written. Seeding then stored the role, no
+  // password (an empty value is not written), and saved the section: a row
+  // that exists, so no later start seeded it, and that nothing can log in
+  // to. Leave the section alone instead, so the first load that does have a
+  // password seeds the whole row.
+  if (password.empty()) {
+    return;
+  }
   // Per-user passwords on disk are stored hashed. The value we were handed
   // is the resolved /settings/default/password (or its WEB override), which
   // is itself a hash on an agent set up by `nscp web install`, and a
   // clear-text value on one where the operator wrote the key by hand; only
   // this per-user slot is migrated, the shared key is left as it is.
   std::string stored = password;
-  if (!stored.empty() && !password_hash::is_hashed(stored)) {
+  if (!password_hash::is_hashed(stored)) {
     const std::string hashed = password_hash::hash_password(stored);
     if (!hashed.empty()) {
       stored = hashed;
