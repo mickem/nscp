@@ -1481,6 +1481,8 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     src.run(source_query("disk", nullptr, std::string(), src.os_platform), message);
     if (!parse_disks(message, rows, src.os_platform)) {
       failed("disk", message);
+      // The disks were listed all the same.
+      if (!physical.empty()) return build_disk({}, physical);
       return std::make_shared<parent_node>("disk");
     }
     if (!logical_bound) return build_disk(rows, physical);

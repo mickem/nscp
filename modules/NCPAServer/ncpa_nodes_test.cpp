@@ -1047,6 +1047,12 @@ TEST(ncpa_physical, a_walk_of_the_disks_has_both_and_one_of_the_volumes_only_the
   const std::string rest = walk(walk_section(agent, {"disk"}));
   EXPECT_NE(rest.find("\"used_percent\""), std::string::npos) << rest;
   EXPECT_NE(rest.find("\"physical\":{}"), std::string::npos) << rest;
+  // Nor the volumes not being listed the disks.
+  fake_agent no_volumes;
+  no_volumes.messages["check_drivesize"] = "check_drivesize is not available";
+  const std::string disks = walk(walk_section(no_volumes, {"disk"}));
+  EXPECT_NE(disks.find("\"logical\":{}"), std::string::npos) << disks;
+  EXPECT_NE(disks.find("\"read_bytes\""), std::string::npos) << disks;
 }
 
 TEST(ncpa_physical, a_check_is_judged_by_check_disk_io) {
