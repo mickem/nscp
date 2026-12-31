@@ -97,6 +97,7 @@ std::vector<interface_info> read() {
         nic.rx_bytes = info->ifm_data.ifi_ibytes;
         nic.rx_packets = info->ifm_data.ifi_ipackets;
         nic.rx_errors = info->ifm_data.ifi_ierrors;
+        nic.rx_dropped = info->ifm_data.ifi_iqdrops;
         nic.tx_bytes = info->ifm_data.ifi_obytes;
         nic.tx_packets = info->ifm_data.ifi_opackets;
         nic.tx_errors = info->ifm_data.ifi_oerrors;

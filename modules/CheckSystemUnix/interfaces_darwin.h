@@ -23,6 +23,9 @@ struct interface_info {
   // way the 32-bit getifaddrs(3) copy does.
   unsigned long long rx_bytes = 0, rx_packets = 0, rx_errors = 0;
   unsigned long long tx_bytes = 0, tx_packets = 0, tx_errors = 0;
+  // Received packets dropped because the input queue was full. The kernel has
+  // no such count for packets to send.
+  unsigned long long rx_dropped = 0;
 };
 
 // Every interface the kernel lists, from sysctl NET_RT_IFLIST2. Throws

@@ -20,6 +20,16 @@ network_interface make_nic() {
   nic.tx_packets_per_sec = 400;
   nic.rx_errors = 3;
   nic.tx_errors = 1;
+  nic.rx_dropped = 7;
+  nic.tx_dropped = 5;
+  nic.rx_bytes_total = 6000000000LL;
+  nic.tx_bytes_total = 1000;
+  nic.rx_packets_total = 60;
+  nic.tx_packets_total = 40;
+  nic.rx_errors_per_sec = 2;
+  nic.tx_errors_per_sec = 1;
+  nic.rx_dropped_per_sec = 4;
+  nic.tx_dropped_per_sec = 3;
   return nic;
 }
 }  // namespace
@@ -113,6 +123,8 @@ TEST(CheckNetworkInterface, ATotalAddsUpInterfaces) {
   idle.rx_bytes_per_sec = idle.tx_bytes_per_sec = 0;
   idle.rx_packets_per_sec = idle.tx_packets_per_sec = 0;
   idle.rx_errors = idle.tx_errors = 0;
+  idle.rx_dropped = idle.tx_dropped = 0;
+  idle.rx_bytes_total = idle.tx_bytes_total = 0;
   total.add(idle);
   // An interface that carries nothing changes nothing.
   EXPECT_EQ(0, total.get_total());
@@ -127,6 +139,16 @@ TEST(CheckNetworkInterface, ATotalAddsUpInterfaces) {
   EXPECT_EQ(800, total.get_sent_packets());
   EXPECT_EQ(6, total.get_rx_errors());
   EXPECT_EQ(2, total.get_tx_errors());
+  EXPECT_EQ(14, total.get_rx_dropped());
+  EXPECT_EQ(10, total.get_tx_dropped());
+  EXPECT_EQ(12000000000LL, total.get_received_total());
+  EXPECT_EQ(2000, total.get_sent_total());
+  EXPECT_EQ(180, total.get_received_packets_total());
+  EXPECT_EQ(120, total.get_sent_packets_total());
+  EXPECT_EQ(6, total.get_errors_in());
+  EXPECT_EQ(3, total.get_errors_out());
+  EXPECT_EQ(12, total.get_discards_in());
+  EXPECT_EQ(9, total.get_discards_out());
   // Up as soon as one of them is, and it stays up.
   EXPECT_EQ("up", total.get_status());
   total.add(idle);
