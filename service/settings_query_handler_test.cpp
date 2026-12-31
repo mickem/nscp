@@ -382,6 +382,60 @@ TEST_F(SettingsQueryTest, an_inventory_of_a_path_lists_its_registered_keys) {
   EXPECT_EQ(response.payload(0).inventory(0).info().default_value(), "the-default");
 }
 
+// A default is shown to whoever may read the key descriptions, so the default
+// of a key whose value is masked is masked too.
+namespace {
+std::string inventory_default(const PB::Settings::SettingsResponseMessage &response, const std::string &key) {
+  for (const auto &i : response.payload(0).inventory()) {
+    if (i.node().key() == key) return i.info().default_value();
+  }
+  return "<no such key>";
+}
+}  // namespace
+
+TEST_F(SettingsQueryTest, the_default_of_a_sensitive_key_is_withheld_when_redacting) {
+  register_key("/section", "password", /*sensitive=*/true);
+  register_key("/section", "key");
+
+  for (const bool recursive : {false, true}) {
+    PB::Settings::SettingsRequestMessage request;
+    PB::Settings::SettingsRequestMessage::Request::Inventory *inv = new_request(request)->mutable_inventory();
+    inv->mutable_node()->set_path("/section");
+    inv->set_fetch_keys(true);
+    inv->set_recursive_fetch(recursive);
+    inv->set_redact_sensitive(true);
+
+    const PB::Settings::SettingsResponseMessage response = run(request);
+    EXPECT_EQ(inventory_default(response, "password"), "") << "recursive=" << recursive;
+    EXPECT_EQ(inventory_default(response, "key"), "the-default") << "recursive=" << recursive;
+  }
+}
+
+TEST_F(SettingsQueryTest, the_default_of_a_key_masked_by_its_name_is_withheld_too) {
+  // Not registered sensitive: masked because of what it is called.
+  register_key("/section", "api token");
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::SettingsRequestMessage::Request::Inventory *inv = new_request(request)->mutable_inventory();
+  inv->mutable_node()->set_path("/section");
+  inv->set_fetch_keys(true);
+  inv->set_redact_sensitive(true);
+
+  EXPECT_EQ(inventory_default(run(request), "api token"), "");
+}
+
+TEST_F(SettingsQueryTest, the_default_of_a_sensitive_key_is_reported_when_redaction_is_off) {
+  // --add-defaults and the reference docs read the registry as it is.
+  register_key("/section", "password", /*sensitive=*/true);
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::SettingsRequestMessage::Request::Inventory *inv = new_request(request)->mutable_inventory();
+  inv->mutable_node()->set_path("/section");
+  inv->set_fetch_keys(true);
+
+  EXPECT_EQ(inventory_default(run(request), "password"), "the-default");
+}
+
 TEST_F(SettingsQueryTest, an_inventory_reports_keys_nobody_registered_too) {
   // Configuration in the file that no module claims still has to be visible,
   // otherwise the web UI silently drops whatever it does not understand.

@@ -128,7 +128,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
             rpp->mutable_info()->set_description(desc.description);
             rpp->mutable_info()->set_advanced(desc.advanced);
             rpp->mutable_info()->set_sample(desc.is_sample);
-            rpp->mutable_info()->set_default_value(desc.default_value);
+            rpp->mutable_info()->set_default_value(redact_default(path, key, desc.default_value, q.redact_sensitive()));
             settings::settings_interface::op_string val = settings_manager::get_settings()->get_string(path, key);
             if (val) rpp->mutable_node()->set_value(redact_value(path, key, val.value(), q.redact_sensitive()));
             settings_add_plugin_data(desc.plugins, rpp->mutable_info());
@@ -189,7 +189,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
           rpp->mutable_info()->set_description(desc.description);
           rpp->mutable_info()->set_advanced(desc.advanced);
           rpp->mutable_info()->set_sample(desc.is_sample);
-          rpp->mutable_info()->set_default_value(desc.default_value);
+          rpp->mutable_info()->set_default_value(redact_default(path, key, desc.default_value, q.redact_sensitive()));
           try {
             rpp->mutable_node()->set_value(redact_value(path, key, settings_manager::get_settings()->get_string(path, key, ""), q.redact_sensitive()));
           } catch (settings::settings_exception &) {
@@ -252,6 +252,16 @@ std::string settings_query_handler::redact_value(const std::string &path, const 
   } catch (...) {
   }
   return value;
+}
+
+// A registered default is told to anyone who may read the key descriptions,
+// so it is masked on the same terms as the value: WEBServer registered the
+// admin user's password with the stored hash as its default, and the
+// descriptions gave it out beside a value of "***". Blanked rather than
+// starred: a default is what a client offers to write back, and "***" is not
+// one. The registry keeps the default, which --add-defaults writes from.
+std::string settings_query_handler::redact_default(const std::string &path, const std::string &key, const std::string &value, bool redact) {
+  return redact_value(path, key, value, redact) == value ? value : std::string();
 }
 
 void settings_query_handler::recurse_find(PB::Settings::SettingsResponseMessage::Response::Query *rpp, const std::string base_path, bool recurse,
