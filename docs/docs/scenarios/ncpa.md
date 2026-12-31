@@ -115,8 +115,9 @@ by itself: every web user whose stored password is the token being replaced gets
 them, so the old token stops opening the REST API as well. `nscp ncpa install --token <token>` does the same. A web
 user has one password, so it follows the main token only. `--web-user <name>` makes a user follow the token when its
 password is something else, for example after the two were changed apart by hand. It takes only a user that
-`install --web-user` added, one whose role carries its own name: never `admin`, a built-in name or a user with
-another role, whose account the token would otherwise open.
+`install --web-user` added, one whose role carries its own name and that either has a token as its password already or
+whose role has exactly the [grants install writes](#a-rest-api-user-that-logs-in-with-the-token): never `admin`, a
+built-in name or a user you made by hand, whose account the token would otherwise open.
 
 ### A REST API User That Logs In with the Token
 
@@ -131,8 +132,24 @@ $ nscp ncpa install --token s3cr3t-ncpa-token --allowed-hosts 127.0.0.1,10.0.0.5
 Token set (stored hashed).
 Allowed hosts: 127.0.0.1,10.0.0.5
 Enabled WEBServer, with a user 'nagiosxi' that logs in with the NCPA token. Its role 'nagiosxi' reads the agent's state and runs checks without arguments. Allow TCP 8443 (the WEBServer port) from the monitoring server too.
+WEBServer was not enabled before, so its built-in administrator is kept out ('disable admin user = true' under /settings/WEB/server). To use it, give it a password with `nscp web password --set <password> --only-web` first, then set that to false.
 Restart NSClient++ for the change to take effect.
 ```
+
+A `WEBServer` that starts for the first time adds an administrator, `admin`, with the password from `/settings/default`.
+When `WEBServer` was off, `--web-user` therefore sets `disable admin user = true`, so that account does not come along
+with the one you asked for. Web users that were already configured do come back with `WEBServer`: the command names each
+one that has a password, with its role. It leaves an agent that already runs `WEBServer` alone. If `WEBServer` was off
+but an `admin` user is already configured, or `disable admin user` is set to `false`, nothing is changed and the command
+warns that `admin` can log in. To use `admin` later, first give it a password with `nscp web password --set <password>
+--only-web`, then set `disable admin user` to `false`: the other way round, a restart in between lets it log in with the
+password from `/settings/default`. Without `--only-web` the command also changes the password in `/settings/default`,
+which `check_nt` uses. Neither that command nor `nscp web install` enables `admin` again: both say that it is still
+disabled.
+
+An agent that loads `WEBServer` only under an alias (`web = WEBServer` under `[/modules]`) is refused, because that
+instance reads its users from `/settings/WEB/web/users`: add the user and its role there by hand, or load the module as
+`WEBServer = enabled`.
 
 On an agent whose token is already set, `nscp ncpa install --web-user nagiosxi` adds the user and leaves the token
 as it is. The REST API listens on port `8443` and shares `allowed hosts` and the certificate with the NCPA listener,
@@ -165,8 +182,11 @@ you manage with a configuration tool, give the user the token as its password an
 ```commandline
 $ nscp web add-role --role nagiosxi --grant public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,queries.list,queries.get,queries.execute.noargs,aliases.list
 $ nscp web add-user --user nagiosxi --role nagiosxi --password s3cr3t-ncpa-token
+$ nscp settings --path /settings/WEB/server --key "disable admin user" --set true
 $ nscp settings --path /modules --key WEBServer --set enabled
 ```
+
+Leave the `disable admin user` line out if you use the web UI's `admin` account.
 
 Append `,queries.execute,modules,modules.load,modules.unload,modules.enable,modules.disable,settings.save,discovery.run` to the
 grants for the changes level. `add-user` stores the password hashed. Either way the result in `nsclient.ini` is:
@@ -174,6 +194,10 @@ grants for the changes level. `add-user` stores the password hashed. Either way 
 ```ini
 [/modules]
 WEBServer = enabled
+
+; written only when WEBServer was not enabled before
+[/settings/WEB/server]
+disable admin user = true
 
 [/settings/WEB/server/roles]
 nagiosxi = public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,queries.list,queries.get,queries.execute.noargs,aliases.list

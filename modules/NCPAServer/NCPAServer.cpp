@@ -4,13 +4,16 @@
 #include "NCPAServer.h"
 
 #include <algorithm>
-#include <cctype>
 #include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/join.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/program_options.hpp>
 #include <boost/thread/thread.hpp>
+#include <cctype>
+#include <list>
 #include <net/connection_log_throttle.hpp>
 #include <net/socket/allowed_hosts.hpp>
 #include <net/socket/socket_helpers.hpp>
@@ -24,6 +27,7 @@
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <nscp/password_hash.hpp>
+#include <set>
 #include <sstream>
 #include <str/utf8.hpp>
 #include <str/utils.hpp>
@@ -60,6 +64,8 @@ const char *const kSystemFactsPath = "/settings/system/unix/facts";
 // of the same name. A monitoring server that polls the agent over NCPA already
 // holds the token, so it can use the REST API without a second secret.
 const char *const kWebModule = "WEBServer";
+const char *const kWebServerPath = "/settings/WEB/server";
+const char *const kWebDisableAdmin = "disable admin user";
 const char *const kWebRolesPath = "/settings/WEB/server/roles";
 const char *const kWebUsersSection = "/settings/WEB/server/users";
 const char *const kWebUsersPath = "/settings/WEB/server/users/";
@@ -96,6 +102,21 @@ bool reserved_web_name(const std::string &name) {
     if (lower == reserved) return true;
   }
   return false;
+}
+
+// Whether a role's grants are one of the two sets `install --web-user` writes,
+// in any order.
+bool install_wrote_grants(const std::string &grants) {
+  const auto as_set = [](const std::string &list) {
+    std::set<std::string> ret;
+    for (const std::string &grant : str::utils::split_lst(list, ",")) {
+      const std::string trimmed = boost::algorithm::trim_copy(grant);
+      if (!trimmed.empty()) ret.insert(trimmed);
+    }
+    return ret;
+  };
+  const std::set<std::string> have = as_set(grants);
+  return have == as_set(kWebGrantsRead) || have == as_set(std::string(kWebGrantsRead) + "," + kWebGrantsChanges);
 }
 }  // namespace
 
@@ -443,7 +464,46 @@ bool NCPAServer::web_user_is_token_user(const std::string &name, std::string &er
             "', so it is not one `nscp ncpa install --web-user` added. Its password is not replaced.";
     return false;
   }
+  // The name alone is not proof: a hand-made `backup` user with a `backup` role
+  // has it too. Either the token already opens the account, or the token gets
+  // no more from it than install would have given.
+  const std::string password = read_setting(kWebUsersPath + name, "password");
+  const bool has_token = !password.empty() && (password == configured_token() || password == read_setting(kSettingsPath, "backup token"));
+  if (!has_token && !install_wrote_grants(read_setting(kWebRolesPath, name))) {
+    error = "--web-user: the web user '" + name +
+            "' has a password that is not the NCPA token and a role with grants `nscp ncpa install --web-user` does not give, so it is not one it added. Its "
+            "password is not replaced.";
+    return false;
+  }
   return true;
+}
+
+bool NCPAServer::web_server_enabled(std::string &alias) {
+  // The core reads a /modules line both ways (plugin_manager::parse_plugin):
+  // `WEBServer = enabled`, and `<alias> = WEBServer`. `WEBServer = web` is the
+  // second form too, and asks for a module named `web`. The name is matched
+  // whatever its case, as the core finds the module file (find_file).
+  const auto is_web = [](std::string name) {
+    if (boost::algorithm::iends_with(name, ".dll")) name = name.substr(0, name.length() - 4);
+    return boost::algorithm::iequals(name, kWebModule);
+  };
+  const auto is_on = [](const std::string &value) { return value == "enabled" || value == "1" || value == "true"; };
+  const auto is_off = [](const std::string &value) { return value == "disabled" || value == "0" || value == "false"; };
+  std::list<std::string> keys = nscapi::settings_proxy::create(get_id(), get_core())->get_keys("/modules");
+  // The two plain spellings are read by name as well, for a store that does
+  // not list a key it holds.
+  keys.push_back(kWebModule);
+  keys.push_back(std::string(kWebModule) + ".dll");
+  bool enabled = false;
+  for (const std::string &key : keys) {
+    const std::string value = read_setting("/modules", key);
+    if (value.empty()) continue;
+    if ((is_web(key) && is_on(value)) || (is_web(value) && is_on(key)))
+      enabled = true;
+    else if (is_web(value) && !is_off(key))
+      alias = key;
+  }
+  return enabled;
 }
 
 bool NCPAServer::web_user_available(const std::string &name, const std::string &token, std::string &error) {
@@ -482,6 +542,18 @@ std::vector<std::string> NCPAServer::web_users_with_password(const std::string &
   for (const std::string &name : nscapi::settings_proxy::create(get_id(), get_core())->get_sections(kWebUsersSection)) {
     if (name.empty() || name.find('/') != std::string::npos) continue;
     if (read_setting(kWebUsersPath + name, "password") == password) ret.push_back(name);
+  }
+  return ret;
+}
+
+std::vector<std::string> NCPAServer::other_web_users(const std::string &name) {
+  std::vector<std::string> ret;
+  for (const std::string &user : nscapi::settings_proxy::create(get_id(), get_core())->get_sections(kWebUsersSection)) {
+    if (user.empty() || user.find('/') != std::string::npos || user == name || user == "admin") continue;
+    // WEBServer refuses every login to a user without a password.
+    if (read_setting(kWebUsersPath + user, "password").empty()) continue;
+    const std::string role = read_setting(kWebUsersPath + user, "role");
+    ret.push_back("'" + user + "' (" + (role.empty() ? std::string("no role") : "role '" + role + "'") + ")");
   }
   return ret;
 }
@@ -543,10 +615,24 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
     return true;
   }
   const std::string old_token = configured_token();
+  bool web_server_was_enabled = false;
+  std::string web_alias;
   if (!web_user.empty()) {
     std::string error;
     if (!web_user_available(web_user, old_token, error)) {
       pf::set_response_bad(*response, error);
+      return true;
+    }
+    web_server_was_enabled = web_server_enabled(web_alias);
+    if (!web_server_was_enabled && !web_alias.empty()) {
+      // It reads neither the user written here nor `disable admin user`, and
+      // enabling WEBServer beside it starts a second one on the same port.
+      pf::set_response_bad(*response, "--web-user: WEBServer is loaded under the alias '" + web_alias + "' ('" + web_alias +
+                                          " = WEBServer' under /modules), so it reads its users from /settings/WEB/" + web_alias + "/users and not from " +
+                                          kWebUsersSection +
+                                          ". Nothing was changed. Add the user and its role there by hand, or load it as 'WEBServer = enabled' and move "
+                                          "its settings to " +
+                                          kWebServerPath + ".");
       return true;
     }
   }
@@ -620,6 +706,25 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
            << "' reads the agent's state and runs checks without arguments"
            << (web_allow_changes ? "; it may also pass arguments, load, unload, enable and disable modules, save the settings and run discovery" : "")
            << ". Allow TCP 8443 (the WEBServer port) from the monitoring server too." << std::endl;
+    // A WEBServer that starts for the first time adds its administrator, with
+    // the password every server shares. Nobody asked for that one here.
+    if (!web_server_was_enabled) {
+      const std::string disabled = read_setting(kWebServerPath, kWebDisableAdmin);
+      if (disabled.empty() && !web_user_exists("admin")) {
+        s.set(kWebServerPath, kWebDisableAdmin, "true");
+        result << "WEBServer was not enabled before, so its built-in administrator is kept out ('" << kWebDisableAdmin << " = true' under " << kWebServerPath
+               << "). To use it, give it a password with `nscp web password --set <password> --only-web` first, then set that to false." << std::endl;
+      } else if (disabled != "true" && disabled != "1") {
+        result << "WARNING: WEBServer was not enabled before, and its administrator 'admin' can now log in too. Set '" << kWebDisableAdmin << " = true' under "
+               << kWebServerPath << " unless you use it." << std::endl;
+      }
+      // The users somebody added while WEBServer was in use come back with it.
+      const std::vector<std::string> others = other_web_users(web_user);
+      if (!others.empty()) {
+        result << "WARNING: WEBServer was not enabled before, and these web users that were already configured can now log in too: "
+               << boost::algorithm::join(others, ", ") << ". Remove the ones you do not use from " << kWebUsersSection << "." << std::endl;
+      }
+    }
   }
   s.save();
   get_core()->settings_query(s.request(), s.response());

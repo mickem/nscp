@@ -470,6 +470,10 @@ TEST_F(NcpaModule, BadWebUserOptionsAreRefusedAndWriteNothing) {
 TEST_F(NcpaModule, SettingTheTokenCanMoveTheWebUserAlong) {
   core().set_setting(kXiUser, "role", "nagiosxi");
   core().set_setting(kXiUser, "password", "an-earlier-password");
+  // The grants install writes, in an order of their own.
+  core().set_setting(kRoles, "nagiosxi",
+                     "login.get, public,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,queries.list,queries.get,"
+                     "queries.execute.noargs,aliases.list");
   ASSERT_TRUE(load());
 
   const PB::Commands::ExecuteResponseMessage::Response r = cli({"token", "--set", "n3w", "--web-user", "nagiosxi"});
@@ -511,12 +515,149 @@ TEST_F(NcpaModule, AHandMadeWebUserWithARoleOfItsOwnNameIsRefused) {
   for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{
            {"install", "--web-user", "backup"},
            {"install", "--token", "s3cret", "--web-user", "backup"},
+           {"token", "--set", "n3w", "--web-user", "backup"},
        }) {
     const PB::Commands::ExecuteResponseMessage::Response r = cli(args);
     EXPECT_NE(r.result(), PB::Common::ResultCode::OK) << args[1];
     EXPECT_NE(r.message().find("backup"), std::string::npos) << r.message();
   }
   EXPECT_TRUE(core().updated_settings().empty());
+}
+
+// Whatever its role was changed to, a user the token already opens may follow it.
+TEST_F(NcpaModule, AWebUserThatHasTheTokenMayBeNamedWhateverItsGrants) {
+  core().set_setting(kRoot, "token", kHashed);
+  core().set_setting(kRoot, "backup token", std::string(kHashed) + "00");
+  core().set_setting(kXiUser, "role", "nagiosxi");
+  core().set_setting(kRoles, "nagiosxi", "public,login.get,metrics.list");
+  ASSERT_TRUE(load());
+
+  for (const std::string &password : {std::string(kHashed), std::string(kHashed) + "00"}) {
+    core().set_setting(kXiUser, "password", password);
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"token", "--set", "n3w", "--web-user", "nagiosxi"});
+    EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  }
+  EXPECT_EQ(written(core(), kXiUser, "password").rfind("pbkdf2-sha256$", 0), 0u);
+}
+
+const char *const kWeb = "/settings/WEB/server";
+const char *const kDisableAdmin = "disable admin user";
+
+// Enabling WEBServer would add `admin`, with the password all servers share.
+TEST_F(NcpaModule, AWebUserDoesNotBringTheAdministratorAlong) {
+  for (const char *before : {"", "disabled"}) {
+    if (*before != 0) core().set_setting("/modules", "WEBServer", before);
+    ASSERT_TRUE(load());
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+    EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+    EXPECT_TRUE(wrote(core(), kWeb, kDisableAdmin, "true"));
+    EXPECT_NE(r.message().find(kDisableAdmin), std::string::npos) << r.message();
+    // Without --only-web the hint would change the password check_nt uses too.
+    // And until it has a password of its own, admin has the shared one.
+    EXPECT_NE(r.message().find("--only-web` first, then set that to false"), std::string::npos) << r.message();
+  }
+}
+
+// Users added while WEBServer was in use come back with it, so they are named.
+TEST_F(NcpaModule, OtherWebUsersThatComeBackAreWarnedAbout) {
+  core().set_sections("/settings/WEB/server/users", {"admin", "nagiosxi", "operator", "norole", "nopassword"});
+  core().set_setting("/settings/WEB/server/users/operator", "role", "full");
+  core().set_setting("/settings/WEB/server/users/operator", "password", kHashed);
+  core().set_setting("/settings/WEB/server/users/norole", "password", kHashed);
+  core().set_setting("/settings/WEB/server/users/nopassword", "role", "client");
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_NE(r.message().find("can now log in too: 'operator' (role 'full'), 'norole' (no role). Remove"), std::string::npos) << r.message();
+  EXPECT_EQ(r.message().find("nopassword"), std::string::npos) << r.message();
+}
+
+// They could log in already where WEBServer was in use.
+TEST_F(NcpaModule, OtherWebUsersOfAWebServerInUseAreNotWarnedAbout) {
+  core().set_setting("/modules", "WEBServer", "enabled");
+  core().set_sections("/settings/WEB/server/users", {"operator"});
+  core().set_setting("/settings/WEB/server/users/operator", "role", "full");
+  core().set_setting("/settings/WEB/server/users/operator", "password", kHashed);
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_EQ(r.message().find("operator"), std::string::npos) << r.message();
+}
+
+TEST_F(NcpaModule, AWebServerInUseKeepsItsAdministrator) {
+  for (const char *before : {"enabled", "1", "true"}) {
+    core().set_setting("/modules", "WEBServer", before);
+    ASSERT_TRUE(load());
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+    EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+    EXPECT_FALSE(core().was_updated(kDisableAdmin)) << before;
+    EXPECT_EQ(r.message().find("admin"), std::string::npos) << r.message();
+  }
+}
+
+// `enabled = WEBServer` is the same as `WEBServer = enabled`, whatever the case:
+// the core finds the module file regardless of it.
+TEST_F(NcpaModule, AWebServerEnabledInReverseKeepsItsAdministrator) {
+  for (const char *module : {"WEBServer", "WEBServer.dll", "webserver", "WebServer.dll"}) {
+    core().set_keys("/modules", {{"enabled", module}});
+    ASSERT_TRUE(load());
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+    EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+    EXPECT_FALSE(core().was_updated(kDisableAdmin)) << module;
+    EXPECT_EQ(r.message().find("admin"), std::string::npos) << r.message();
+  }
+}
+
+// Under an alias WEBServer has its settings elsewhere, and enabling it by name
+// as well would start a second one on the same port.
+TEST_F(NcpaModule, AWebServerUnderAnAliasIsRefused) {
+  for (const char *module : {"WEBServer", "WEBServer.dll", "webserver"}) {
+    core().set_keys("/modules", {{"web", module}});
+    ASSERT_TRUE(load());
+    const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+    EXPECT_NE(r.result(), PB::Common::ResultCode::OK) << module;
+    EXPECT_NE(r.message().find("/settings/WEB/web/users"), std::string::npos) << r.message();
+  }
+  EXPECT_TRUE(core().updated_settings().empty());
+  // Without --web-user the install has nothing to do with it.
+  EXPECT_EQ(cli({"install", "--token", "s3cret"}).result(), PB::Common::ResultCode::OK);
+}
+
+TEST_F(NcpaModule, AWebServerUnderAnAliasBesideTheUsualOneIsNotInTheWay) {
+  core().set_keys("/modules", {{"web", "WEBServer"}, {"WEBServer", "enabled"}});
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_TRUE(wrote(core(), kXiUser, "role", "nagiosxi"));
+  EXPECT_FALSE(core().was_updated(kDisableAdmin));
+}
+
+// `WEBServer = web` asks the core for a module named `web`: WEBServer is off.
+TEST_F(NcpaModule, AnotherModuleAliasedWebServerIsNotAWebServerInUse) {
+  core().set_keys("/modules", {{"WEBServer", "web"}});
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_TRUE(wrote(core(), kWeb, kDisableAdmin, "true"));
+}
+
+// One that somebody set up is theirs to keep, but not to bring back unseen.
+TEST_F(NcpaModule, AnAdministratorSetUpBeforeIsWarnedAbout) {
+  core().set_setting("/settings/WEB/server/users/admin", "role", "full");
+  core().set_setting("/settings/WEB/server/users/admin", "password", kHashed);
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_FALSE(core().was_updated(kDisableAdmin));
+  EXPECT_NE(r.message().find("WARNING"), std::string::npos) << r.message();
+}
+
+TEST_F(NcpaModule, AnAdministratorAllowedOnPurposeIsWarnedAbout) {
+  core().set_setting(kWeb, kDisableAdmin, "false");
+  ASSERT_TRUE(load());
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "s3cret", "--web-user", "nagiosxi"});
+  EXPECT_FALSE(core().was_updated(kDisableAdmin));
+  EXPECT_NE(r.message().find("WARNING"), std::string::npos) << r.message();
 }
 
 // `token --web-user` replaces a password, so it is held to the users
