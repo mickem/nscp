@@ -11,10 +11,12 @@
 
 #include <cmath>
 #include <limits>
+#include <list>
 #include <lua/lua_cpp.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // Normally provided by NSC_WRAP_DLL(); the wrapper's logging macros need it.
 nscapi::helper_singleton *nscapi::plugin_singleton = new nscapi::helper_singleton();
@@ -201,4 +203,198 @@ TEST(LuaWrapper, OnlyTheFourNagiosCodesReadAsThemselves) {
   for (const lua_Number bad : {-1.0, 4.0, 1.5, 1e20, -1e20, HUGE_VAL, -HUGE_VAL, std::nan("")}) {
     EXPECT_EQ(code_of(bad), NSCAPI::query_return_codes::returnUNKNOWN) << bad;
   }
+}
+
+// ---------------------------------------------------------------------------
+// The accessors, driven directly on a stack.
+// ---------------------------------------------------------------------------
+
+namespace {
+struct lua_stack {
+  lua::Lua_State state;
+  lua_State *L = state.get_state();
+  lua::lua_wrapper lua{L};
+};
+}  // namespace
+
+TEST(LuaWrapper, RawStringsKeepTheirNulBytes) {
+  // Protobuf messages travel through scripts as strings; the plain accessor
+  // stops at the first NUL.
+  lua_stack s;
+  const std::string binary("a\0b", 3);
+  s.lua.push_raw_string(binary);
+  EXPECT_EQ(s.lua.pop_raw_string(), binary);
+  s.lua.push_raw_string(binary);
+  EXPECT_EQ(s.lua.pop_string(), "a");
+  EXPECT_TRUE(s.lua.empty());
+}
+
+TEST(LuaWrapper, ARawStringIsReadFromThePositionAskedFor) {
+  // Used to read whatever was on top of the stack: another string, or with a
+  // nil there a null pointer.
+  lua_stack s;
+  s.lua.push_raw_string("first");
+  s.lua.push_raw_string("second");
+  EXPECT_EQ(s.lua.get_raw_string(1), "first");
+  EXPECT_EQ(s.lua.get_raw_string(2), "second");
+  lua_pushnil(s.L);
+  EXPECT_EQ(s.lua.get_raw_string(1), "first");
+}
+
+TEST(LuaWrapper, AValueThatIsNotAStringSaysSoAndIsLeftWhereItIs) {
+  lua_stack s;
+  lua_newtable(s.L);
+  std::string value = "untouched";
+  EXPECT_FALSE(s.lua.pop_string(value));
+  EXPECT_FALSE(s.lua.pop_raw_string(value));
+  EXPECT_EQ(value, "untouched");
+  EXPECT_EQ(s.lua.size(), 1);
+  EXPECT_EQ(s.lua.get_string(), "<NOT_A_STRING:" + std::to_string(LUA_TTABLE) + ">");
+  EXPECT_EQ(s.lua.get_raw_string(), "<NOT_A_STRING:" + std::to_string(LUA_TTABLE) + ">");
+}
+
+TEST(LuaWrapper, NumbersReadAsStringsAndNilOnlyThroughThePlainAccessor) {
+  lua_stack s;
+  s.lua.push_int(42);
+  EXPECT_EQ(s.lua.get_string(), "42");
+  EXPECT_EQ(s.lua.pop_raw_string(), "42");
+  lua_pushnil(s.L);
+  std::string value;
+  EXPECT_FALSE(s.lua.get_raw_string(value));
+  EXPECT_EQ(s.lua.pop_string(), "NIL");
+}
+
+TEST(LuaWrapper, AnEmptyStackHasADefaultForEveryPop) {
+  lua_stack s;
+  std::string value;
+  int ref = 0;
+  EXPECT_EQ(s.lua.pop_string(), "<EMPTY>");
+  EXPECT_EQ(s.lua.pop_raw_string(), "<EMPTY>");
+  EXPECT_FALSE(s.lua.pop_string(value));
+  EXPECT_FALSE(s.lua.pop_raw_string(value));
+  EXPECT_FALSE(s.lua.pop_function_ref(ref));
+  EXPECT_FALSE(s.lua.pop_instance_ref(ref));
+  EXPECT_FALSE(s.lua.pop_boolean());
+  EXPECT_EQ(s.lua.pop_int(), 0);
+  EXPECT_EQ(s.lua.pop_code(), NSCAPI::query_return_codes::returnUNKNOWN);
+  EXPECT_TRUE(s.lua.pop_array().empty());
+  EXPECT_EQ(s.lua.get_type_as_string(), "<EMPTY>");
+}
+
+TEST(LuaWrapper, StatusCodesReadFromEveryTypeAScriptReturns) {
+  lua_stack s;
+  const auto code_of = [&](const char *text) {
+    s.lua.push_string(text);
+    return s.lua.pop_code();
+  };
+  EXPECT_EQ(code_of("ok"), NSCAPI::query_return_codes::returnOK);
+  for (const char *text : {"warning", "warn"}) EXPECT_EQ(code_of(text), NSCAPI::query_return_codes::returnWARN) << text;
+  for (const char *text : {"critical", "crit", "error"}) EXPECT_EQ(code_of(text), NSCAPI::query_return_codes::returnCRIT) << text;
+  for (const char *text : {"unknown", "no such status"}) EXPECT_EQ(code_of(text), NSCAPI::query_return_codes::returnUNKNOWN) << text;
+
+  s.lua.push_boolean(true);
+  EXPECT_EQ(s.lua.pop_code(), NSCAPI::query_return_codes::returnOK);
+  s.lua.push_boolean(false);
+  EXPECT_EQ(s.lua.pop_code(), NSCAPI::query_return_codes::returnUNKNOWN);
+  lua_newtable(s.L);
+  EXPECT_EQ(s.lua.pop_code(), NSCAPI::query_return_codes::returnUNKNOWN);
+}
+
+TEST(LuaWrapper, PushedStatusCodesReadBackAsThemselves) {
+  lua_stack s;
+  for (const NSCAPI::nagiosReturn code : {NSCAPI::query_return_codes::returnOK, NSCAPI::query_return_codes::returnWARN, NSCAPI::query_return_codes::returnCRIT,
+                                          NSCAPI::query_return_codes::returnUNKNOWN}) {
+    s.lua.push_code(code);
+    EXPECT_EQ(s.lua.get_string(), s.lua.code_to_string(code));
+    EXPECT_EQ(s.lua.pop_code(), code);
+  }
+}
+
+TEST(LuaWrapper, BooleansOnlyReadTrueFromTrueAndOne) {
+  lua_stack s;
+  s.lua.push_boolean(true);
+  EXPECT_TRUE(s.lua.pop_boolean());
+  s.lua.push_int(1);
+  EXPECT_TRUE(s.lua.pop_boolean());
+  s.lua.push_int(2);
+  EXPECT_FALSE(s.lua.pop_boolean());
+  s.lua.push_string("true");
+  EXPECT_FALSE(s.lua.pop_boolean());
+  EXPECT_TRUE(s.lua.empty());
+}
+
+TEST(LuaWrapper, ArraysRoundTripInOrder) {
+  lua_stack s;
+  const std::list<std::string> values = {"one", "", "three"};
+  s.lua.push_array(values);
+  EXPECT_EQ(s.lua.pop_array(), values);
+  s.lua.push_array(std::vector<std::string>(values.begin(), values.end()));
+  EXPECT_EQ(s.lua.check_array(1), values);
+}
+
+TEST(LuaWrapper, TypeNamesTellTheTypesApart) {
+  // A boolean used to be described as a table.
+  lua_stack s;
+  s.lua.push_int(1);
+  s.lua.push_string("text");
+  s.lua.push_boolean(true);
+  lua_pushlightuserdata(s.L, &s);
+  lua_newtable(s.L);
+  lua_pushnil(s.L);
+  EXPECT_EQ(s.lua.get_type_as_string(1), "<NUMBER>");
+  EXPECT_EQ(s.lua.get_type_as_string(2), "<STRING>");
+  EXPECT_EQ(s.lua.get_type_as_string(3), "<BOOLEAN>");
+  EXPECT_EQ(s.lua.get_type_as_string(4), "<LIGHTUSERDATA>");
+  EXPECT_EQ(s.lua.get_type_as_string(5), "<TABLE>");
+  EXPECT_EQ(s.lua.get_type_as_string(), "<UNKNOWN>");
+}
+
+TEST(LuaWrapper, DumpingTheStackDescribesAndEmptiesIt) {
+  // What the "Invalid return" error shows the author of a script.
+  lua_stack s;
+  s.lua.push_string("text");
+  s.lua.push_int(7);
+  s.lua.push_array(std::list<std::string>{"a", "b"});
+  lua_pushcfunction(s.L, [](lua_State *) { return 0; });
+  s.lua.new_userdata(1);
+  s.lua.push_boolean(true);
+  EXPECT_EQ(s.lua.dump_stack(), "stack(6): UNKNOWN:" + std::to_string(LUA_TBOOLEAN) + ", USER_DATA:???, FUNCTION:???, <2>[a, b, ], 7, text");
+  EXPECT_TRUE(s.lua.empty());
+  EXPECT_EQ(s.lua.dump_stack(), "stack(0): ");
+}
+
+TEST(LuaWrapper, OptionalArgumentsFallBackToTheirDefault) {
+  lua_stack s;
+  s.lua.push_string("given");
+  s.lua.push_int(9);
+  s.lua.push_boolean(true);
+  EXPECT_EQ(s.lua.op_string(1, "default"), "given");
+  EXPECT_EQ(s.lua.op_int(2, 5), 9);
+  EXPECT_EQ(s.lua.op_string(4, "default"), "default");
+  EXPECT_EQ(s.lua.op_int(4, 5), 5);
+  EXPECT_EQ(s.lua.check_string(1), "given");
+  EXPECT_EQ(s.lua.checkint(2), 9);
+  EXPECT_TRUE(s.lua.check_bool(3));
+  EXPECT_FALSE(s.lua.check_bool(4));
+}
+
+TEST(LuaWrapper, AStackTraceNamesTheScriptLine) {
+  std::string where;
+  lua_stack s;
+  EXPECT_EQ(s.lua.get_stack_trace(), lua::lua_wrapper::stack_trace("unknown", 0)) << "no script is running";
+  s.lua.setup_global_function("where_am_i", [](lua_State *L) {
+    lua::lua_wrapper instance(L);
+    const lua::lua_wrapper::stack_trace trace = instance.get_stack_trace();
+    instance.push_string(trace.first + ":" + std::to_string(trace.second));
+    return 1;
+  });
+  ASSERT_EQ(luaL_loadbuffer(s.L, "\n\nlocal w = where_am_i()\nreturn w", 33, "=check.lua"), LUA_OK);
+  ASSERT_EQ(s.lua.pcall(0, 1, 0), LUA_OK) << s.lua.pop_string();
+  EXPECT_EQ(s.lua.pop_string(), "check.lua:3");
+}
+
+TEST(LuaWrapper, AnythingElseThrownIsAScriptErrorToo) {
+  std::string message;
+  EXPECT_FALSE(call_protected([](lua_State *) -> int { throw 42; }, message));
+  EXPECT_NE(message.find("Unknown exception"), std::string::npos) << message;
 }

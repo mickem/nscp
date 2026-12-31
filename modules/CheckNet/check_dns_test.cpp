@@ -263,3 +263,81 @@ TEST(CheckDnsServer, ServerWithoutAnAddressInTheFamilyIsUnresolved) {
   EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code) << r.message;
   EXPECT_TRUE(contains(r.message, "server_unresolved")) << r.message;
 }
+
+// ============================================================================
+// Packet parsing: the record types and malformed input the live server above
+// does not reach
+// ============================================================================
+
+namespace {
+const char *const kName = "www.example.com";
+
+dns::dns_result parse_answers(int type, const std::vector<std::string> &answers) {
+  return dns::parse_response(reply_to(dns::build_query(7, kName, type, true), 0, answers), type);
+}
+}  // namespace
+
+TEST(CheckDnsPacket, RecordTypeNamesRoundTrip) {
+  for (const char *type : {"A", "AAAA", "NS", "CNAME", "SOA", "PTR", "MX", "TXT"}) {
+    EXPECT_EQ(type, dns::type_to_string(dns::type_from_string(type)));
+  }
+  EXPECT_EQ("?", dns::type_to_string(12345));
+}
+
+TEST(CheckDnsPacket, AaaaRecordsAreHexGroups) {
+  std::string address(16, '\0');
+  address[0] = '\x20';
+  address[1] = '\x01';
+  address[2] = '\x0d';
+  address[3] = '\xb8';
+  address[15] = '\x07';
+  const dns::dns_result r = parse_answers(dns::DNS_AAAA, {answer(dns::DNS_AAAA, address)});
+  EXPECT_TRUE(r.ok);
+  EXPECT_EQ(std::vector<std::string>({"2001:db8:0:0:0:0:0:7"}), r.records);
+}
+
+TEST(CheckDnsPacket, AddressRecordsOfTheWrongLengthAreDropped) {
+  EXPECT_TRUE(parse_answers(dns::DNS_AAAA, {answer(dns::DNS_AAAA, "1234")}).records.empty());
+  EXPECT_TRUE(parse_answers(dns::DNS_A, {answer(dns::DNS_A, "123")}).records.empty());
+}
+
+TEST(CheckDnsPacket, NameRecordsAreReadAsNames) {
+  const std::string target = dns::encode_qname("target.example.net");
+  for (const int type : {static_cast<int>(dns::DNS_CNAME), static_cast<int>(dns::DNS_NS), static_cast<int>(dns::DNS_PTR), static_cast<int>(dns::DNS_SOA)}) {
+    // An SOA continues with more fields after the primary server's name.
+    const dns::dns_result r = parse_answers(type, {answer(static_cast<std::uint16_t>(type), target + std::string(type == dns::DNS_SOA ? 21 : 0, '\0'))});
+    EXPECT_TRUE(r.ok) << type;
+    EXPECT_EQ(std::vector<std::string>({"target.example.net"}), r.records) << type;
+  }
+}
+
+TEST(CheckDnsPacket, ACompressedNameIsFollowed) {
+  // "mail" and then a pointer to the question's name at offset 12.
+  const dns::dns_result r = parse_answers(dns::DNS_CNAME, {answer(dns::DNS_CNAME, std::string("\x04mail\xc0\x0c", 7))});
+  EXPECT_TRUE(r.ok);
+  EXPECT_EQ(std::vector<std::string>({"mail.www.example.com"}), r.records);
+}
+
+TEST(CheckDnsPacket, OnlyTheQueriedTypeIsCollected) {
+  // A resolver answers an A query with the CNAME chain in front of the address.
+  const dns::dns_result r = parse_answers(dns::DNS_A, {answer(dns::DNS_CNAME, dns::encode_qname("real.example.com")), a_record(192, 0, 2, 1)});
+  EXPECT_TRUE(r.ok);
+  EXPECT_EQ(std::vector<std::string>({"192.0.2.1"}), r.records);
+}
+
+TEST(CheckDnsPacket, APointerLoopEndsInsteadOfSpinning) {
+  // An answer whose owner name is a pointer to itself.
+  std::string p = reply_to(dns::build_query(7, kName, dns::DNS_A, true), 0, {a_record(192, 0, 2, 1)});
+  const std::size_t owner = p.size() - 16;  // pointer, type, class, ttl, length, address
+  p[owner] = static_cast<char>(0xc0);
+  p[owner + 1] = static_cast<char>(owner);
+  const dns::dns_result r = dns::parse_response(p, dns::DNS_A);
+  EXPECT_FALSE(r.ok);
+  EXPECT_TRUE(r.records.empty());
+}
+
+TEST(CheckDnsPacket, EveryTruncationIsMalformedRatherThanReadPastTheEnd) {
+  const std::string whole = reply_to(dns::build_query(7, kName, dns::DNS_A, true), 0, {a_record(192, 0, 2, 1)});
+  ASSERT_TRUE(dns::parse_response(whole, dns::DNS_A).ok);
+  for (std::size_t n = 0; n < whole.size(); ++n) EXPECT_FALSE(dns::parse_response(whole.substr(0, n), dns::DNS_A).ok) << n << " bytes";
+}

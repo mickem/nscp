@@ -42,8 +42,8 @@ TEST(ParseTagsJson, ResolvesStringEscapes) {
 }
 
 TEST(ParseTagsJson, ResolvesUnicodeEscapedControlChar) {
-  // The core \u-escapes control characters; 	 is a tab.
-  const auto tags = core_wrapper::parse_tags_json(R"({"k":"a	b"})");
+  // The core \u-escapes control characters; \u0009 is a tab.
+  const auto tags = core_wrapper::parse_tags_json(R"({"k":"a\u0009b"})");
   ASSERT_EQ(tags.size(), 1u);
   EXPECT_EQ(tags.at("k"), "a\tb");
 }

@@ -1700,3 +1700,200 @@ TEST(client_sender_host, a_target_header_entry_is_still_a_url) {
   EXPECT_EQ(f.handler->last_target.get_host(), "host");
   EXPECT_EQ(f.handler->last_target.address.port, 5666u);
 }
+
+// ---------------------------------------------------------------------------
+// Which handler call a command turns into, from either entry point, and what
+// each failure on the way is answered with.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+PB::Commands::ExecuteRequestMessage exec_request(const std::string &command, const std::vector<std::string> &arguments = {}) {
+  PB::Commands::ExecuteRequestMessage request;
+  PB::Commands::ExecuteRequestMessage::Request *payload = request.add_payload();
+  payload->set_command(command);
+  for (const std::string &a : arguments) payload->add_arguments(a);
+  return request;
+}
+
+}  // namespace
+
+TEST(client_dispatch, a_query_can_run_an_exec_command) {
+  fixture f;
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(fixture::query_request("exec_nrpe", {"command=restart", "argument=now"}), response);
+
+  ASSERT_EQ(f.handler->exec_calls, 1) << first_message(response);
+  ASSERT_EQ(f.handler->last_exec.payload_size(), 1);
+  EXPECT_EQ(f.handler->last_exec.payload(0).command(), "restart");
+  ASSERT_EQ(f.handler->last_exec.payload(0).arguments_size(), 1);
+  EXPECT_EQ(f.handler->last_exec.payload(0).arguments(0), "now");
+  EXPECT_EQ(first_message(response), "from the handler");
+}
+
+TEST(client_dispatch, an_exec_can_run_a_query_command) {
+  fixture f;
+  PB::Commands::ExecuteResponseMessage response;
+
+  EXPECT_TRUE(f.config.do_exec(exec_request("check_nrpe", {"--command", "check_cpu", "--argument", "warn=80"}), response, ""));
+
+  ASSERT_EQ(f.handler->query_calls, 1);
+  ASSERT_EQ(f.handler->last_query.payload_size(), 1);
+  EXPECT_EQ(f.handler->last_query.payload(0).command(), "check_cpu");
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_NE(response.payload(0).message().find("from the handler"), std::string::npos) << response.payload(0).message();
+}
+
+TEST(client_dispatch, an_exec_without_a_command_uses_the_modules_default) {
+  fixture f;
+  PB::Commands::ExecuteResponseMessage response;
+
+  EXPECT_TRUE(f.config.do_exec(exec_request(""), response, "submit_nsca"));
+
+  EXPECT_EQ(f.handler->submit_calls, 1);
+}
+
+TEST(client_dispatch, a_forwarded_exec_hands_the_request_over_untouched) {
+  fixture f;
+  PB::Commands::ExecuteResponseMessage response;
+
+  EXPECT_TRUE(f.config.do_exec(exec_request("forward_raw", {"--not-an-option"}), response, ""));
+
+  ASSERT_EQ(f.handler->exec_calls, 1);
+  EXPECT_EQ(f.handler->last_exec.payload(0).arguments(0), "--not-an-option");
+}
+
+TEST(client_dispatch, a_handler_that_fails_is_reported_on_every_path) {
+  fixture f;
+  f.handler->query_result = f.handler->submit_result = f.handler->exec_result = false;
+
+  for (const char *command : {"check_x", "exec_x", "submit_x", "forward_x"}) {
+    PB::Commands::QueryResponseMessage query_response;
+    f.config.do_query(fixture::query_request(command), query_response);
+    EXPECT_EQ(first_message(query_response), std::string(command) + " failed");
+    EXPECT_NE(query_response.payload(0).result(), PB::Common::ResultCode::OK) << command;
+
+    PB::Commands::ExecuteResponseMessage exec_response;
+    f.config.do_exec(exec_request(command), exec_response, "");
+    ASSERT_GE(exec_response.payload_size(), 1) << command;
+    EXPECT_EQ(exec_response.payload(0).message(), std::string(command) + " failed");
+    EXPECT_NE(exec_response.payload(0).result(), PB::Common::ResultCode::OK) << command;
+  }
+
+  PB::Commands::SubmitResponseMessage submit_response;
+  f.config.do_submit(plain_submit(), submit_response);
+  ASSERT_EQ(submit_response.payload_size(), 1);
+  EXPECT_NE(submit_response.payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
+}
+
+TEST(client_dispatch, an_unknown_option_on_the_exec_path_is_reported_rather_than_sent) {
+  fixture f;
+  PB::Commands::ExecuteResponseMessage response;
+
+  f.config.do_exec(exec_request("exec_x", {"--no-such-option", "1"}), response, "");
+
+  EXPECT_EQ(f.handler->exec_calls, 0);
+  ASSERT_GE(response.payload_size(), 1);
+  EXPECT_NE(response.payload(0).message().find("no-such-option"), std::string::npos) << response.payload(0).message();
+}
+
+TEST(client_dispatch, the_destination_header_names_the_target_when_there_is_no_recipient) {
+  fixture f;
+  f.add_target("default", {{"address", "nrpe://default.example.com:5666"}});
+  f.add_target("backup", {{"address", "nrpe://backup.example.com:5666"}});
+
+  PB::Commands::ExecuteRequestMessage exec = exec_request("exec_x");
+  exec.mutable_header()->set_destination_id("backup");
+  PB::Commands::ExecuteResponseMessage exec_response;
+  f.config.do_exec(exec, exec_response, "");
+  EXPECT_EQ(f.handler->last_target.get_host(), "backup.example.com");
+
+  PB::Commands::SubmitRequestMessage submit = plain_submit();
+  submit.mutable_header()->set_destination_id("backup");
+  PB::Commands::SubmitResponseMessage submit_response;
+  f.handler->last_target = client::destination_container();
+  f.config.do_submit(submit, submit_response);
+  EXPECT_EQ(f.handler->last_target.get_host(), "backup.example.com");
+
+  PB::Metrics::MetricsMessage metrics;
+  metrics.mutable_header()->set_destination_id("backup");
+  f.handler->last_target = client::destination_container();
+  f.config.do_metrics(metrics);
+  EXPECT_EQ(f.handler->last_target.get_host(), "backup.example.com");
+}
+
+// ---------------------------------------------------------------------------
+// batch= : one record per option, split on the separator.
+// ---------------------------------------------------------------------------
+
+TEST(client_batch, query_records_are_a_command_and_its_arguments) {
+  fixture f;
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(fixture::query_request("check_nrpe", {"batch=check_cpu|warn=80|crit=90", "batch=check_ping"}), response);
+
+  ASSERT_EQ(f.handler->query_calls, 1) << first_message(response);
+  ASSERT_EQ(f.handler->last_query.payload_size(), 2);
+  EXPECT_EQ(f.handler->last_query.payload(0).command(), "check_cpu");
+  ASSERT_EQ(f.handler->last_query.payload(0).arguments_size(), 2);
+  EXPECT_EQ(f.handler->last_query.payload(0).arguments(1), "crit=90");
+  EXPECT_EQ(f.handler->last_query.payload(1).command(), "check_ping");
+  EXPECT_EQ(f.handler->last_query.payload(1).arguments_size(), 0);
+}
+
+TEST(client_batch, exec_records_are_a_command_and_its_arguments) {
+  fixture f;
+  PB::Commands::ExecuteResponseMessage response;
+
+  f.config.do_exec(exec_request("exec_nrpe", {"--batch", "restart|spooler", "--batch", "status"}), response, "");
+
+  ASSERT_EQ(f.handler->exec_calls, 1);
+  ASSERT_EQ(f.handler->last_exec.payload_size(), 2);
+  EXPECT_EQ(f.handler->last_exec.payload(0).command(), "restart");
+  ASSERT_EQ(f.handler->last_exec.payload(0).arguments_size(), 1);
+  EXPECT_EQ(f.handler->last_exec.payload(0).arguments(0), "spooler");
+  EXPECT_EQ(f.handler->last_exec.payload(1).command(), "status");
+}
+
+TEST(client_batch, the_separator_option_splits_the_records) {
+  fixture f;
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(fixture::query_request("submit_nsca", {"separator=;", "batch=disk;2;C: is full | D: is fine"}), response);
+
+  ASSERT_EQ(f.handler->submit_calls, 1) << first_message(response);
+  ASSERT_EQ(f.handler->last_submit.payload_size(), 1);
+  EXPECT_EQ(f.handler->last_submit.payload(0).command(), "disk");
+  EXPECT_EQ(f.handler->last_submit.payload(0).result(), PB::Common::ResultCode::CRITICAL);
+  ASSERT_EQ(f.handler->last_submit.payload(0).lines_size(), 1);
+  EXPECT_EQ(f.handler->last_submit.payload(0).lines(0).message(), "C: is full | D: is fine");
+}
+
+TEST(client_batch, a_record_of_its_own_is_sent_next_to_the_batch) {
+  // command= and message= used to be written over the last batch record.
+  fixture f;
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(fixture::query_request("submit_nsca", {"batch=disk|2|full", "command=cpu", "result=1", "message=busy"}), response);
+
+  ASSERT_EQ(f.handler->submit_calls, 1) << first_message(response);
+  ASSERT_EQ(f.handler->last_submit.payload_size(), 2);
+  EXPECT_EQ(f.handler->last_submit.payload(0).command(), "cpu");
+  EXPECT_EQ(f.handler->last_submit.payload(0).result(), PB::Common::ResultCode::WARNING);
+  EXPECT_EQ(f.handler->last_submit.payload(1).command(), "disk");
+  EXPECT_EQ(f.handler->last_submit.payload(1).result(), PB::Common::ResultCode::CRITICAL);
+}
+
+TEST(client_batch, naming_a_target_does_not_send_the_records_twice) {
+  fixture f;
+  f.add_target("default", {{"address", "nrpe://default.example.com:5666"}});
+  f.add_target("backup", {{"address", "nrpe://backup.example.com:5666"}});
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(fixture::query_request("check_nrpe", {"target=backup", "separator=;", "batch=check_cpu;warn=80", "batch=check_ping"}), response);
+
+  ASSERT_EQ(f.handler->last_query.payload_size(), 2) << first_message(response);
+  EXPECT_EQ(f.handler->last_query.payload(0).command(), "check_cpu");
+  EXPECT_EQ(f.handler->last_target.get_host(), "backup.example.com");
+}

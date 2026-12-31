@@ -729,3 +729,60 @@ TEST(SmartWmi, AttributesWithoutStatus) {
   EXPECT_EQ(d.health, smart_health::passed);
   EXPECT_EQ(d.reallocated_sectors, 3);
 }
+
+// --- names and rendering ---------------------------------------------------------
+
+TEST(SmartAta, AttributesCarryTheNamesSmartctlPrints) {
+  // An operator searches for an attribute as other tools show it, and several
+  // ids share a name on purpose (173/177, 170/232, 193/225).
+  using smart_check::attribute_name;
+  EXPECT_EQ(attribute_name(1), "Raw_Read_Error_Rate");
+  EXPECT_EQ(attribute_name(9), "Power_On_Hours");
+  EXPECT_EQ(attribute_name(173), "Wear_Leveling_Count");
+  EXPECT_EQ(attribute_name(177), "Wear_Leveling_Count");
+  EXPECT_EQ(attribute_name(187), "Reported_Uncorrect");
+  EXPECT_EQ(attribute_name(197), "Current_Pending_Sector");
+  EXPECT_EQ(attribute_name(198), "Offline_Uncorrectable");
+  EXPECT_EQ(attribute_name(199), "UDMA_CRC_Error_Count");
+  EXPECT_EQ(attribute_name(254), "Free_Fall_Sensor");
+}
+
+TEST(SmartDrive, AttributeListIsInTableOrderWithRawValues) {
+  smart_drive d;
+  EXPECT_EQ(d.get_attribute_list(), "");
+  bytes data, thresholds;
+  make_ata({{197, 0x0032, 200, 200, 3, 0}, {5, 0x0033, 100, 100, 12, 36}, {250, 0x0032, 1, 1, 0xFFFFFFFFFFFFULL, 0}}, data, thresholds);
+  apply_ata_attributes(d, parse_ata_attributes(data, thresholds), nullptr);
+  // The raw value is the whole 48 bits, not the low 32 the counters use.
+  EXPECT_EQ(d.get_attribute_list(), "Current_Pending_Sector=3, Reallocated_Sector_Ct=12, Attribute_250=281474976710655");
+}
+
+TEST(SmartDrive, HealthNames) {
+  EXPECT_EQ(smart_check::to_string(smart_health::passed), "PASSED");
+  EXPECT_EQ(smart_check::to_string(smart_health::failed), "FAILED");
+  EXPECT_EQ(smart_check::to_string(smart_health::unknown), "UNKNOWN");
+}
+
+TEST(SmartAta, SenseDataWithoutAnAtaDescriptorIsNoVerdict) {
+  // Descriptor-format sense whose only descriptor is not the ATA status one
+  // (09h): walked past and reported as "no answer", never as a passed drive.
+  std::vector<unsigned char> sense(32, 0);
+  sense[0] = 0x72;
+  sense[7] = 12;    // additional length
+  sense[8] = 0x00;  // an "information" descriptor
+  sense[9] = 0x0A;
+  EXPECT_EQ(smart_check::detail::ata_status_from_sense(sense.data(), sense.size()), -1);
+
+  // The same with the ATA descriptor behind it is found by that walk.
+  sense[7] = 12 + 14;
+  sense.resize(64, 0);
+  sense[20] = 0x09;
+  sense[21] = 0x0C;
+  sense[20 + 9] = 0xF4;
+  sense[20 + 11] = 0x2C;
+  EXPECT_EQ(smart_check::detail::ata_status_from_sense(sense.data(), sense.size()), 1);
+
+  // A response code that is no sense format at all.
+  sense[0] = 0x01;
+  EXPECT_EQ(smart_check::detail::ata_status_from_sense(sense.data(), sense.size()), -1);
+}

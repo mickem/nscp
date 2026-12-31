@@ -127,13 +127,10 @@ struct NSCP_WHERE_EXPORT value_container {
 
   value_container() : is_unsure(false), is_no_value(false) {}
   value_container(const bool is_unsure) : is_unsure(is_unsure), is_no_value(false) {}
-  value_container(const value_container &other) : is_unsure(other.is_unsure), is_no_value(other.is_no_value) { set_value(other); }
-  value_container &operator=(const value_container &other) {
-    is_unsure = other.is_unsure;
-    is_no_value = other.is_no_value;
-    set_value(other);
-    return *this;
-  }
+  value_container(const value_container &other) = default;
+  // Replaces the whole value. Not set_value(), which only copies what the
+  // other side has: assigning a nil or a string over an int left the int.
+  value_container &operator=(const value_container &other) = default;
   static value_container create_int(const long long value, const bool is_unsure = false) {
     value_container ret(is_unsure);
     ret.set_int(value);

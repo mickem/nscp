@@ -4,6 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "check_hyperv_internal.hpp"
 
@@ -575,4 +578,94 @@ TEST(CheckHyperV, ExternalSwitchWithoutTheHostIsStillExternal) {
   ASSERT_EQ(records.size(), 1u);
   EXPECT_EQ(records[0].type, "external");
   EXPECT_FALSE(records[0].management_os);
+}
+
+// --- the whole of each value table --------------------------------------------
+//
+// These words are what a filter compares against (state = 'paused'), so a
+// renamed or shifted entry silently breaks a configured check. Each table is
+// pinned whole, together with the fallback for a value it does not know.
+
+namespace {
+typedef std::vector<std::pair<long long, std::string>> value_table;
+
+void expect_names(std::string (*name_of)(long long), const value_table &table) {
+  for (const auto &row : table) EXPECT_EQ(name_of(row.first), row.second) << "value " << row.first;
+}
+}  // namespace
+
+TEST(CheckHyperV, EveryVmStateHasItsName) {
+  expect_names(vm_state_name, {{0, "unknown"},
+                               {1, "other"},
+                               {2, "running"},
+                               {3, "off"},
+                               {4, "stopping"},
+                               {5, "not_applicable"},
+                               {6, "saved"},
+                               {7, "in_test"},
+                               {8, "deferred"},
+                               {9, "paused"},
+                               {10, "starting"},
+                               {11, "reset"},
+                               {32773, "saving"},
+                               {32776, "pausing"},
+                               {32777, "resuming"},
+                               {32779, "fast_saved"},
+                               {32780, "fast_saving"},
+                               {32774, "state_32774"}});
+}
+
+TEST(CheckHyperV, EveryHealthAndOperationalStatusHasItsName) {
+  expect_names(vm_health_name, {{15, "minor_failure"}, {30, "non_recoverable_error"}});
+  expect_names(vm_operational_status_name,
+               {{2, "ok"}, {3, "degraded"}, {5, "predictive_failure"}, {10, "stopped"}, {11, "in_service"}, {15, "dormant"}, {4, "status_4"}});
+  expect_names(heartbeat_name, {{3, "degraded"}, {6, "error"}, {7, "non_recoverable_error"}, {15, "dormant"}});
+}
+
+TEST(CheckHyperV, EveryVmOperationHasItsName) {
+  expect_names(vm_operation_name, {{32768, "creating_snapshot"},
+                                   {32769, "applying_snapshot"},
+                                   {32770, "deleting_snapshot"},
+                                   {32771, "waiting_to_start"},
+                                   {32772, "merging_disks"},
+                                   {32773, "exporting"},
+                                   {32774, "migrating"},
+                                   {32776, "backing_up"},
+                                   {32777, "modifying"},
+                                   {32778, "storage_migration"},
+                                   {32775, "operation_32775"}});
+}
+
+TEST(CheckHyperV, EveryReplicationValueHasItsName) {
+  expect_names(replication_health_name, {{2, "warning"}, {4, "health_4"}});
+  expect_names(replication_state_name, {{1, "ready_for_initial_replication"},
+                                        {2, "waiting_to_complete_initial_replication"},
+                                        {4, "synced_replication_complete"},
+                                        {5, "recovered"},
+                                        {6, "committed"},
+                                        {7, "suspended"},
+                                        {9, "waiting_to_start_resynchronization"},
+                                        {10, "resynchronizing"},
+                                        {11, "resynchronization_suspended"},
+                                        {12, "failover_in_progress"},
+                                        {13, "failback_in_progress"},
+                                        {14, "failback_complete"},
+                                        {15, "state_15"}});
+  expect_names(replication_mode_name, {{3, "test_replica"}, {4, "extended_replica"}, {5, "mode_5"}});
+}
+
+TEST(CheckHyperV, EverySwitchStateHasItsName) {
+  // The same numbers as a VM's state, but not the same words: 2 is "enabled"
+  // here and "running" there.
+  expect_names(switch_state_name, {{0, "unknown"},
+                                   {1, "other"},
+                                   {2, "enabled"},
+                                   {3, "disabled"},
+                                   {4, "shutting_down"},
+                                   {5, "not_applicable"},
+                                   {6, "enabled_but_offline"},
+                                   {7, "in_test"},
+                                   {8, "deferred"},
+                                   {9, "quiesce"},
+                                   {10, "starting"}});
 }
