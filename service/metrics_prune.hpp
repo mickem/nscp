@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <cstddef>
@@ -34,6 +35,8 @@ namespace core {
 //   duplicates  an instance whose every value equals an earlier instance's in
 //               the same section (`_Total` and the one disk it totals, eight
 //               idle adapters); the first is kept and the rest are listed.
+//               `_Total` also goes when a disk has all of its values and more,
+//               the counters a sum does not publish; there the disk is kept.
 //               Also every metric on the redundant_metrics() list: values the
 //               agent publishes that only restate others in the same
 //               instance (memory `avail` and `%` next to `used` and `total`,
@@ -71,7 +74,7 @@ struct metrics_prune {
 
   // What was taken out. `collapsed` maps each dropped instance (its full
   // flat-key prefix) to the instance it duplicated, so a reader can still tell
-  // that `disk.io.C:` existed and read its values off `disk.io._Total`.
+  // that `disk.io._Total` existed and read its values off `disk.io.C:`.
   struct summary {
     std::size_t zeros = 0;
     std::size_t empty = 0;
@@ -265,6 +268,11 @@ struct metrics_prune {
     return "x" + metric.SerializeAsString();
   }
 
+  // Whether `all` has every entry of `part`. Both are sorted by key.
+  static bool contains(const std::map<std::string, std::string> &all, const std::map<std::string, std::string> &part) {
+    return std::includes(all.begin(), all.end(), part.begin(), part.end());
+  }
+
   static bool is_zero(const PB::Metrics::Metric &metric) {
     double number = 0;
     return nscapi::metrics::numeric_value(metric, number) && number == 0;
@@ -310,8 +318,21 @@ struct metrics_prune {
         if (values.find(prefix) == values.end()) order.push_back(prefix);
         values[prefix][metric.alias()] = value_signature(metric);
       }
+      // `_Total` publishes less than a disk does (it has no counters), so it
+      // repeats the one disk it totals when that disk has all of its values.
+      // The disk, which has more to say, is the one kept.
+      const std::string total = "_Total";
+      if (values.find(total) != values.end()) {
+        for (const std::string &prefix : order) {
+          if (prefix == total || values[prefix].size() <= values[total].size() || !contains(values[prefix], values[total])) continue;
+          dropped[total] = true;
+          result.collapsed.push_back(std::make_pair(trail + "." + total, trail + "." + prefix));
+          break;
+        }
+      }
       std::map<std::map<std::string, std::string>, std::string> first;
       for (const std::string &prefix : order) {
+        if (dropped.find(prefix) != dropped.end()) continue;
         const std::pair<std::map<std::map<std::string, std::string>, std::string>::iterator, bool> seen = first.insert(std::make_pair(values[prefix], prefix));
         if (!seen.second) {
           dropped[prefix] = true;
