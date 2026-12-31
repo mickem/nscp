@@ -30,7 +30,8 @@ struct walk_context {
   // delta request reports zero.
   delta_store *deltas = nullptr;
   // The API path being served, which (with the peer address) keys the delta
-  // samples, exactly as NCPA keys its pickle files.
+  // samples, as NCPA keys its pickle files. A walk adds the nodes it goes
+  // through.
   std::string accessor;
   std::string remote_addr;
 };

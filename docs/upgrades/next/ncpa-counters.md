@@ -17,6 +17,8 @@ bandwidth check that does not have it.
   disk's bytes, operations and time (Linux and macOS; empty on Windows), and
   `memory/swap/swapped_in` and `swapped_out` (Linux and macOS). A walk
   (`check_ncpa.py -l`) shows them too.
+- **A walk with `-d`** compared `used` and the like of one volume with that of
+  another, and `virtual` memory with `swap`. Each value now has its own change.
 
 `disk/physical` and the swap counters are answered by `check_disk_io` and
 `check_swap_io`, so `CheckDisk` and `CheckSystem` have to be enabled, as

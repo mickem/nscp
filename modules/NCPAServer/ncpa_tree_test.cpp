@@ -10,7 +10,9 @@
 #include <gtest/gtest.h>
 
 #include <boost/json.hpp>
+#include <chrono>
 #include <memory>
+#include <thread>
 
 namespace json = boost::json;
 
@@ -158,6 +160,25 @@ TEST(ncpa_walk, delta_without_a_store_reports_zero_rather_than_a_raw_counter) {
   walk_context ctx;
   ctx.opts.delta = true;
   EXPECT_EQ(walk(leaf("read_bytes", values_type{value::from_int(50000)}, "B"), ctx), R"({"read_bytes":[0,"B/s"]})");
+}
+
+TEST(ncpa_walk, delta_does_not_mix_up_the_same_leaf_of_two_siblings) {
+  // Every disk has a `read_time`; each is compared with its own last value.
+  const auto disks = std::make_shared<parent_node>("physical");
+  for (const int i : {1, 2}) {
+    const auto d = std::make_shared<parent_node>("sd" + std::string(1, static_cast<char>('a' + i)));
+    d->add(leaf("read_time", values_type{value::from_int(i * 1000)}, "ms"));
+    disks->add(d);
+  }
+  ncpa::delta_store store;
+  walk_context ctx;
+  ctx.opts.delta = true;
+  ctx.deltas = &store;
+  ctx.accessor = "disk/physical";
+  walk(disks, ctx);
+  // The store counts whole seconds, and within one it reports 0 regardless.
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  EXPECT_EQ(walk(disks, ctx), golden(R"({"physical":{"sdb":{"read_time":[0E0,"ms/s"]},"sdc":{"read_time":[0E0,"ms/s"]}}})"));
 }
 
 TEST(ncpa_walk, a_failing_child_does_not_take_the_subtree_down) {

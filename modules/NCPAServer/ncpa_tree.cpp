@@ -116,12 +116,16 @@ parent_node &parent_node::add(const node_ptr &child) {
 
 json::value parent_node::walk_body(const walk_context &ctx) const {
   json::object out;
+  // Siblings (disks, volumes) have leaves of the same names, so the delta
+  // samples are kept by where in the walk a leaf is.
+  walk_context below = ctx;
+  below.accessor += "/" + name();
   for (const node_ptr &child : children_) {
     // One unreadable child must not take the whole subtree down with it: NCPA
     // substitutes an error string for that key and keeps walking, and a
     // dashboard polling /api depends on the rest still arriving.
     try {
-      out[child->name()] = child->walk_body(ctx);
+      out[child->name()] = child->walk_body(below);
     } catch (const std::exception &e) {
       out[child->name()] = json::value(std::string("Error retrieving child: ") + e.what());
     }
