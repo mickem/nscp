@@ -53,7 +53,12 @@ def module_category(name):
         if not os.path.isfile(path):
             continue
         try:
-            with open(path) as f:
+            # A module.json is UTF-8 (see module_json.py). Said explicitly:
+            # the extractor runs in the interpreter nscp embeds, which reads
+            # in the C locale's ASCII on the Linux builder, where one em dash
+            # in a description made the whole file unreadable and moved the
+            # module's page to misc/.
+            with open(path, encoding='utf-8') as f:
                 return json.load(f).get('module', {}).get('category')
         except (IOError, ValueError):
             return None

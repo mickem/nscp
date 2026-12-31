@@ -56,6 +56,9 @@ modern_filter::match_result runtime_data::process_item(filter_type &filter, tran
     } else if (type == "cached") {
       total = mem_data.cached.total;
       free_v = mem_data.cached.free;
+    } else if (type == "available") {
+      total = mem_data.available.total;
+      free_v = mem_data.available.free;
     } else if (type == "swap") {
       total = mem_data.swap.total;
       free_v = mem_data.swap.free;

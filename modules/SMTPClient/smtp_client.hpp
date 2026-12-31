@@ -25,6 +25,7 @@
 #include <str/utils.hpp>
 
 #include "default_templates.hpp"
+#include "failure_context.hpp"
 #include "html_to_text.hpp"
 #include "smtp.hpp"
 
@@ -234,9 +235,13 @@ inline std::string render_default_template(const char* text, const mustache::val
 // `heartbeat template file` and `heartbeat text template file`, and the
 // built-in heartbeat ones where they are not set. It never uses the alert
 // `subject`, `template` or `template file`, which are written for a check.
+//
+// `extra` is the context of the mail (a target's `include context`,
+// failure_context.hpp), already cut to size; null for none. It is in the
+// document for every template, and the built-in ones print it.
 inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time,
-                                   const notification::state& about = notification::state()) {
-  const mustache::value document = notification::build_document(p, con.sender_hostname, time, about);
+                                   const notification::state& about = notification::state(), const notification::context* extra = nullptr) {
+  const mustache::value document = notification::build_document(p, con.sender_hostname, time, about, extra);
 
   const std::string format = boost::algorithm::to_lower_copy(con.format);
   if (format != "html" && format != "text") throw template_exception("invalid format (expected html or text)", "format = " + con.format);
@@ -415,6 +420,26 @@ inline bool restore_for_removal(const std::string& kept, PB::Commands::QueryResp
   return true;
 }
 
+// The context for the results being submitted on this thread, or null.
+// SMTPClient::handleNotification sets it around the submission of a result
+// from the channel to a target with `include context`, which is the only way
+// one reaches submit() below: the command line, REST and `nscp smtp test`
+// come through the same call and never set it. On the thread rather than in
+// the request, because a request is what a caller writes.
+inline const notification::context*& channel_context() {
+  static thread_local const notification::context* current = nullptr;
+  return current;
+}
+struct channel_context_scope {
+  explicit channel_context_scope(const notification::context* extra) : previous_(channel_context()) { channel_context() = extra; }
+  ~channel_context_scope() { channel_context() = previous_; }
+  channel_context_scope(const channel_context_scope&) = delete;
+  channel_context_scope& operator=(const channel_context_scope&) = delete;
+
+ private:
+  const notification::context* previous_;
+};
+
 struct smtp_client_handler : client::handler_interface {
   // The agent's trusted CA bundle, resolved once from ${ca-path} at module
   // load (SMTPClient::loadModuleEx). The `ca` target setting carries the same
@@ -463,10 +488,10 @@ struct smtp_client_handler : client::handler_interface {
   }
 
   static bool send_one(const connection_data& con, const smtp::connection_config& cfg, const ::PB::Commands::QueryResponseMessage_Response& p,
-                       const notification::state& about, std::string& error) {
+                       const notification::state& about, std::string& error, const notification::context* extra = nullptr) {
     smtp::message msg;
     try {
-      msg = build_message(con, p, str::format::format_date(boost::posix_time::second_clock::local_time()), about);
+      msg = build_message(con, p, str::format::format_date(boost::posix_time::second_clock::local_time()), about, extra);
     } catch (const template_exception& e) {
       NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + " (" + e.detail() + ")");
       error = std::string("SMTP send failed: ") + e.what();
@@ -496,7 +521,11 @@ struct smtp_client_handler : client::handler_interface {
     for (const ::PB::Commands::QueryResponseMessage_Response& p : request_message.payload()) {
       const std::string source_alias = p.alias().empty() ? p.command() : p.alias();
       std::string error;
-      if (send_one(con, cfg, p, notification::state(), error))
+      // Only a result that says something is wrong: the context is of the
+      // machine at its latest failure, which an OK result is not.
+      const notification::state about;
+      const notification::context* extra = wants_context(about.kind, p.result()) ? channel_context() : nullptr;
+      if (send_one(con, cfg, p, about, error, extra))
         nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, true, "Email sent successfully");
       else
         nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false, error);
@@ -508,11 +537,12 @@ struct smtp_client_handler : client::handler_interface {
   // notification thread (SMTPClient's notifiers). False with `error` set
   // when it was not sent.
   bool send_notification(const client::destination_container& sender, const client::destination_container& target,
-                         const ::PB::Commands::QueryResponseMessage_Response& p, const notification::state& about, std::string& error) {
+                         const ::PB::Commands::QueryResponseMessage_Response& p, const notification::state& about, std::string& error,
+                         const notification::context* extra = nullptr) {
     connection_data con(target, sender);
     smtp::connection_config cfg;
     prepare(con, cfg);
-    return send_one(con, cfg, p, about, error);
+    return send_one(con, cfg, p, about, error, extra);
   }
 
   bool exec(client::destination_container, client::destination_container, const PB::Commands::ExecuteRequestMessage&,

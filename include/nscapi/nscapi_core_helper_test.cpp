@@ -3,9 +3,16 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <list>
+#include <map>
 #include <nscapi/nscapi_core_helper.hpp>
+#include <nscapi/nscapi_core_wrapper.hpp>
 #include <nscapi/protobuf/command.hpp>
+#include <nscapi/protobuf/registry.hpp>
+#include <nscapi/protobuf/storage.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Tests for the request-building helpers that nscapi::core_helper uses
@@ -424,4 +431,354 @@ TEST(core_helper_request, builder_overwrites_output_buffer) {
   auto msg = parse_request(buf);
   EXPECT_EQ("check_cpu", msg.payload(0).command());
   EXPECT_EQ(1, msg.payload_size());
+}
+
+// ===== core_helper against a scripted core =================================
+//
+// Everything above builds messages; these drive the calls themselves. The core
+// entry points are plain function pointers with no user data, so what the core
+// saw and how it answers is process-wide - each test starts from a new one.
+
+namespace {
+
+struct scripted_core {
+  bool succeed = true;  // what the entry point returns
+  std::string answer;   // the bytes it answers with
+  std::string request;  // the bytes it was given last
+  std::string target;   // exec target / submit channel
+  std::vector<std::string> log;
+};
+scripted_core *the_core = nullptr;
+
+NSCAPI::errorReturn answer_with(const char *request, const unsigned int request_len, char **response, unsigned int *response_len) {
+  the_core->request.assign(request, request_len);
+  *response = new char[the_core->answer.size() + 1];
+  std::copy(the_core->answer.begin(), the_core->answer.end(), *response);
+  *response_len = static_cast<unsigned int>(the_core->answer.size());
+  return the_core->succeed ? NSCAPI::api_return_codes::isSuccess : NSCAPI::api_return_codes::hasFailed;
+}
+NSCAPI::errorReturn answer_to_target(const char *target, const char *request, const unsigned int request_len, char **response, unsigned int *response_len) {
+  the_core->target = target;
+  return answer_with(request, request_len, response, response_len);
+}
+NSCAPI::errorReturn take_event(const char *request, const unsigned int request_len) {
+  the_core->request.assign(request, request_len);
+  return the_core->succeed ? NSCAPI::api_return_codes::isSuccess : NSCAPI::api_return_codes::hasFailed;
+}
+void take_log(const char *, const int, const char *, const int, const char *message) { the_core->log.push_back(message); }
+void free_answer(char **buffer) {
+  delete[] *buffer;
+  *buffer = nullptr;
+}
+nscapi::core_api::FUNPTR find_entry_point(const char *name) {
+  const std::string n(name);
+  if (n == "NSAPIInject" || n == "NSAPIRegistryQuery" || n == "NSAPIStorageQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&answer_with);
+  if (n == "NSAPIExecCommand" || n == "NSAPINotify") return reinterpret_cast<nscapi::core_api::FUNPTR>(&answer_to_target);
+  if (n == "NSCAPIEmitEvent") return reinterpret_cast<nscapi::core_api::FUNPTR>(&take_event);
+  if (n == "NSAPISimpleMessage") return reinterpret_cast<nscapi::core_api::FUNPTR>(&take_log);
+  if (n == "NSAPIDestroyBuffer") return reinterpret_cast<nscapi::core_api::FUNPTR>(&free_answer);
+  return nullptr;
+}
+
+class core_helper_call : public ::testing::Test {
+ protected:
+  core_helper_call() {
+    the_core = &core;
+    wrapper.load_endpoints(&find_entry_point);
+  }
+  ~core_helper_call() override { the_core = nullptr; }
+
+  template <class Message>
+  Message sent() const {
+    Message m;
+    EXPECT_TRUE(m.ParseFromString(core.request));
+    return m;
+  }
+  bool logged(const std::string &needle) const {
+    return std::any_of(core.log.begin(), core.log.end(), [&](const std::string &line) { return line.find(needle) != std::string::npos; });
+  }
+  // The core answers a query with this status, text and perfdata.
+  void answer_query(PB::Common::ResultCode code, const std::string &text) {
+    PB::Commands::QueryResponseMessage m;
+    auto *payload = m.add_payload();
+    payload->set_result(code);
+    payload->add_lines()->set_message(text);
+    core.answer = m.SerializeAsString();
+  }
+  template <class Message>
+  void answer_result(bool ok, const std::string &text = "") {
+    Message m;
+    auto *result = m.add_payload()->mutable_result();
+    result->set_code(ok ? PB::Common::Result::STATUS_OK : PB::Common::Result::STATUS_ERROR);
+    result->set_message(text);
+    core.answer = m.SerializeAsString();
+  }
+
+  scripted_core core;
+  nscapi::core_wrapper wrapper;
+  nscapi::core_helper helper{&wrapper, 42};
+  std::string msg, perf;
+};
+
+const std::size_t no_limit = static_cast<std::size_t>(-1);
+const std::list<std::string> two_arguments = {"warn=load>80", "crit=load>90"};
+
+typedef PB::Registry::RegistryRequestMessage registry_request;
+typedef PB::Registry::RegistryResponseMessage registry_response;
+typedef PB::Storage::StorageResponseMessage storage_response;
+
+}  // namespace
+
+TEST_F(core_helper_call, simple_query_returns_the_status_and_text) {
+  answer_query(PB::Common::ResultCode::WARNING, "load is high");
+  EXPECT_EQ(NSCAPI::query_return_codes::returnWARN, helper.simple_query("check_cpu", two_arguments, msg, perf, no_limit));
+  EXPECT_EQ("load is high", msg);
+  EXPECT_EQ("42", parse_meta(core.request).caller_plugin_id);
+  EXPECT_EQ(2, parse_request(core.request).payload(0).arguments_size());
+}
+
+TEST_F(core_helper_call, a_query_the_core_does_not_answer_is_unknown) {
+  // Never OK: this is what a command that does not exist looks like.
+  core.succeed = false;
+  EXPECT_EQ(NSCAPI::query_return_codes::returnUNKNOWN, helper.simple_query("nope", two_arguments, msg, perf, no_limit));
+  EXPECT_EQ(NSCAPI::query_return_codes::returnUNKNOWN, helper.simple_query_as("operator", "nope", two_arguments, msg, perf, no_limit));
+  EXPECT_EQ(NSCAPI::query_return_codes::returnUNKNOWN, helper.simple_query_on_behalf_of("7", "operator", "nope", two_arguments, msg, perf, no_limit));
+  EXPECT_EQ(NSCAPI::query_return_codes::returnUNKNOWN, helper.simple_query_from_nrpe("nope", "a!b", msg, perf, no_limit));
+  std::string raw;
+  EXPECT_FALSE(helper.simple_query("nope", two_arguments, raw));
+  EXPECT_FALSE(helper.simple_query("nope", std::vector<std::string>{"a"}, raw));
+  EXPECT_FALSE(helper.simple_query_as("operator", "nope", two_arguments, raw));
+  EXPECT_FALSE(helper.simple_query_on_behalf_of("7", "operator", "nope", two_arguments, raw));
+}
+
+TEST_F(core_helper_call, simple_query_as_names_the_principal) {
+  answer_query(PB::Common::ResultCode::CRITICAL, "down");
+  EXPECT_EQ(NSCAPI::query_return_codes::returnCRIT, helper.simple_query_as("operator", "check_cpu", two_arguments, msg, perf, no_limit));
+  EXPECT_EQ("down", msg);
+  const ParsedMeta m = parse_meta(core.request);
+  EXPECT_EQ("42", m.caller_plugin_id) << "a principal does not replace the module's own identity";
+  EXPECT_EQ("operator", m.principal);
+}
+
+TEST_F(core_helper_call, on_behalf_of_forwards_the_upstream_identity) {
+  answer_query(PB::Common::ResultCode::OK, "fine");
+  EXPECT_EQ(NSCAPI::query_return_codes::returnOK, helper.simple_query_on_behalf_of("7", "operator", "check_cpu", two_arguments, msg, perf, no_limit));
+  EXPECT_EQ("7", parse_meta(core.request).caller_plugin_id);
+  EXPECT_EQ("operator", parse_meta(core.request).principal);
+}
+
+TEST_F(core_helper_call, on_behalf_of_nobody_falls_back_to_the_module_itself) {
+  // An unidentified upstream must not become an unidentified request: the
+  // policy would then have no module to decide on.
+  answer_query(PB::Common::ResultCode::OK, "fine");
+  std::string raw;
+  EXPECT_TRUE(helper.simple_query_on_behalf_of("", "", "check_cpu", two_arguments, raw));
+  EXPECT_EQ("42", parse_meta(core.request).caller_plugin_id);
+  helper.simple_query_on_behalf_of("", "operator", "check_cpu", two_arguments, msg, perf, no_limit);
+  EXPECT_EQ("42", parse_meta(core.request).caller_plugin_id);
+  EXPECT_EQ("operator", parse_meta(core.request).principal);
+}
+
+TEST_F(core_helper_call, nrpe_payloads_are_split_the_same_with_and_without_a_principal) {
+  answer_query(PB::Common::ResultCode::OK, "fine");
+  for (const bool with_principal : {false, true}) {
+    if (with_principal)
+      helper.simple_query_from_nrpe_as("CN=monitor", "check_cpu", "warn=80!crit=90", msg, perf, no_limit);
+    else
+      helper.simple_query_from_nrpe("check_cpu", "warn=80!crit=90", msg, perf, no_limit);
+    const auto request = parse_request(core.request);
+    ASSERT_EQ(2, request.payload(0).arguments_size());
+    EXPECT_EQ("warn=80", request.payload(0).arguments(0));
+    EXPECT_EQ("crit=90", request.payload(0).arguments(1));
+    EXPECT_EQ(with_principal ? "CN=monitor" : "", parse_meta(core.request).principal);
+  }
+}
+
+TEST_F(core_helper_call, exec_returns_every_payload_and_the_worst_status) {
+  PB::Commands::ExecuteResponseMessage answer;
+  for (const auto &p : {std::make_pair(PB::Common::ResultCode::OK, "one"), std::make_pair(PB::Common::ResultCode::CRITICAL, "two")}) {
+    auto *payload = answer.add_payload();
+    payload->set_result(p.first);
+    payload->set_message(p.second);
+  }
+  core.answer = answer.SerializeAsString();
+  std::list<std::string> result;
+  EXPECT_EQ(NSCAPI::query_return_codes::returnCRIT, helper.exec_simple_command("web", "password", two_arguments, result));
+  EXPECT_EQ(std::list<std::string>({"one", "two"}), result);
+  EXPECT_EQ("web", core.target);
+}
+
+TEST_F(core_helper_call, loading_a_module_reports_whether_the_core_did) {
+  answer_result<registry_response>(true);
+  EXPECT_TRUE(helper.load_module("CheckSystem", "sys"));
+  const auto control = sent<registry_request>().payload(0).control();
+  EXPECT_EQ(PB::Registry::Command::LOAD, control.command());
+  EXPECT_EQ("CheckSystem", control.name());
+  EXPECT_EQ("sys", control.alias());
+
+  answer_result<registry_response>(false, "no such file");
+  EXPECT_FALSE(helper.load_module("Missing"));
+  EXPECT_TRUE(logged("Failed to load Missing: no such file"));
+
+  core.answer.clear();
+  EXPECT_FALSE(helper.load_module("Silent")) << "no answer is not a loaded module";
+}
+
+TEST_F(core_helper_call, unloading_a_module_reports_whether_the_core_did) {
+  answer_result<registry_response>(true);
+  EXPECT_TRUE(helper.unload_module("CheckSystem"));
+  EXPECT_EQ(PB::Registry::Command::UNLOAD, sent<registry_request>().payload(0).control().command());
+  answer_result<registry_response>(false, "not loaded");
+  EXPECT_FALSE(helper.unload_module("Missing"));
+  EXPECT_TRUE(logged("Failed to unload Missing: not loaded"));
+  core.answer.clear();
+  EXPECT_FALSE(helper.unload_module("Silent"));
+}
+
+TEST_F(core_helper_call, registrations_carry_their_type_and_the_module) {
+  answer_result<registry_response>(true);
+  const auto last = [this] { return sent<registry_request>().payload(0).registration(); };
+
+  helper.register_command("check_x", "Check x", {"x", "check-x"});
+  EXPECT_EQ(PB::Registry::ItemType::QUERY, last().type());
+  EXPECT_EQ("check_x", last().name());
+  EXPECT_EQ("Check x", last().info().description());
+  EXPECT_EQ(42, last().plugin_id());
+  EXPECT_EQ(2, last().alias_size());
+  EXPECT_FALSE(last().unregister());
+
+  helper.register_exec_command("add-user", "Add a web user");
+  EXPECT_EQ(PB::Registry::ItemType::EXEC, last().type());
+  EXPECT_EQ("add-user", last().name());
+  EXPECT_EQ("Add a web user", last().info().description());
+  EXPECT_EQ(42, last().plugin_id());
+
+  helper.register_alias("alias_x", "An alias", {"ax"});
+  EXPECT_EQ(PB::Registry::ItemType::QUERY_ALIAS, last().type());
+  EXPECT_EQ(1, last().alias_size());
+
+  helper.register_channel("NSCA");
+  EXPECT_EQ(PB::Registry::ItemType::HANDLER, last().type());
+  helper.register_event("eventlog");
+  EXPECT_EQ(PB::Registry::ItemType::EVENT, last().type());
+
+  helper.unregister_command("check_x");
+  EXPECT_EQ(PB::Registry::ItemType::QUERY, last().type());
+  EXPECT_TRUE(last().unregister());
+  helper.unregister_alias("alias_x");
+  EXPECT_EQ(PB::Registry::ItemType::QUERY_ALIAS, last().type());
+  EXPECT_TRUE(last().unregister());
+  helper.unregister_channel("NSCA");
+  EXPECT_EQ(PB::Registry::ItemType::HANDLER, last().type());
+  EXPECT_TRUE(last().unregister());
+  EXPECT_TRUE(core.log.empty());
+}
+
+TEST_F(core_helper_call, a_refused_registration_is_logged_with_its_name) {
+  // The calls return nothing, so the log line is all that says a command is
+  // not going to be there.
+  answer_result<registry_response>(false, "already taken");
+  helper.register_command("command", "");
+  helper.register_exec_command("verb", "");
+  helper.register_alias("alias", "");
+  helper.register_channel("channel");
+  helper.register_event("event");
+  for (const char *name : {"command", "verb", "alias", "channel", "event"}) {
+    EXPECT_TRUE(logged(std::string("Failed to register ") + name + ": already taken")) << name;
+  }
+  helper.unregister_command("command");
+  helper.unregister_alias("alias");
+  helper.unregister_channel("channel");
+  for (const char *name : {"command", "alias", "channel"}) {
+    EXPECT_TRUE(logged(std::string("Failed to unregister ") + name + ": already taken")) << name;
+  }
+}
+
+TEST_F(core_helper_call, reading_storage_tells_empty_from_unreadable) {
+  nscapi::core_helper::storage_map entries;
+
+  storage_response empty;
+  empty.add_payload()->mutable_result()->set_code(PB::Common::Result::STATUS_OK);
+  core.answer = empty.SerializeAsString();
+  EXPECT_TRUE(helper.read_storage("ctx", entries));
+  EXPECT_TRUE(entries.empty());
+  EXPECT_TRUE(core.log.empty());
+
+  core.answer.clear();
+  EXPECT_FALSE(helper.read_storage("ctx", entries));
+  EXPECT_TRUE(logged("Failed to read stored data ctx: the core did not answer the request"));
+
+  answer_result<storage_response>(false, "disk full");
+  EXPECT_FALSE(helper.read_storage("ctx", entries));
+  EXPECT_TRUE(logged("Failed to read stored data ctx: disk full"));
+
+  core.succeed = false;
+  EXPECT_FALSE(helper.read_storage("ctx", entries));
+  EXPECT_TRUE(logged("Failed to read stored data ctx: the core refused the request"));
+}
+
+TEST_F(core_helper_call, reading_one_key_ignores_the_rest_of_the_context) {
+  // A core older than per-key reads answers with the whole context.
+  storage_response answer;
+  auto *payload = answer.add_payload();
+  payload->mutable_result()->set_code(PB::Common::Result::STATUS_OK);
+  for (const char *key : {"wanted", "other"}) {
+    auto *entry = payload->mutable_get()->add_entry();
+    entry->set_key(key);
+    entry->set_value(std::string("value of ") + key);
+  }
+  core.answer = answer.SerializeAsString();
+  nscapi::core_helper::storage_map entries;
+  EXPECT_TRUE(helper.read_storage("ctx", entries, false, "wanted"));
+  EXPECT_EQ(nscapi::core_helper::storage_map({{"wanted", "value of wanted"}}), entries);
+  EXPECT_EQ(2u, helper.get_storage_strings("ctx").size());
+}
+
+TEST_F(core_helper_call, storing_is_only_true_when_the_core_said_so) {
+  typedef nscapi::core_helper::storage_lifetime lifetime;
+  const auto put = [this](lifetime l = lifetime::persistent()) { return helper.put_storage("ctx", "key", "value", true, false, true, l); };
+  const auto entry = [this] { return sent<PB::Storage::StorageRequestMessage>().payload(0).put().entry(); };
+
+  answer_result<storage_response>(true);
+  EXPECT_TRUE(put());
+  EXPECT_NE(PB::Storage::Storage::Entry::TRANSIENT, entry().lifetime());
+  EXPECT_TRUE(entry().private_data());
+
+  EXPECT_TRUE(put(lifetime::transient(60)));
+  EXPECT_EQ(PB::Storage::Storage::Entry::TRANSIENT, entry().lifetime());
+  EXPECT_EQ(60, entry().ttl_seconds());
+  EXPECT_TRUE(put(lifetime::transient(-5)));
+  EXPECT_EQ(0, entry().ttl_seconds()) << "a negative lifetime means the core's default";
+
+  answer_result<storage_response>(false, "disk full");
+  EXPECT_FALSE(put());
+  EXPECT_TRUE(logged("Failed to store data ctx: disk full"));
+  core.answer.clear();
+  EXPECT_FALSE(put());
+  EXPECT_TRUE(logged("Failed to store data ctx: the core did not answer the request"));
+  core.succeed = false;
+  EXPECT_FALSE(put());
+  EXPECT_TRUE(logged("Failed to store data ctx: the core refused the request"));
+}
+
+TEST_F(core_helper_call, a_submission_or_event_the_core_refuses_is_reported) {
+  core.succeed = false;
+  std::string response, error;
+  EXPECT_FALSE(helper.submit_simple_message("NSCA", "me", "them", "cpu", NSCAPI::query_return_codes::returnOK, "fine", "", response));
+  EXPECT_EQ("Failed to submit message: NSCA", response);
+  EXPECT_FALSE(helper.emit_event("CheckEventLog", "login", std::map<std::string, std::string>{{"user", "x"}}, error));
+  EXPECT_EQ("Failed to emit event: login", error);
+  error.clear();
+  EXPECT_FALSE(helper.emit_event("CheckEventLog", "logout", std::list<std::map<std::string, std::string>>{{{"user", "x"}}}, error));
+  EXPECT_EQ("Failed to emit event: logout", error);
+}
+
+TEST_F(core_helper_call, an_event_carries_one_payload_per_record) {
+  std::string error;
+  EXPECT_TRUE(helper.emit_event("CheckEventLog", "login", std::list<std::map<std::string, std::string>>{{{"user", "x"}}, {{"user", "y"}, {"id", "1"}}}, error));
+  const auto message = sent<PB::Commands::EventMessage>();
+  ASSERT_EQ(2, message.payload_size());
+  EXPECT_EQ("CheckEventLog:login", message.payload(0).event());
+  EXPECT_EQ(1, message.payload(0).data_size());
+  EXPECT_EQ(2, message.payload(1).data_size());
 }

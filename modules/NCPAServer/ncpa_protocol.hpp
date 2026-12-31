@@ -144,7 +144,14 @@ std::string list_body(const std::string &node, const std::vector<std::string> &n
 // What NCPA answers for a path that names nothing. In list mode it is an error
 // object carrying the path, code 100 and which kind of node was missing; in
 // check mode it is an UNKNOWN result.
-std::string missing_node_body(const std::string &full_path, const std::string &node_type, const std::string &name);
-std::string missing_node_check_body(const std::string &node_type, const std::string &name);
+// `hint` is added to the message, as NCPA 3.5 adds its "You may be trying to
+// access ..." (missing_node_hint).
+std::string missing_node_body(const std::string &full_path, const std::string &node_type, const std::string &name, const std::string &hint = std::string());
+std::string missing_node_check_body(const std::string &node_type, const std::string &name, const std::string &hint = std::string());
+
+// NCPA 3.5's hint for a missing node: the last of the names it passed on the
+// way (ncpa::resolve's `seen`) that holds the failed name or is held by it,
+// as "You may be trying to access the '<name>' node."; empty for none.
+std::string missing_node_hint(const std::string &failed, const std::vector<std::string> &seen);
 
 }  // namespace ncpa

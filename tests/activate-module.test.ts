@@ -9,9 +9,8 @@
  * section. No server/port/docker needed.
  *
  * The modules used (CheckHelpers, CheckNet, CheckNSCP) are built on every
- * platform, macOS included, so the suite runs everywhere. CheckSystem and
- * CheckDisk were used before; they are not in the macOS build yet, and the
- * command refuses a module it cannot load.
+ * platform, macOS included, so the suite runs everywhere; the command refuses
+ * a module it cannot load.
  */
 import * as fs from "fs";
 import { NscpInstance } from "@fixtures/index";

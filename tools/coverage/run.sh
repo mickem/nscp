@@ -279,11 +279,14 @@ if [ "$run_integration" = 1 ]; then
     # NSCP_SKIP_DOCKER=1 by default: the container-backed suites (mysql,
     # docker, ...) need a working docker daemon. Set NSCP_SKIP_DOCKER= to
     # include them.
+    #
+    # No --runInBand: jest.config.js runs one file at a time anyway, and recycles
+    # its worker so a run of the whole suite stays inside Node's heap limit.
     (
         cd tests
         NSCP_SKIP_DOCKER="${NSCP_SKIP_DOCKER-1}" \
         NSCP_BIN="$BUILD_ABS/nscp" \
-            npx jest --runInBand ${JEST_ARGS:-}
+            npx jest ${JEST_ARGS:-}
     ) || { test_status=1; echo "!!! integration tests failed - collecting coverage anyway"; }
     echo "==> Collecting integration coverage"
     gcovr "${gcovr_common[@]}" --json "$ROOT/$OUT_DIR/integration.json"

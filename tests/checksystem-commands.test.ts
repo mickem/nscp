@@ -30,6 +30,7 @@ import {
   onDarwin,
   describeOnWindows,
   describeWithModules,
+  itOnElevatedWindows,
 } from "@fixtures/index";
 import * as fs from "fs";
 import * as os from "os";
@@ -358,6 +359,39 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(m![1]).toBe(m![2]);
   });
 
+  it("check_process memory_pct is rss over the installed memory", async () => {
+    const q = await executeQuery(key, "check_process", {
+      process: SELF_EXE,
+      warning: "memory_pct > 100",
+      critical: "memory_pct < 0",
+      "byte-unit": "B",
+      decimals: "0",
+      "top-syntax": "${list}",
+      "detail-syntax": "mem=${memory_pct} rss=${rss} cpu=[${cpu_pct}]",
+    });
+    expect(q.result).toBe(OK);
+    const m = /mem=(\d+\.\d\d) rss=(\d+)B cpu=\[(\S+)\]/.exec(messageOf(q));
+    expect(m).not.toBeNull();
+    // Two decimals, so within a hundredth of a percent of what this machine has.
+    expect(Math.abs(Number(m![1]) - (100 * Number(m![2])) / os.totalmem())).toBeLessThan(0.02);
+    // Not measured without delta=true: unknown, not 0.
+    expect(m![3]).toBe("unknown");
+  });
+
+  it("check_process delta=true measures cpu_pct and keeps every process (Unix)", async () => {
+    if (onWindows) return; // Needs `process cpu = true` there, which this suite leaves off.
+    const q = await executeQuery(key, "check_process", {
+      process: SELF_EXE,
+      delta: "true",
+      warning: "cpu_pct > 100",
+      critical: "count < 1",
+      "top-syntax": "${list}",
+      "detail-syntax": "cpu=${cpu_pct}",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/cpu=\d+\.\d\d/);
+  });
+
   it("check_process accepts 'running' as a synonym for 'started'", async () => {
     const q = await executeQuery(key, "check_process", {
       process: SELF_EXE,
@@ -388,10 +422,65 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(msg).toMatch(/uid=\[S-\d[-\d]+\]/); // a SID string
   });
 
-  it("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
+  it("check_process names the processes that have no image file (Windows)", async () => {
     if (!onWindows) return;
+    // System (pid 4) has no path to read, whatever the agent's rights; it is
+    // named from the process snapshot, and so is found by its name.
+    const q = await executeQuery(key, "check_process", {
+      process: "System",
+      filter: "none",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${exe}:${pid}",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toBe("System:4");
+  });
+
+  it("check_process lists the System Idle Process only with scan-idle (Windows)", async () => {
+    if (!onWindows) return;
+    const list = async (extra: Record<string, string>) =>
+      messageOf(
+        await executeQuery(key, "check_process", {
+          filter: "pid = 0",
+          "top-syntax": "${list}",
+          "detail-syntax": "${exe}:${pid}:${state}",
+          "empty-state": "ok",
+          ...extra,
+        }),
+      );
+    expect(await list({})).not.toContain("System Idle Process");
+    expect(await list({ "scan-idle": "true" })).toBe("System Idle Process:0:started");
+  });
+
+  it("check_process total=true keeps its counters with scan-idle (Windows)", async () => {
+    if (!onWindows) return;
+    // The idle row has no counters to read. Summed into the total it would
+    // turn the total's own counters to "unknown" as well.
+    const total = async (extra: Record<string, string>) => {
+      const q = await executeQuery(key, "check_process", {
+        filter: `pid = 0 or exe = '${SELF_EXE}'`,
+        total: "true",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "${exe}=${handles}",
+        ...extra,
+      });
+      return messageOf(q)
+        .split(", ")
+        .find((row) => row.startsWith("total="));
+    };
+    expect(await total({})).toMatch(/^total=\d+$/);
+    expect(await total({ "scan-idle": "true" })).toMatch(/^total=\d+$/);
+  });
+
+  itOnElevatedWindows()("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
     // csrss.exe is a protected process: even an elevated agent can only open
-    // it with PROCESS_QUERY_LIMITED_INFORMATION. It must still be listed as
+    // it with PROCESS_QUERY_LIMITED_INFORMATION, and an unelevated one cannot
+    // open it at all - it is not listed, so these cases need elevation. Elevated,
+    // it must still be listed as
     // started, and the counters that right allows must be real readings: the
     // creation time (what delta=true matches the collector's CPU% on) used to
     // be 0 here, and time/handles a 0 that looked like a measurement.
@@ -406,8 +495,7 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(msg).not.toMatch(/created=0(\s|,|$)/);
   });
 
-  it("check_process reports unread counters as unknown, not 0 (Windows)", async () => {
-    if (!onWindows) return;
+  itOnElevatedWindows()("check_process reports unread counters as unknown, not 0 (Windows)", async () => {
     // scan-info=false reads no counters at all, so this pins the contract
     // deterministically: every counter keyword renders unknown, the thresholds
     // on them do not fire (creation used to read as 1970, which tripped
@@ -2017,8 +2105,25 @@ describeOnWindows("CheckSystem check_process delta with the CPU collector (Windo
     expect(msg).toMatch(/user=\d+ kernel=\d+/);
   });
 
-  it("reports a CPU value for a protected process (csrss.exe)", async () => {
-    if (!onWindows) return;
+  it("measures cpu_pct once the collector has sampled the process", async () => {
+    // Unknown until then, never a 0 that nothing measured.
+    const q = await pollQuery(
+      key,
+      "check_process",
+      {
+        process: SELF_EXE,
+        delta: "true",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "cpu=[${cpu_pct}]",
+      },
+      (r) => /^cpu=\[\d+\.\d\d\]/.test(messageOf(r)),
+    );
+    expect(messageOf(q)).toMatch(/^cpu=\[\d+\.\d\d\]/);
+  });
+
+  itOnElevatedWindows()("reports a CPU value for a protected process (csrss.exe)", async () => {
     // The collector's CPU% is matched to a process by PID and creation time.
     // A protected process used to have no creation time (it can only be opened
     // with the limited right), so it never matched and read 0% forever.

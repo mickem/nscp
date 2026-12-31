@@ -1081,5 +1081,6 @@ common:
 module: NRPEClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

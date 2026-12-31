@@ -456,5 +456,6 @@ common:
 module: GearmanClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

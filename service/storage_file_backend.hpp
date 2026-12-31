@@ -7,11 +7,13 @@
 #include <boost/thread/shared_mutex.hpp>
 #include <functional>
 #include <map>
+#include <memory>
 #include <nsclient/logger/logger.hpp>
 #include <string>
 #include <tuple>
 
 #include "path_manager.hpp"
+#include "storage_admin.hpp"
 #include "storage_backend.hpp"
 
 namespace nsclient {
@@ -28,7 +30,12 @@ namespace core {
 // It has no notion of an entry's age: a TRANSIENT put is kept like any other,
 // nothing expires, and the metadata fields of what it returns are 0 (see
 // storage_backend). They are not written to the file either.
-class storage_file_backend : public storage_backend {
+//
+// As what `nscp storage` works on (storage_admin) it reads the file, changes
+// it in memory and writes it back whole. A running agent holds its own copy
+// and writes that over the file at shutdown, so a change made while it runs
+// is lost then: the CLI says so. Owners are known by one name only.
+class storage_file_backend : public storage_backend, public storage_admin {
  public:
   // The layout save() writes. Version 1 (and 0, a missing file) predates
   // per-module owners.
@@ -50,6 +57,8 @@ class storage_file_backend : public storage_backend {
   logging::logger_instance logger_;
   std::string file_;
   std::string tmp_file_;
+  // See standalone().
+  bool standalone_;
   storage_type storage_;
   bool has_changed_;
   boost::shared_mutex m_mutexRW;
@@ -59,12 +68,19 @@ class storage_file_backend : public storage_backend {
   // A plugin can ask for a save at any time (the put `flush` flag), so that
   // is reachable rather than theoretical.
   boost::mutex save_mutex_;
+  // storage_admin: whether the file was read, and how that went.
+  bool admin_loaded_;
+  int admin_read_;
 
  public:
   // `file` and `tmp_file` are path expressions (${data-path}/...), expanded
   // each time they are used so a changed data path is followed.
   storage_file_backend(path_instance path, logging::logger_instance logger, std::string file = "${data-path}/nsclient.db",
                        std::string tmp_file = "${data-path}/nsclient.tmp");
+  // A file somebody named (`nscp storage --database`): `file` is the file
+  // itself, not an expression, and not the agent's, so it is not handed to
+  // the service's account.
+  static std::unique_ptr<storage_file_backend> standalone(path_instance path, logging::logger_instance logger, std::string file);
 
   // How reading the file went. `incomplete` is a file that is there but could
   // not be opened, has no readable header, or ended (or failed) before the
@@ -91,9 +107,31 @@ class storage_file_backend : public storage_backend {
   void for_each(const std::function<void(const std::string &owner, const PB::Storage::Storage_Entry &entry)> &fn);
   std::string get_filename() const;
 
+  // storage_admin (`nscp storage`).
+  std::string kind() const override { return "file"; }
+  std::string location() const override { return get_filename(); }
+  bool records_metadata() const override { return false; }
+  bool writes_through() const override { return false; }
+  bool owners_by_name() const override { return true; }
+  storage_admin_result admin_list(const storage_selection &selection, bool include_expired, record_list &records) override;
+  storage_admin_result admin_delete(const storage_selection &selection, bool dry_run, storage_change_report &report) override;
+  storage_admin_result admin_move(const storage_move &request, bool dry_run, storage_change_report &report) override;
+  storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool create, bool dry_run,
+                                    storage_change_report &report) override;
+  storage_admin_result admin_prune(bool dry_run, storage_change_report &report) override;
+
  private:
   logging::logger_instance get_logger() const { return logger_; }
   std::string get_tmp_name() const;
+  // Reads the file the first time. `write`: a file that could not be read
+  // to the end is refused, since writing it back would lose the rest. No file
+  // answers nothing_stored, unless `create`.
+  storage_admin_result admin_load(bool write, bool create = false);
+  // Hands what a root run wrote to the owner of the folder it is in (the
+  // service's account): it is readable by its owner only. "" or what went wrong.
+  std::string hand_to_directory_owner(const std::string &file) const;
+  // Writes what is held back to the file, as the service account's.
+  storage_admin_result admin_save(storage_type updated);
 };
 
 }  // namespace core

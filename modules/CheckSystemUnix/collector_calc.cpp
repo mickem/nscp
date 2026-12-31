@@ -124,6 +124,8 @@ memory_info to_memory_info(const collector_source::memory_sample &sample) {
   result.physical.free = sample.physical_free;
   result.cached.total = sample.physical_total;
   result.cached.free = std::min(sample.cached_free, sample.physical_total);
+  result.available.total = sample.physical_total;
+  result.available.free = std::min(sample.available_free, sample.physical_total);
   result.swap.total = sample.swap_total;
   result.swap.free = sample.swap_free;
   return result;

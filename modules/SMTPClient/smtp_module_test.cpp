@@ -14,15 +14,19 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <boost/asio.hpp>
 #include <chrono>
 #include <condition_variable>
+#include <ctime>
 #include <map>
 #include <mutex>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/failures.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "SMTPClient.h"
 
@@ -527,4 +531,527 @@ TEST_F(SmtpModuleChannel, AHeartbeatThatIsNotATimeIsAnError) {
   PB::Metrics::MetricsMessage::Response metrics;
   module_.fetchMetrics(&metrics);
   EXPECT_EQ(metrics.bundles_size(), 0) << "no heartbeat, and no result yet";
+}
+
+// ============================================================================
+// include context: the machine's diagnostics in the mail
+// ============================================================================
+
+namespace {
+
+// A mail server that takes every mail it is given and keeps what was sent as
+// DATA, so a test can read the mail the module built. Plain SMTP, one
+// connection at a time, on a loopback port of its own.
+class mail_sink {
+ public:
+  mail_sink() : acceptor_(io_, boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0)) {
+    port_ = acceptor_.local_endpoint().port();
+    thread_ = std::thread([this] { serve(); });
+  }
+  ~mail_sink() {
+    stopping_ = true;
+    // accept() is woken by a connection of our own.
+    try {
+      boost::asio::io_context io;
+      boost::asio::ip::tcp::socket wake(io);
+      wake.connect(boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), port_));
+    } catch (...) {
+    }
+    if (thread_.joinable()) thread_.join();
+  }
+
+  std::string address() const { return "127.0.0.1:" + std::to_string(port_); }
+
+  // The mails taken so far, once there are `count` of them or `wait` is up:
+  // headers and body as they were sent, the quoted-printable undone.
+  std::vector<std::string> mails(const std::size_t count, const std::chrono::milliseconds wait = std::chrono::seconds(10)) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    cv_.wait_for(lock, wait, [this, count] { return mails_.size() >= count; });
+    return mails_;
+  }
+  // The mails there are after `wait`, for a test that expects no more.
+  std::vector<std::string> mails_after(const std::chrono::milliseconds wait) {
+    std::this_thread::sleep_for(wait);
+    std::lock_guard<std::mutex> lock(mutex_);
+    return mails_;
+  }
+
+ private:
+  static std::string decode(const std::string &data) {
+    std::string out;
+    for (std::size_t i = 0; i < data.size(); ++i) {
+      if (data[i] == '=' && i + 2 < data.size() && data[i + 1] == '\r' && data[i + 2] == '\n') {
+        i += 2;
+      } else if (data[i] == '=' && i + 2 < data.size() && std::isxdigit(static_cast<unsigned char>(data[i + 1])) &&
+                 std::isxdigit(static_cast<unsigned char>(data[i + 2]))) {
+        out += static_cast<char>(std::stoi(data.substr(i + 1, 2), nullptr, 16));
+        i += 2;
+      } else if (data[i] != '\r') {
+        out += data[i];
+      }
+    }
+    return out;
+  }
+
+  void serve() {
+    namespace asio = boost::asio;
+    while (!stopping_) {
+      boost::system::error_code ec;
+      asio::ip::tcp::socket sock(io_);
+      acceptor_.accept(sock, ec);
+      if (ec || stopping_) return;
+      asio::streambuf buf;
+      const auto say = [&](const std::string &line) { asio::write(sock, asio::buffer(line + "\r\n"), ec); };
+      const auto read_until = [&](const std::string &end) {
+        const std::size_t n = asio::read_until(sock, buf, end, ec);
+        if (ec) return std::string();
+        const std::string text(asio::buffers_begin(buf.data()), asio::buffers_begin(buf.data()) + static_cast<std::ptrdiff_t>(n));
+        buf.consume(n);
+        return text;
+      };
+      say("220 sink ESMTP");
+      while (!ec) {
+        const std::string command = read_until("\r\n");
+        if (ec) break;
+        if (command.compare(0, 4, "DATA") == 0) {
+          say("354 go ahead");
+          const std::string data = read_until("\r\n.\r\n");
+          if (ec) break;
+          {
+            std::lock_guard<std::mutex> lock(mutex_);
+            mails_.push_back(decode(data));
+          }
+          cv_.notify_all();
+          say("250 taken");
+        } else if (command.compare(0, 4, "QUIT") == 0) {
+          say("221 bye");
+          break;
+        } else {
+          say("250 ok");
+        }
+      }
+    }
+  }
+
+  boost::asio::io_context io_;
+  boost::asio::ip::tcp::acceptor acceptor_;
+  unsigned short port_ = 0;
+  std::atomic<bool> stopping_{false};
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::vector<std::string> mails_;
+  std::thread thread_;
+};
+
+// The core's failed-check log, as far as SMTPClient reads it: one entry, the
+// newest, recorded with a diagnostics snapshot of one table.
+class failed_checks {
+ public:
+  // When the newest check failed, relative to now.
+  long long seconds_ago = 1;
+  PB::Failures::DiagnosticsContext::State state = PB::Failures::DiagnosticsContext::CAPTURED;
+
+  void install() {
+    nscapi::test_helpers::stub_core::instance().set_failures_handler([this](const std::string &request, std::string &response) {
+      PB::Failures::FailuresRequestMessage asked;
+      if (!asked.ParseFromString(request) || asked.payload_size() != 1) return false;
+      const PB::Failures::FailuresRequestMessage::Request &r = asked.payload(0);
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        calls_.push_back(r.index() != 0 ? "entry " + std::to_string(r.index()) + (r.include_context() ? " with context" : "")
+                                        : "list since " + std::to_string(r.since()) + " limit " + std::to_string(r.limit()));
+      }
+      PB::Failures::FailuresResponseMessage message;
+      PB::Failures::FailuresResponseMessage::Response *payload = message.add_payload();
+      payload->set_enabled(true);
+      payload->set_capture_diagnostics(state != PB::Failures::DiagnosticsContext::DISABLED);
+      PB::Failures::FailedCheck *entry = payload->add_entries();
+      entry->set_index(41);
+      entry->set_timestamp(static_cast<std::int64_t>(std::time(nullptr)) - seconds_ago);
+      entry->mutable_response()->set_command("check_cpu");
+      PB::Failures::DiagnosticsContext *diagnostics = entry->mutable_diagnostics();
+      diagnostics->set_state(state);
+      if (state == PB::Failures::DiagnosticsContext::CAPTURED) {
+        diagnostics->set_snapshot_id(3);
+        diagnostics->set_captured_at(entry->timestamp());
+        if (r.include_context()) {
+          PB::Diagnostics::Section *top = diagnostics->mutable_snapshot()->add_sections();
+          top->set_name("processes.top_cpu");
+          top->set_description("Processes using the most CPU");
+          top->add_columns()->set_name("name");
+          PB::Diagnostics::Column *cpu = top->add_columns();
+          cpu->set_name("cpu");
+          cpu->set_type(PB::Diagnostics::Column::FLOAT);
+          cpu->set_unit("percent");
+          PB::Diagnostics::Row *row = top->add_rows();
+          row->add_cells()->set_s("acme-indexer <b>");
+          row->add_cells()->set_f(87.5);
+        }
+      }
+      response = message.SerializeAsString();
+      return true;
+    });
+  }
+  std::vector<std::string> calls() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return calls_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::vector<std::string> calls_;
+};
+
+bool has(const std::string &mail, const std::string &needle) { return mail.find(needle) != std::string::npos; }
+
+class SmtpModuleContext : public SmtpModule {
+ protected:
+  void SetUp() override {
+    SmtpModule::SetUp();
+    core().set_setting("address", sink_.address());
+    core().set_setting("security", "none");
+    core().set_setting("timeout", "5");
+    // OpenSSL's own paths: the stub core has no ${ca-path} to expand.
+    core().set_setting("ca", "none");
+    core().set_setting("include context", "diagnostics");
+    failures_.install();
+  }
+  void TearDown() override {
+    module_.unloadModule();
+    SmtpModule::TearDown();
+  }
+  PB::Commands::SubmitResponseMessage submit(const std::string &alias, const PB::Common::ResultCode code = PB::Common::ResultCode::CRITICAL) {
+    PB::Commands::SubmitResponseMessage response;
+    module_.handleNotification("SMTP", channel_result(alias, code), &response);
+    return response;
+  }
+  // What a mail with the context in it holds, in both of its parts.
+  static void expect_context(const std::string &mail) {
+    EXPECT_TRUE(has(mail, "Diagnostics of the agent's machine, taken ")) << mail;
+    EXPECT_TRUE(has(mail, "Processes using the most CPU\n  name              cpu (percent)\n  acme-indexer <b>  87.5\n")) << mail;
+    EXPECT_TRUE(has(mail, "<td style=\"padding:2px 12px 2px 0\">acme-indexer &lt;b&gt;</td><td style=\"padding:2px 12px 2px 0\">87.5</td>")) << mail;
+  }
+  static void expect_no_context(const std::string &mail) {
+    EXPECT_FALSE(has(mail, "Diagnostics")) << mail;
+    EXPECT_FALSE(has(mail, "acme-indexer")) << mail;
+  }
+
+  mail_sink sink_;
+  failed_checks failures_;
+};
+
+}  // namespace
+
+TEST_F(SmtpModuleContext, AProblemOnTheChannelIsMailedWithTheDiagnosticsOfTheNewestFailure) {
+  ASSERT_TRUE(load());
+  const auto response = submit("cpu");
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_EQ(response.payload(0).result().code(), PB::Common::Result::STATUS_OK) << response.payload(0).result().message();
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "Subject: [NSClient++] cpu on ")) << mails[0];
+  expect_context(mails[0]);
+  // The newest entry is asked for, and then that entry with its snapshot.
+  EXPECT_EQ(failures_.calls(), (std::vector<std::string>{"list since 0 limit 1", "entry 41 with context"}));
+}
+
+TEST_F(SmtpModuleContext, AnOkResultIsMailedWithoutAndTheCoreIsNotAsked) {
+  ASSERT_TRUE(load());
+  submit("cpu", PB::Common::ResultCode::OK);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "cpu on ")) << mails[0];
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, WithoutTheSettingNothingIsReadAndNothingAdded) {
+  core().set_setting("include context", "none");
+  ASSERT_TRUE(load());
+  submit("cpu");
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, AFailureFromAnotherMomentIsNotTheContextOfThisResult) {
+  // The newest failed check is ten minutes old: whatever the machine looked
+  // like then is not what it looks like with this result.
+  failures_.seconds_ago = 600;
+  ASSERT_TRUE(load());
+  EXPECT_EQ(submit("cpu").payload(0).result().code(), PB::Common::Result::STATUS_OK);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u) << "the mail is sent all the same";
+  expect_no_context(mails[0]);
+  EXPECT_EQ(failures_.calls(), (std::vector<std::string>{"list since 0 limit 1"})) << "and its snapshot is not fetched";
+}
+
+TEST_F(SmtpModuleContext, WithCaptureDiagnosticsOffTheMailGoesWithout) {
+  failures_.state = PB::Failures::DiagnosticsContext::DISABLED;
+  ASSERT_TRUE(load());
+  EXPECT_EQ(submit("cpu").payload(0).result().code(), PB::Common::Result::STATUS_OK);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(core().has_logged("the mail is sent without context: the newest failed check has no diagnostics (disabled)"));
+}
+
+TEST_F(SmtpModuleContext, ACoreWithoutTheFailedCheckLogDoesNotStopTheMail) {
+  core().set_failures_handler(nullptr);
+  ASSERT_TRUE(load());
+  EXPECT_EQ(submit("cpu").payload(0).result().code(), PB::Common::Result::STATUS_OK);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_no_context(mails[0]);
+}
+
+TEST_F(SmtpModuleContext, AValueThatIsNotKnownIsSaidAtLoadAndIsNone) {
+  // `metrics` and `all` are not built; a typo is the same.
+  for (const char *value : {"metrics", "all", "diagnostic"}) {
+    core().set_setting("include context", value);
+    nscapi::test_helpers::stdout_capture out;
+    ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::dontStart));
+    EXPECT_TRUE(
+        out.contains(std::string("SMTP target default: include context = ") + value + " is not known (none or diagnostics): mails are sent without context"))
+        << out.str();
+  }
+  submit("cpu");
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, AKnownValueIsNotComplainedAbout) {
+  nscapi::test_helpers::stdout_capture out;
+  ASSERT_TRUE(load());
+  EXPECT_FALSE(out.contains("include context")) << out.str();
+}
+
+TEST_F(SmtpModuleContext, TheTestVerbAndTheCommandLineNeverCarryIt) {
+  // They send through the same handler as a result on the channel does.
+  ASSERT_TRUE(load());
+  const auto tested = run_cli(module_, "test", {});
+  ASSERT_EQ(tested.payload_size(), 1);
+  EXPECT_EQ(tested.payload(0).result(), PB::Common::ResultCode::OK) << tested.payload(0).message();
+  run_cli(module_, "", {"--command", "check_cpu", "--result", "2", "--message", "CPU is critical"});
+
+  const std::vector<std::string> mails = sink_.mails(2);
+  ASSERT_EQ(mails.size(), 2u);
+  EXPECT_TRUE(has(mails[0], "This is a test alert")) << mails[0];
+  EXPECT_TRUE(has(mails[1], "CPU is critical")) << mails[1];
+  for (const std::string &mail : mails) expect_no_context(mail);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, ARequestCannotSwitchItOn) {
+  // What leaves the host with a mail is the configured target's to say: not
+  // a key the request carries for it.
+  core().set_setting("include context", "none");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("include context");
+  kvp->set_value("diagnostics");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, ARequestThatChoosesWhereTheMailGoesGetsNoContext) {
+  // The target asks for the diagnostics, for its own recipients: a request
+  // that names another one gets the mail it asked for, and nothing more.
+  core().set_setting("recipient", "ops@example.com");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("recipient");
+  kvp->set_value("someone@elsewhere.example");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "To: someone@elsewhere.example")) << mails[0];
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty()) << "and the core is not asked for what would not be sent";
+}
+
+TEST_F(SmtpModuleContext, ARequestThatChoosesTheServerGetsNoContext) {
+  // The same for the server: the entry's address is the one the mail is
+  // handed to (the sink again, spelled another way, so that it arrives).
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  host->set_address("smtp://" + sink_.address());
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, AHostEntryThatChangesNothingKeepsTheContext) {
+  // An entry that repeats what the target is configured with is still the
+  // configured target's mail.
+  core().set_setting("recipient", "ops@example.com");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("recipient");
+  kvp->set_value("ops@example.com");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_context(mails[0]);
+}
+
+TEST_F(SmtpModuleContext, OnlyTheTargetsThatAskForItGetIt) {
+  // Two targets for one result: the one with the setting, and one without.
+  core().set_setting("include context", "none");
+  core().set_keys("targets", {{"ops", ""}, {"audit", ""}});
+  core().set_setting("targets/ops", "include context", "diagnostics");
+  core().set_setting("targets/ops", "recipient", "ops@example.com");
+  core().set_setting("targets/audit", "recipient", "audit@example.com");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("audit,ops,audit");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+  ASSERT_EQ(response.payload_size(), 3);
+
+  const std::vector<std::string> mails = sink_.mails(3);
+  ASSERT_EQ(mails.size(), 3u);
+  for (const std::string &mail : mails) {
+    if (has(mail, "To: ops@example.com")) {
+      expect_context(mail);
+    } else {
+      EXPECT_TRUE(has(mail, "To: audit@example.com")) << mail;
+      expect_no_context(mail);
+    }
+  }
+  EXPECT_EQ(failures_.calls().size(), 2u) << "read once for the result, not once a target";
+}
+
+TEST_F(SmtpModuleContext, ATargetThatMailsChangesAddsItToTheProblemAndNotToTheRecovery) {
+  core().set_setting("notify", "changes");
+  ASSERT_TRUE(load());
+  EXPECT_EQ(submit("cpu").payload(0).result().message(), "Tracked by SMTP target default");
+  std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "Subject: [PROBLEM] cpu on ")) << mails[0];
+  expect_context(mails[0]);
+  // Read when the mail was built, on the target's own thread.
+  EXPECT_EQ(failures_.calls(), (std::vector<std::string>{"list since 0 limit 1", "entry 41 with context"}));
+
+  // WARNING is a change of the same incident, and says something is wrong.
+  submit("cpu", PB::Common::ResultCode::WARNING);
+  mails = sink_.mails(2);
+  ASSERT_EQ(mails.size(), 2u);
+  EXPECT_TRUE(has(mails[1], "Subject: [CHANGE] cpu on ")) << mails[1];
+  expect_context(mails[1]);
+  EXPECT_EQ(failures_.calls().size(), 4u);
+
+  submit("cpu", PB::Common::ResultCode::OK);
+  mails = sink_.mails(3);
+  ASSERT_EQ(mails.size(), 3u);
+  EXPECT_TRUE(has(mails[2], "Subject: [RECOVERY] cpu on ")) << mails[2];
+  expect_no_context(mails[2]);
+  EXPECT_EQ(failures_.calls().size(), 4u) << "the core is not asked for a recovery";
+}
+
+TEST_F(SmtpModuleContext, ATrackedResultARequestRedirectedGetsNoContext) {
+  // The same rule on the target's own thread, where the mail is built.
+  core().set_setting("notify", "changes");
+  core().set_setting("recipient", "ops@example.com");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("recipient");
+  kvp->set_value("someone@elsewhere.example");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "Subject: [PROBLEM] cpu on ")) << mails[0];
+  EXPECT_TRUE(has(mails[0], "To: someone@elsewhere.example")) << mails[0];
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, ATrackedResultIsMatchedAgainstWhenItArrived) {
+  core().set_setting("notify", "changes");
+  failures_.seconds_ago = 600;
+  ASSERT_TRUE(load());
+  submit("cpu");
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "Subject: [PROBLEM] cpu on ")) << mails[0];
+  expect_no_context(mails[0]);
+  EXPECT_EQ(failures_.calls(), (std::vector<std::string>{"list since 0 limit 1"}));
+}
+
+TEST_F(SmtpModuleContext, AHeartbeatNeverCarriesIt) {
+  core().set_setting("notify", "changes");
+  core().set_setting("heartbeat", "1s");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::normalStart));
+  submit("cpu");
+  // The problem, and within a second or two the first heartbeat.
+  std::vector<std::string> mails = sink_.mails(2);
+  ASSERT_GE(mails.size(), 2u);
+  bool beat = false;
+  for (const std::string &mail : mails) {
+    if (!has(mail, "Subject: [Heartbeat] ")) continue;
+    beat = true;
+    expect_no_context(mail);
+  }
+  EXPECT_TRUE(beat) << "no heartbeat among the " << mails.size() << " mails";
+  EXPECT_EQ(failures_.calls().size(), 2u) << "asked for the problem alone";
+}
+
+TEST_F(SmtpModuleContext, TheReceiveTimeIsNotPartOfWhatIsSaved) {
+  // What a target saves of a result is as large as it was.
+  core().set_setting("notify", "changes");
+  core().set_setting("notify removed", "true");
+  ASSERT_TRUE(load());
+  submit("cpu");
+  sink_.mails(1);
+  module_.unloadModule();
+  const nscapi::core_helper::storage_map entries =
+      nscapi::core_helper(nscapi::plugin_singleton->get_core(), module_.get_id()).get_storage_strings("smtp.notifications", true);
+  const auto found = entries.find("default");
+  ASSERT_NE(found, entries.end());
+  EXPECT_NE(found->second.find("\"cpu\":"), std::string::npos) << found->second;
+  EXPECT_EQ(found->second.find("received"), std::string::npos) << found->second;
+  EXPECT_EQ(found->second.find("acme-indexer"), std::string::npos) << found->second;
 }

@@ -118,6 +118,7 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
     const unsigned long long capacity = (sys_kernel - prev_sys_kernel_) + (sys_user - prev_sys_user_);
     process_checks::cpu_delta_map out;
     for (const auto &cur : current) {
+      if (capacity == 0) break;  // the system times could not be read: nothing was measured
       const auto prev = prev_proc_cpu_.find(cur.first);
       if (prev == prev_proc_cpu_.end()) continue;                                                    // process is new since last tick
       if (prev->second.creation != cur.second.creation) continue;                                    // PID reused by a different process
@@ -129,6 +130,7 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
       d.kernel_pct = static_cast<long long>(win_list_processes::process_info::to_percent(kd, capacity));
       d.user_pct = static_cast<long long>(win_list_processes::process_info::to_percent(ud, capacity));
       d.total_pct = static_cast<long long>(win_list_processes::process_info::to_percent(kd + ud, capacity));
+      d.total_share = 100.0 * static_cast<double>(kd + ud) / static_cast<double>(capacity);
       out[static_cast<long long>(cur.first)] = d;
     }
     if (tables) {

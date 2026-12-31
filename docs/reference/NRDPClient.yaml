@@ -383,5 +383,6 @@ common:
 module: NRDPClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

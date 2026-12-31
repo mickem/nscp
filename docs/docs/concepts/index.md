@@ -264,6 +264,17 @@ See [Host Facts](facts.md) for the sets, how to enable them, and how facts diffe
 
 ---
 
+## Stored State
+
+Some modules keep state between runs: log file and event log bookmarks, disk trends, the web server's login sessions,
+and what Lua and Python scripts store. The agent keeps it in its own store, an SQLite database
+(`${storage-path}/nsclient.sqlite3`), and `nscp storage` lists, backs up, renames and deletes it from the command line.
+
+See [Stored State](storage.md) for where the file is, how long entries are kept, upgrading from `nsclient.db`, and the
+`nscp storage` command.
+
+---
+
 ## Summary
 
 | Concept    | What it means                                                                  |
@@ -276,6 +287,7 @@ See [Host Facts](facts.md) for the sets, how to enable them, and how facts diffe
 | Protocol   | How NSClient++ talks to your monitoring server                                 |
 | Permission | An optional allow-list controlling which callers may invoke which commands     |
 | Fact set   | An opt-in part of the host inventory, enabled in the module that produces it   |
+| Store      | Where modules and scripts keep state between runs (`nscp storage`)             |
 
 **Next steps:**
 

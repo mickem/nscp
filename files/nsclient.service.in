@@ -55,16 +55,16 @@ ExecStart=@NSCP_SBINDIR@/nscp service --log-backend journal --run
 #
 #   - check_drivesize with no drive= enumerates /proc/mounts, skipping
 #     filesystems by type and de-duplicating by mount point
-#     (check_drive_linux.cpp). A ProtectSystem bind carries the root
+#     (check_drive_unix.cpp). A ProtectSystem bind carries the root
 #     filesystem's own type - ext4, xfs - and a fresh mount point, so it
 #     passes both filters. `full` alone adds /usr, /etc and /boot as three
 #     extra drives, each reporting / 's usage, so a threshold on / fires
 #     several times over; `strict` covers more of the tree still.
 #   - those rows read writable = 0, because the keyword is
-#     (vfs.f_flag & ST_RDONLY) == 0 (check_drive_linux.cpp) and the bind really
-#     is read-only. So does /boot/efi, which gets a second read-only mount
+#     (vfs.f_flag & ST_RDONLY) == 0 (mount_source_linux.cpp) and the bind
+#     really is read-only. So does /boot/efi, which gets a second read-only mount
 #     stacked on it.
-#   - check_disk_io_linux.cpp applies the identical filter, so the disk-free
+#   - check_disk_io_unix.cpp applies the identical filter, so the disk-free
 #     collector gains the same phantom entries - they reach perfdata and
 #     /api/v2/openmetrics, not just one check's output.
 #   - check_mount with options=rw reports "missing options: rw, exceeding
@@ -110,13 +110,13 @@ LockPersonality=yes
 # 0640 for files the service creates. Not for the log file, where one is asked
 # for - the logger creates that itself with an explicit 0640
 # (simple_file_logger.cpp), which no umask in play here would change. It is the bare ofstream writers that this
-# covers, because a C++ ofstream asks for 0666 and lets the umask decide (as
-# does SQLite, with 0644): nsclient.sqlite3 and its -wal/-shm (or nsclient.db
-# in a build without SQLite), and fleet.ini, applied-state.json and the
-# unsealed contents of a bundle (fleet_sync.cpp). Those hold settings and
+# covers, because a C++ ofstream asks for 0666 and lets the umask decide:
+# fleet.ini, applied-state.json and the unsealed contents of a bundle
+# (fleet_sync.cpp). Those hold settings and
 # fleet-delivered material, i.e. the same disclosure as the configuration file
 # the packages ship 0640, and under the manager's usual 0022 they would land
-# world-readable.
+# world-readable. The store (nsclient.sqlite3) needs no help from this: the
+# agent creates it 0600 itself.
 #
 # A umask is inherited, so this reaches the external scripts the agent runs as
 # well: one that writes a file for another account to read now creates it

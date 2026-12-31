@@ -6,6 +6,7 @@ must keep its folder, whatever its category says, and every module needs a
 category that maps to one.
 """
 import os
+import subprocess
 import sys
 import unittest
 
@@ -39,6 +40,22 @@ class NamespaceTest(unittest.TestCase):
                    and m not in IGNORED_MODULES
                    and module_category(m) not in CATEGORY_NAMESPACES]
         self.assertEqual([], missing)
+
+    def test_the_category_does_not_depend_on_the_locale(self):
+        # The extractor runs inside nscp's embedded interpreter, which on the
+        # Linux builder reads files as ASCII; a module.json with a non-ASCII
+        # description must still give up its category there.
+        modules_dir = os.path.join(ROOT, 'modules')
+        code = ('import sys; sys.path.insert(0, %r); import docs_namespace; '
+                'print(chr(10).join("%%s=%%s" %% (m, docs_namespace.module_category(m)) for m in sys.argv[1:]))'
+                % os.path.join(ROOT, 'build', 'python'))
+        modules = [m for m in sorted(os.listdir(modules_dir))
+                   if os.path.isfile(os.path.join(modules_dir, m, 'module.json'))]
+        env = dict(os.environ, LC_ALL='C', LANG='C', PYTHONUTF8='0', PYTHONCOERCECLOCALE='0')
+        env.pop('PYTHONIOENCODING', None)
+        out = subprocess.check_output([sys.executable, '-c', code] + modules, env=env).decode('ascii')
+        expected = '\n'.join('%s=%s' % (m, module_category(m)) for m in modules)
+        self.assertEqual(expected, out.strip().replace('\r', ''))
 
     def test_an_unknown_module_is_misc(self):
         self.assertEqual('misc', classify_namespace('NoSuchModule'))

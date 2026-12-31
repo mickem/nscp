@@ -105,9 +105,12 @@ SQLite is on by default and, unlike the other optional libraries, is not dropped
 when it is missing: it decides how the agent keeps what modules store (log and
 event log bookmarks, disk trends, web sessions), so a build has to choose.
 `-DNSCP_WITH_SQLITE=OFF` builds without it, for a platform that has no SQLite or
-a package that must not depend on one. The store is then a file read at start
-and written at shutdown, and whatever needs a database to work is left out of
-that build. Code tells the two apart with `NSCP_HAVE_SQLITE`, which linking the
+a package that must not depend on one. The store is then `nsclient.db`, a file
+read at start and written at shutdown, as in versions before the SQLite store:
+state stored since the last start is lost when the agent is killed, stored
+entries never expire and no times are recorded, and `nscp storage` works on it
+only with the service stopped. See
+[The file store](docs/docs/concepts/storage.md#the-file-store). Code tells the two apart with `NSCP_HAVE_SQLITE`, which linking the
 `nscp_sqlite` target defines; in an `OFF` build the target exists and is empty.
 
 A few additional Linux packages are pulled in for packaging and supporting
@@ -128,6 +131,7 @@ with `-DNSCP_CMAKE_CONFIG=<file>`).
 | `BUILD_VERSION`             | —                | Version string baked into the binaries and installer (normally derived from git).                                                                                        |
 | `CMAKE_BUILD_TYPE`          | `RelWithDebInfo` | `Release` / `Debug` / `RelWithDebInfo` / `MinSizeRel`.                                                                                                                   |
 | `NSCP_BUILD_TESTS`          | `ON`             | Build the C++ unit tests. `OFF` skips the tests, the `tests/` subdirectory and the bundled googletest download — use it to build the daemon without a test toolchain.    |
+| `NSCP_WITH_SQLITE`          | `ON`             | Keep the core's stored state in an SQLite database (needs SQLite ≥ 3.24). `OFF` keeps it in the older `nsclient.db` file; see [Building without SQLite](#building-without-sqlite). |
 | `NSCP_WEB_BACKEND`          | `mongoose`       | HTTP/REST backend for `WEBServer`: `mongoose` (needs the vendored Mongoose source) or `beast` (header-only, **requires OpenSSL**). The Linux package builds use `beast`. |
 | `NSCP_BOOST_PYTHON_VERSION` | —                | Boost.Python component matching your Python, e.g. `python311`, `python312`, `python313`. Only relevant when building `PythonScript`.                                     |
 | `NSCP_SANITIZE`             | `off`            | Comma-separated sanitizer list for gcc/clang on Linux: `address`, `undefined`, `address,undefined`, `thread`. See `tools/sanitizers/run.sh`.                             |
@@ -965,17 +969,17 @@ one an installer package may write to. Everything else (`etc`, `var`,
 Linux and Windows binaries only; without it the configure step fails looking for
 a file that does not exist for darwin.
 
-### Modules that are not built on macOS
+### What is missing on macOS
 
-`CheckDisk` (`mntent`, `/proc/diskstats`) and `CheckLogFile` (`inotify`) read
-Linux kernel interfaces and are skipped with a reason at configure time. The
-checks, filters and output builders in those modules are platform-neutral; it
-is the fetch that needs a Darwin implementation (`getmntinfo`, IOKit, kqueue).
+`check_smart`'s reader (`smart_source_darwin.cpp`) only meets virtual disks in
+CI: the runner has no drive with SMART, so what is tested there is the no-data
+answer and that the system's plug-ins have the interfaces it asks for. Changes
+to it want a run on a physical Mac.
 
 The source split is three-way. A file named `_win.cpp` is Windows, `_unix.cpp`
 is POSIX and compiles on both Linux and macOS (`file_finder_unix.cpp`,
 `check_users_unix.cpp`), `_linux.cpp` reads procfs, sysfs or `mntent` and is
-Linux only (`check_drive_linux.cpp`, `check_disk_io_linux.cpp`,
+Linux only (`mount_source_linux.cpp`, `check_disk_io_linux.cpp`,
 `network_facts_linux.cpp`), and a Darwin reader is `_darwin.cpp`. Porting a
 module means writing the `_darwin.cpp` behind the header the `_linux.cpp`
 already implements, selecting it in an `elseif(APPLE)` branch of the module's
@@ -983,8 +987,16 @@ already implements, selecting it in an `elseif(APPLE)` branch of the module's
 the fetch are not touched. CheckSystemUnix is the worked example: each
 `*_source_linux.cpp` there has a `*_source_darwin.cpp` twin defining the same
 functions, and the pure halves both call are unit-tested on every platform.
-CheckDisk's `check_mount.cpp` still reads mntent inline behind `#ifndef WIN32`
-and has to be split out first.
+CheckDisk's mount table is the same shape one level down
+(`mount_source.hpp`): `check_drivesize`, `check_mount`, `check_uncpath` and
+the free-space collector all read it there, from `mount_source_linux.cpp`
+(`mntent`, `statvfs`) or `mount_source_darwin.cpp` (`getfsstat(2)`, `statfs`).
+Its disk statistics are `check_disk_io_linux.cpp` (`/proc/diskstats`) and
+`check_disk_io_darwin.cpp` (the IOKit block storage drivers), each beside the
+`backing_disk()` that names the disk under a mounted device in that reader's
+own keys. A reader a platform does not have yet answers with a reason instead
+of an empty set - an exception from `smart_check::read_drives()` - so the
+check is UNKNOWN rather than a quiet OK.
 
 ### Running the integration tests on a Mac
 

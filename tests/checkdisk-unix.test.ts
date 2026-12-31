@@ -1,22 +1,22 @@
 /**
- * Exercises the Unix CheckDisk module (modules/CheckDiskUnix, which builds as
- * the "CheckDisk" module on Linux) end-to-end against the real nscp binary.
+ * Exercises CheckDisk on Linux and macOS end-to-end against the real nscp
+ * binary: the checks are shared, the data sources under them are per kernel.
  *
  * Each case runs a one-shot client query — `nscp client --module CheckDisk
  * --boot --query <cmd> ...` — which loads the module, runs the check, and
  * prints the Nagios-style result line. No server/port/docker needed.
  *
- * The module is Linux-only (the Windows build ships its own CheckDisk), so the
- * whole suite is skipped off Linux.
+ * Windows has its own suites for its own data sources, so the whole suite is
+ * skipped there; the few cases that read a Linux-only source say so.
  */
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { NscpInstance, describeOnLinux } from "@fixtures/index";
+import { NscpInstance, describeOnUnix, itOnDarwin, itOnLinux } from "@fixtures/index";
 
 jest.setTimeout(120_000);
 
-describeOnLinux("CheckDisk (Unix)", () => {
+describeOnUnix("CheckDisk (Unix)", () => {
   let nscp: NscpInstance;
   let scratch: string;
 
@@ -171,10 +171,47 @@ describeOnLinux("CheckDisk (Unix)", () => {
     const r = await queryWithCode("check_drivesize", [
       "drive=/",
       "filter=full_in = 'never'",
+      // However full the host's disk is.
+      "warning=none",
+      "critical=none",
       "empty-state=critical",
     ]);
     expect(r.out).toMatch(/All 1 drive\(s\) are ok/);
     expect(r.code).toBe(0);
+  });
+
+  /** The mount points check_drivesize lists for these drive arguments. */
+  async function listed(args: string[]): Promise<string[]> {
+    const out = await query("check_drivesize", [
+      ...args,
+      "warning=none",
+      "critical=none",
+      "top-syntax=%(list)",
+      "detail-syntax=%(drive)",
+      "perf-config=*(ignored:true)",
+    ]);
+    return out
+      .split("\n")
+      .filter((l) => !/^\s*[A-Z] +\w+ /.test(l))
+      .join("\n")
+      .split(", ")
+      .map((d) => d.trim());
+  }
+
+  itOnLinux("drive=all-mounts lists the pseudo filesystems drive=* leaves out", async () => {
+    expect(await listed(["drive=*"])).not.toContain("/proc");
+    expect(await listed(["drive=all-mounts"])).toContain("/proc");
+    // exclude-type leaves a type out by name, or by the part before its dot.
+    expect(await listed(["drive=all-mounts", "exclude-type=proc"])).not.toContain("/proc");
+  });
+
+  itOnDarwin("drive=all-mounts lists the volumes macOS hides", async () => {
+    // /System/Volumes/Data is where the user's files are; the system hides it
+    // from the Finder, and drive=* with it.
+    expect(await listed(["drive=*"])).not.toContain("/System/Volumes/Data");
+    expect(await listed(["drive=all-mounts"])).toContain("/System/Volumes/Data");
+    expect(await listed(["drive=all-mounts"])).toContain("/dev");
+    expect(await listed(["drive=all-mounts", "exclude-type=devfs"])).not.toContain("/dev");
   });
 
   it("rejects an invalid trend-window", async () => {
@@ -701,6 +738,26 @@ describeOnLinux("CheckDisk (Unix)", () => {
     expect(out).not.toMatch(/\|/);
   }
 
+  // A running Mac always has a disk, so an answer without one means that the
+  // registry was not read. The CI runner is a virtual machine, whose disk is
+  // listed as unsupported; a physical Mac's is available.
+  itOnDarwin("check_smart lists the Mac's own disks, whether they have SMART or not", async () => {
+    const { out, code } = await queryWithCode("check_smart", [
+      "filter=none",
+      "warning=none",
+      "critical=none",
+      "top-syntax=${list}",
+      "detail-syntax=${drive}=${smart_state} source=[${source}] error=[${smart_error}]",
+    ]);
+    if (code === 3) return expectUnreadableContract(out);
+    expect(code).toBe(0);
+    const rows = out.match(/\/dev\/disk\d+=\w+ source=\[\w*\] error=\[[^\]]*\]/g) ?? [];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row).toMatch(/=available source=\[iokit\] error=\[\]$|=unsupported source=\[\] error=\[[^\]]+\]$/);
+    }
+  });
+
   it("check_smart lists each readable or unsupported block device's SMART state", async () => {
     // Leaving denied/error drives out keeps the result deterministic.
     const { out, code } = await queryWithCode("check_smart", [
@@ -719,7 +776,7 @@ describeOnLinux("CheckDisk (Unix)", () => {
   });
 
   it("check_smart is OK on virtual disks, or UNKNOWN without perfdata on a drive it cannot read", async () => {
-    // Virtual (vd*) disks are dropped by the default filter, so a VM is the
+    // Virtual disks (vd*, or a macOS guest's) are dropped by the default filter, so a VM is the
     // empty state; a host with a SATA/NVMe drive and an unprivileged agent is
     // UNKNOWN. Never an evaluation error, never a WARNING for an unread drive.
     const { out, code } = await queryWithCode("check_smart", ["warning=none", "critical=none", "empty-state=ok"]);

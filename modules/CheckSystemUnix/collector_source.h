@@ -14,6 +14,7 @@
 // measured", which is what keeps a failed read from reaching a check as a
 // measurement.
 
+#include <istream>
 #include <map>
 #include <set>
 #include <string>
@@ -74,25 +75,35 @@ cpu_times times_delta(const cpu_times &prev, const cpu_times &cur);
 // present in both readings (Darwin). False when there is nothing to compare.
 bool aggregate_delta(const std::map<std::string, cpu_times> &prev, const std::map<std::string, cpu_times> &cur, cpu_times &out);
 
-// Memory in bytes, in the three views check_memory reports.
+// Memory in bytes, in the four views check_memory reports.
 //
 //  - physical: installed memory and the part of it nothing uses.
 //  - cached: the same total, with memory the kernel holds only as a cache
 //    (Linux Buffers + Cached, Darwin file-backed + purgeable pages) counted as
 //    free, since it is handed back on demand.
+//  - available: the same total, with what the kernel estimates it can hand
+//    out without swapping counted as free (Linux MemAvailable, which also
+//    leaves out shared memory and the cache it cannot drop). On kernels older
+//    than 3.14, which do not report it, and on Darwin it is the cached view.
 //  - swap: swap space. Darwin grows and shrinks its swap files on demand, so
 //    both numbers can be 0 on a host that has not needed any yet.
 struct memory_sample {
   unsigned long long physical_total = 0;
   unsigned long long physical_free = 0;
   unsigned long long cached_free = 0;
+  unsigned long long available_free = 0;
   unsigned long long swap_total = 0;
   unsigned long long swap_free = 0;
 };
 
 memory_sample read_memory();
 
-// Memory states a platform tracks beyond the three views above, keyed by a
+#ifndef __APPLE__
+// The views from the text of /proc/meminfo; read_memory() reads the file.
+memory_sample parse_meminfo(std::istream &in);
+#endif
+
+// Memory states a platform tracks beyond the four views above, keyed by a
 // name that becomes the metric key under system.mem: Darwin reports `wired`
 // (pinned by the kernel) and `compressed` (held by the memory compressor).
 // Empty on Linux, which has no counterpart to either.

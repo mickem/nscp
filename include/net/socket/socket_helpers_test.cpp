@@ -1826,6 +1826,57 @@ TEST_F(WriteCertsFixture, AdoptFileOwnerHandsAGeneratedFileToTheReferenceOwner) 
   EXPECT_EQ(socket_helpers::adopt_file_owner(cert, reference, error), socket_helpers::owner_handoff::not_needed);
 }
 
+// service_access_warning - what is said when the handoff cannot be done.
+TEST_F(WriteCertsFixture, NoWarningWhenWhoTheServiceIsCannotBeTold) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  // Ours to use, whether we are root (nobody owns the folder but root) or not
+  // (the folder is ours, and so is the file).
+  EXPECT_EQ(socket_helpers::service_access_warning({cert}, path_of("no-such-state-dir")), "");
+  EXPECT_EQ(socket_helpers::service_access_warning({cert}, dir_.string(), true), "");
+  EXPECT_EQ(socket_helpers::service_access_warning({path_of("no-such-file.pem")}, dir_.string()), "");
+}
+
+TEST_F(WriteCertsFixture, AFileTheServiceCannotReadIsWarnedAboutWithTheCommand) {
+  uid_t uid = 0;
+  gid_t gid = 0;
+  if (!unprivileged_account(uid, gid)) GTEST_SKIP() << "needs a file and a state directory of different accounts, so root";
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  const std::string state = path_of("state");
+  boost::filesystem::create_directories(state);
+  ASSERT_EQ(::chown(state.c_str(), uid, gid), 0);
+
+  EXPECT_EQ(socket_helpers::service_access_warning({cert}, state),
+            "The service runs as the owner of " + state + ", which cannot use " + cert + ". Fix it with: chown --reference=" + state + " " + cert);
+  // Readable is enough for a certificate, and not for what is written to.
+  ASSERT_EQ(::chmod(cert.c_str(), 0644), 0);
+  EXPECT_EQ(socket_helpers::service_access_warning({cert}, state), "");
+  EXPECT_NE(socket_helpers::service_access_warning({cert}, state, true), "");
+  // Fixed is fixed.
+  std::string error;
+  ASSERT_EQ(socket_helpers::adopt_file_owner(cert, state, error), socket_helpers::owner_handoff::handed_over) << error;
+  EXPECT_EQ(socket_helpers::service_access_warning({cert}, state, true), "");
+}
+
+// No state directory to go by, but the folder the file was put in is
+// somebody's, and that somebody is not who wrote the file.
+TEST_F(WriteCertsFixture, TheOwnerOfTheFoldersFileCountsWhenThereIsNoStateDirectory) {
+  uid_t uid = 0;
+  gid_t gid = 0;
+  if (!unprivileged_account(uid, gid)) GTEST_SKIP() << "needs a file and a folder of different accounts, so root";
+  const std::string folder = path_of("security");
+  boost::filesystem::create_directories(folder);
+  const std::string cert = (boost::filesystem::path(folder) / "certificate.pem").string();
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  ASSERT_EQ(::chown(folder.c_str(), uid, gid), 0);
+
+  const std::string expected = folder + " belongs to another account, which cannot use " + cert + ". Fix it with: chown --reference=" + folder + " " + cert;
+  EXPECT_EQ(socket_helpers::service_access_warning({cert}, path_of("no-such-state-dir")), expected);
+  // Root's own state directory names nobody either.
+  EXPECT_EQ(socket_helpers::service_access_warning({cert}, "/"), expected);
+}
+
 // Root chowning by path is the classic escalation: the service account plants
 // `certificate.pem -> /etc/shadow` in a directory it can write to. The handoff
 // opens O_NOFOLLOW and refuses anything that is not the plain file we wrote.

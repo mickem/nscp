@@ -1,17 +1,24 @@
 windows:
   - source: 'WMI `root\LibreHardwareMonitor`: `Sensor` (`Identifier`, `Name`, `SensorType`, `Value`, `Parent`) and `Hardware` (`Identifier`, `Name`)'
     provides: fan, voltage and clock sensor records; the chip names
-    note: Read when the check runs. The preferred source. Only the `Fan`, `Voltage` and `Clock` sensor types are reported. The provider has no limits and no alarm flags, so `low_limit` and `high_limit` have no value and `alarm` and `fault` are always 0.
+    note: Read when the check runs, and asked first. What older LibreHardwareMonitor releases have. Only the `Fan`, `Voltage` and `Clock` sensor types are reported. The provider has no limits and no alarm flags, so `low_limit` and `high_limit` have no value and `alarm` and `fault` are always 0.
     requires:
       - Windows Management Instrumentation service (`Winmgmt`)
       - LibreHardwareMonitor running on the host (it publishes the WMI instances only while it runs, and needs to run elevated to reach the chips)
-    without: 'Falls through to the source below. A namespace that does not exist is reported as "is not installed", one without `Sensor` instances as "is not running"'
+    without: 'Falls through to the source below. A namespace that does not exist is reported as "is not registered", one without `Sensor` instances as "publishes no sensors": the helper is not running, or is a release without the provider'
+  - source: 'HTTP GET of `web server url` in `[/settings/system/windows/sensors]`: the `data.json` of LibreHardwareMonitor''s remote web server (`SensorId`, `Text`, `Type`, `Value` or `RawValue` of each sensor node, and the `Text` of the hardware node above it)'
+    provides: the same records, when the WMI provider gave none
+    note: Read when the check runs, with a 5 second timeout, when the WMI provider gave nothing. The key defaults to `http://127.0.0.1:8085/data.json`; empty means the web server is not asked. The only source current LibreHardwareMonitor releases have. Plain http; `web server user` and `web server password` are sent as HTTP Basic credentials. The readings are parsed out of the helper's display text, with either decimal separator. The agent does not verify what answers at the address.
+    requires:
+      - LibreHardwareMonitor running on the host with its remote web server switched on (Options, Remote Web Server, Run; port 8085 by default)
+      - '`web server url` pointing at it, which the default does unless the helper''s port was changed'
+    without: 'Falls through to the source below. The reason is in the UNKNOWN message: "is not asked" (the key is empty, is not an http address, or holds a user or password), "could not be read (...)", "refused the request (HTTP 401, ...)", "answered HTTP ..." or "has no sensors"'
   - source: 'WMI `root\OpenHardwareMonitor`: the same `Sensor` and `Hardware` classes'
     provides: the same records, when LibreHardwareMonitor gave none
     note: The fallback, for hosts still running the older helper.
     requires:
       - OpenHardwareMonitor running on the host
-    without: 'With neither helper publishing a fan, voltage or clock sensor the check is UNKNOWN "No hardware sensors found: LibreHardwareMonitor ..., OpenHardwareMonitor ... (the sensors are read through the WMI provider of one of them)"'
+    without: 'With no source publishing a fan, voltage or clock sensor the check is UNKNOWN "No hardware sensors found: LibreHardwareMonitor''s WMI provider ..., its web server ..., OpenHardwareMonitor''s WMI provider ... (run LibreHardwareMonitor elevated ...)"'
 linux:
   - source: '`/sys/class/hwmon/hwmon*/`: `name`, `fan*_input`, `in*_input`, `freq*_input` and their `_label`, `_min`, `_max`, `_lcrit`, `_crit`, `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm`, `_crit_alarm` and `_fault` attributes'
     provides: fan (RPM), voltage (millivolts, reported in volts) and clock (hertz, reported in MHz) sensor records with the chip's limits and alarm flags

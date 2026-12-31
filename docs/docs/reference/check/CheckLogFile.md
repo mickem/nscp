@@ -1,5 +1,7 @@
 # CheckLogFile
 
+*Available on Windows, Linux only.*
+
 File for checking log files and various other forms of updating text files
 
 ## Enable module
@@ -376,7 +378,7 @@ check_logfile file=/var/log/app.log "filter=column1 like 'ERROR'" "warning=count
 ```
 
 Positions are kept per file, so `file=` may be repeated as usual; each file is
-tracked on its own. They are kept in the agent's store, `${data-path}/nsclient.sqlite3`,
+tracked on its own. They are kept in the agent's store, `${storage-path}/nsclient.sqlite3`,
 written when NSClient++ shuts down and restored on start, so a restart does not re-report
 everything.
 

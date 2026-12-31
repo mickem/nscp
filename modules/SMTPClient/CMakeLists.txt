@@ -45,6 +45,7 @@ if(WIN32)
         smtp_client.hpp
         smtp_handler.hpp
         default_templates.hpp
+        failure_context.hpp
         html_to_text.hpp
         smtp.hpp
         ${NSCP_INCLUDEDIR}/net/socket/socket_helpers.hpp

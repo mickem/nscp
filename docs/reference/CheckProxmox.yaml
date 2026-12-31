@@ -753,5 +753,6 @@ common:
 module: CheckProxmox
 namespace: check
 platforms:
+- darwin
 - unix
 - windows

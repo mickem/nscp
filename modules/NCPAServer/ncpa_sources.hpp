@@ -12,10 +12,9 @@
 #include <string>
 #include <vector>
 
-// The adapters between the NCPA node model and the rest of the agent. Phase 1
-// only needs the command registry and query dispatch, for the `plugins/` node;
-// the metrics snapshot and the internal queries behind the built-in tree join
-// it later.
+// The adapters between the NCPA node model and the rest of the agent: the
+// command registry and query dispatch (the `plugins/` node, and the checks the
+// built-in tree is answered by) and the facts document (system/*).
 class ncpa_sources {
  public:
   struct query_info {
@@ -43,6 +42,10 @@ class ncpa_sources {
   // so the core permission layer sees an NCPAServer subject. Returns the
   // Nagios return code.
   int run_query(const std::string &name, const std::list<std::string> &arguments, std::string &message, std::string &perf) const;
+
+  // The facts subtree at `path` ("os"), as the core hands it back: a
+  // serialised PB::Facts::FactsResponseMessage, empty on a core without it.
+  std::string get_facts(const std::string &path) const { return core_->get_facts(path); }
 
  private:
   typedef std::map<std::string, query_info> inventory_map;

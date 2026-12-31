@@ -3,14 +3,23 @@
 
 #pragma once
 #include <boost/filesystem/path.hpp>
+#include <cstdint>
 #include <list>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
 
 #include "filter.hpp"
 
 struct runtime_data {
   struct transient_data_impl {
     std::string path_;
-    transient_data_impl(std::string path) : path_(path) {}
+    // Files that are not the ones read so far although they have the same name
+    // (log rotation), so they are read from the start whatever their size.
+    std::set<std::string> replaced_;
+    transient_data_impl(std::string path, std::set<std::string> replaced = {}) : path_(std::move(path)), replaced_(std::move(replaced)) {}
+    bool is_replaced(const boost::filesystem::path &file) const { return replaced_.count(file.string()) > 0; }
     std::string to_string() const { return path_; }
   };
   typedef logfile_filter::filter filter_type;
@@ -20,7 +29,12 @@ struct runtime_data {
     boost::filesystem::path file;
     boost::uintmax_t size;
     std::time_t time;
-    file_container() : size(0), time(0) {}
+    // The first bytes of the file as last read, hashed. They tell a file that
+    // grew from one that was emptied (or replaced) and has already grown past
+    // `size`. Zero length: nothing to compare with.
+    std::size_t head_len;
+    std::uint64_t head;
+    file_container() : size(0), time(0), head_len(0), head(0) {}
   };
 
   std::list<file_container> files;

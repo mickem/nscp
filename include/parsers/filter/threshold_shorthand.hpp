@@ -4,9 +4,9 @@
 #pragma once
 
 #include <cmath>
-#include <cstdlib>
 #include <sstream>
 #include <str/ascii.hpp>
+#include <str/no_locale.hpp>
 #include <string>
 #include <vector>
 
@@ -147,16 +147,8 @@ inline std::vector<std::string> split_list(const std::string &s) {
 // and "-w 1234.5678" on a millisecond keyword is 1234567.8, not 1.23457e+06.
 inline std::string render_number(const double value) {
   const double rounded = std::floor(value + 0.5);
-  if (std::fabs(value - rounded) < 1e-9 && std::fabs(rounded) < 1e15) {
-    std::ostringstream ss;
-    ss << static_cast<long long>(rounded);
-    return ss.str();
-  }
-  std::ostringstream ss;
-  ss.setf(std::ios::fixed, std::ios::floatfield);
-  ss.precision(6);
-  ss << value;
-  std::string ret = ss.str();
+  if (std::fabs(value - rounded) < 1e-9 && std::fabs(rounded) < 1e15) return std::to_string(static_cast<long long>(rounded));
+  std::string ret = str::no_locale::fixed(value, 6);
   const std::string::size_type last = ret.find_last_not_of('0');
   ret.erase(ret[last] == '.' ? last : last + 1);
   return ret;
@@ -172,7 +164,10 @@ inline bool parse_duration(const std::string &value, double &seconds, const doub
   while (i < value.size() && !is_alpha(value[i]) && value[i] != '%') ++i;
   const std::string number = value.substr(0, i);
   const std::string suffix = value.substr(i);
-  const double n = std::strtod(number.c_str(), nullptr);
+  // Not strtod: that follows setlocale(), and reads "1.5" as 1 on a host whose
+  // locale writes "1,5". An empty number (a bare suffix) is 0, as it was.
+  double n = 0;
+  str::no_locale::parse_double(number, n);
   if (suffix.empty()) {
     seconds = n * bare_seconds;
   } else if (suffix == "s") {
@@ -217,7 +212,9 @@ inline bool is_size_suffix(const std::string &suffix) {
 
 // The number of a value, without its suffix.
 inline double number_of(const std::string &value) {
-  return std::strtod(value.substr(0, value.size() - suffix_of(value).size()).c_str(), nullptr);
+  double n = 0;
+  str::no_locale::parse_double(value.substr(0, value.size() - suffix_of(value).size()), n);
+  return n;
 }
 
 // Two values of one keyword as numbers that can be compared with each other.
@@ -469,9 +466,7 @@ inline std::string default_template(const spec_list &specs) {
 }
 }  // namespace detail
 
-inline std::string missing_value_error(const char flag) {
-  return std::string("Missing value for -") + flag + " (use none to remove the threshold)";
-}
+inline std::string missing_value_error(const char flag) { return std::string("Missing value for -") + flag + " (use none to remove the threshold)"; }
 
 // The expressions a -w / -c value stands for, one per template (a check with
 // none of its own gets a bound on each keyword). `value` holds one threshold

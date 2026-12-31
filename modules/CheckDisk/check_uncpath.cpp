@@ -20,7 +20,7 @@
 #include <winnetwk.h>
 #pragma comment(lib, "mpr.lib")
 #else
-#include <sys/statvfs.h>
+#include "mount_source.hpp"
 #endif
 
 namespace po = boost::program_options;
@@ -79,16 +79,16 @@ unc_obj query(const std::string &path, const std::string & /*user*/, const std::
   unc_obj o;
   o.path = path;
   // Alternate-credential UNC access is a Windows concept; on Unix we can only
-  // report free space for an already-mounted path via statvfs.
-  struct statvfs st {};
-  if (statvfs(path.c_str(), &st) != 0) {
+  // report free space for an already-mounted path, through the platform's
+  // mount reader (statvfs on Linux, statfs on macOS).
+  mount_source::space space;
+  if (!mount_source::read_space(path, space)) {
     o.error = "Failed to statvfs " + path + " (UNC credential access is Windows-only)";
     return o;
   }
-  const long long bs = static_cast<long long>(st.f_frsize);
-  o.size = static_cast<long long>(st.f_blocks) * bs;
-  o.free = static_cast<long long>(st.f_bfree) * bs;
-  o.user_free = static_cast<long long>(st.f_bavail) * bs;
+  o.size = static_cast<long long>(space.total);
+  o.free = static_cast<long long>(space.free);
+  o.user_free = static_cast<long long>(space.user_free);
   o.ok = true;
   return o;
 }

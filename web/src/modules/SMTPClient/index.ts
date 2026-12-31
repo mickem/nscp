@@ -9,6 +9,7 @@ const SECURITY = ["starttls", "tls", "none"];
 const FORMAT = ["html", "text"];
 const NOTIFY = ["all", "changes"];
 const MINIMUM = ["warning", "unknown", "critical"];
+const CONTEXT = ["none", "diagnostics"];
 
 export const SMTP_CLIENT_TARGETS: TargetSpec = {
   moduleId: "SMTPClient",
@@ -152,6 +153,14 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       builtIn: "",
       help: "A Mustache template for the plain-text alternative of an HTML heartbeat body. Empty uses the HTML without its tags.",
     },
+    "include context": {
+      label: "Add what the machine looked like",
+      kind: (v) => ({
+        options: CONTEXT.includes(v("include context")) ? CONTEXT : [...CONTEXT, v("include context")],
+      }),
+      builtIn: "none",
+      help: "diagnostics adds the agent's diagnostics tables (top processes, services in trouble, the last failed checks) to a mail about a problem, as they were when the latest check failed. Needs capture diagnostics under /settings/core/failed checks. Process names, service accounts and log messages then leave the host with the mail. Never added to a recovery, a heartbeat or a test mail.",
+    },
     "allow recipient override": {
       label: "Let a request choose From and To",
       kind: "bool",
@@ -164,7 +173,16 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
     { title: "Security", keys: ["security", "username", "password", "insecure-skip-verify"] },
     {
       title: "Message",
-      keys: ["sender", "recipient", "subject", "format", "template", "template file", "text template file"],
+      keys: [
+        "sender",
+        "recipient",
+        "subject",
+        "format",
+        "template",
+        "template file",
+        "text template file",
+        "include context",
+      ],
     },
     {
       title: "When to mail",
@@ -196,6 +214,13 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
         severity: "warning" as const,
         title: "Sent in clear",
         reason: "Plain SMTP: only for a trusted internal relay.",
+      });
+    if (plain && v("include context") === "diagnostics")
+      out.push({
+        severity: "warning" as const,
+        title: "The machine's diagnostics are sent in clear",
+        reason:
+          "Process names, service accounts and log messages go out with every problem mail, readable by anyone on the way.",
       });
     if (!plain && isOn(v("insecure-skip-verify")))
       out.push({

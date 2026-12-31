@@ -85,5 +85,6 @@ common:
 module: SimpleFileWriter
 namespace: generic
 platforms:
+- darwin
 - unix
 - windows

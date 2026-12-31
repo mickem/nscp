@@ -11,9 +11,11 @@
 #include <aclapi.h>
 #include <sddl.h>
 
+#include <functional>
 #include <memory>
 #include <str/utf8.hpp>
 #include <vector>
+#include <win/service_account.hpp>
 
 namespace nsclient {
 namespace windows_acl {
@@ -119,7 +121,9 @@ bool is_reparse_point(const std::string &path, std::list<std::string> &errors) {
   return (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 }
 
-bool protect_directory(const std::string &path, std::list<std::string> &errors) {
+namespace {
+// Replaces the access list of `path` with the one for SYSTEM and Administrators.
+bool restrict_directory(const std::string &path, std::list<std::string> &errors) {
   std::vector<unsigned char> system_sid_bytes, admin_sid_bytes;
   PSID system_sid = nullptr;
   PSID admin_sid = nullptr;
@@ -219,7 +223,10 @@ bool protect_directory(const std::string &path, std::list<std::string> &errors) 
   return true;
 }
 
-protection inspect_protection(const std::string &path, std::list<std::string> &errors) {
+// inspect_protection(), with the service's account asked for only when an
+// entry or owner turns up that is neither SYSTEM nor Administrators: this runs
+// in the bootstrap of every process.
+protection inspect(const std::string &path, const std::function<service_account::identity()> &service, std::list<std::string> &errors, std::string *warning) {
   PACL dacl = nullptr;
   PSID owner = nullptr;
   PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
@@ -268,16 +275,31 @@ protection inspect_protection(const std::string &path, std::list<std::string> &e
   if (!build_sid(WinBuiltinAdministratorsSid, admin_sid_bytes, admin_sid, errors)) return protection::unknown;
 
   bool clean = true;
+  bool looked_up = false;
+  service_account::identity who;
+  const auto is_service = [&service, &looked_up, &who](const PSID sid) {
+    if (!looked_up) {
+      looked_up = true;
+      who = service();
+    }
+    return who.type == service_account::identity::kind::account && describe_sid(sid) == who.sid;
+  };
 
   // The owner is as load-bearing as the ACEs: it carries implicit
   // READ_CONTROL | WRITE_DAC, so a directory owned by anyone else is one whose
   // DACL can be rewritten by that account whenever it likes. A clean-looking
   // DACL under a foreign owner is precisely the state left behind by
   // pre-creating the folder, so it must not read as protected.
+  // The service's own account may own what it has been let into as well; without
+  // an entry it is a service that shut itself out, which is not a state to keep.
+  const bool owner_trusted = owner != nullptr && (::EqualSid(owner, system_sid) || ::EqualSid(owner, admin_sid));
+  const bool owned_by_service = owner != nullptr && !owner_trusted && is_service(owner);
+  bool service_has_entry = false;
+  std::vector<std::string> extra;
   if (owner == nullptr) {
     errors.emplace_back("the directory has no owner");
     clean = false;
-  } else if (!::EqualSid(owner, system_sid) && !::EqualSid(owner, admin_sid)) {
+  } else if (!owner_trusted && !owned_by_service) {
     errors.emplace_back("owned by " + describe_sid(owner) + ", who keeps implicit WRITE_DAC and can undo this");
     clean = false;
   }
@@ -293,11 +315,71 @@ protection inspect_protection(const std::string &path, std::list<std::string> &e
     ACCESS_ALLOWED_ACE *allowed = static_cast<ACCESS_ALLOWED_ACE *>(entry);
     const PSID sid = reinterpret_cast<PSID>(&allowed->SidStart);
     if (::EqualSid(sid, system_sid) || ::EqualSid(sid, admin_sid)) continue;
+    if (is_service(sid)) {
+      service_has_entry = true;
+      continue;
+    }
 
-    errors.emplace_back("unexpected grant to " + describe_sid(sid));
+    extra.push_back(describe_sid(sid));
+    errors.emplace_back("unexpected grant to " + extra.back());
     clean = false;
   }
-  return clean ? protection::restricted : protection::open;
+  if (owned_by_service && !service_has_entry) {
+    errors.emplace_back("owned by " + describe_sid(owner) + ", the service's account, which has no access to it");
+    clean = false;
+  }
+  if (clean) return protection::restricted;
+  if (looked_up && who.type == service_account::identity::kind::unknown) {
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    const bool inherits = !::GetSecurityDescriptorControl(raw_descriptor, &control, &revision) || (control & SE_DACL_PROTECTED) == 0;
+    if (service_account::may_be_for_service(owner_trusted, inherits, extra)) {
+      if (warning != nullptr) {
+        std::string sids;
+        for (const std::string &sid : extra) sids += (sids.empty() ? "" : " and ") + sid;
+        *warning = service_account::kept_entry_warning(who, sids, path);
+      }
+      return protection::unknown;
+    }
+  }
+  return protection::open;
+}
+}  // namespace
+
+bool protect_directory(const std::string &path, std::list<std::string> &errors) { return protect_directory_for(path, service_account::resolve(), errors); }
+
+bool protect_directory_for(const std::string &path, const service_account::identity &service, std::list<std::string> &errors) {
+  // Rewriting the list would take away the access an administrator gave the
+  // service, or may have given it.
+  std::list<std::string> ignored;
+  std::string warning;
+  const protection current = inspect_protection_for(path, service, ignored, &warning);
+  if (!warning.empty()) {
+    errors.push_back(warning);
+    return true;
+  }
+  if (current == protection::restricted && !is_administrators_only(path, ignored)) return true;
+
+  const bool restricted = restrict_directory(path, errors);
+  // A service that is not an administrator is refused the ownership, by which
+  // time it is off the access list itself: it has to be told how to get back.
+  if (restricted || service_account::caller_is_service(service)) {
+    warning = service_account::access_warning(service, {path}, true);
+    if (!warning.empty()) errors.push_back(warning);
+  }
+  return restricted;
+}
+
+protection inspect_protection(const std::string &path, std::list<std::string> &errors, std::string *warning) {
+  return inspect(path, &service_account::resolve, errors, warning);
+}
+
+protection inspect_protection_for(const std::string &path, const service_account::identity &service, std::list<std::string> &errors, std::string *warning) {
+  return inspect(path, [&service]() { return service; }, errors, warning);
+}
+
+bool is_administrators_only(const std::string &path, std::list<std::string> &errors) {
+  return inspect_protection_for(path, service_account::identity::local_system(), errors) == protection::restricted;
 }
 
 bool is_protected(const std::string &path, std::list<std::string> &errors) { return inspect_protection(path, errors) == protection::restricted; }

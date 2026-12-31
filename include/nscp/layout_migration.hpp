@@ -77,14 +77,33 @@ struct migration_report {
   bool has(migration_action action) const;
 };
 
+// Whether another process has this file open.
+typedef std::function<bool(const std::string &)> in_use_probe;
+// The real answer on Windows, which is where a file that is open cannot be
+// moved. Always false elsewhere.
+bool is_in_use(const std::string &file);
+
+// Restricts the store's folder to SYSTEM and Administrators, and says in
+// `detail` what there is to say about it. False when it could not.
+typedef std::function<bool(const std::string &folder, std::string &detail)> store_restrictor;
+// The real one on Windows; elsewhere there is nothing to do and it says yes.
+bool restrict_storage(const std::string &folder, std::string &detail);
+
+// Why a switch of layout would leave the agent without its stored state: there
+// is a store at `from`, and something else in its folder at `to`, which a
+// migration keeps. Empty when there is no such conflict. For a caller that can
+// stop and ask; an installer that is run again keeps the destination's.
+std::string find_store_conflict(const std::string &from, const std::string &to);
+
 // Work out what moving `from` -> `to` would do, without touching anything.
 migration_report plan_migration(const std::string &from, const std::string &to,
-                                destination_policy policy = destination_policy::adopt_existing);
+                                destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use);
 
 // Do it. Under adopt_existing, idempotent: an entry already at the target is
 // left alone, so a second run is a no-op and a half-finished run can be repeated
-// safely. Files are moved, never copied-then-deleted - agent-state.json is the
-// only copy of the fleet private key.
+// safely. An empty storage\ at the target counts as none. Files are moved, never
+// copied-then-deleted - agent-state.json is the only copy of the fleet private
+// key. The store is the exception, see below.
 //
 // `to` must already exist. That is not laziness: on Windows the destination
 // has to be created *and* locked down before any secret is written into it, and
@@ -92,10 +111,17 @@ migration_report plan_migration(const std::string &from, const std::string &to,
 // into a folder this function created would leave a window where the
 // configuration and the private key sit somewhere world-readable.
 //
+// The agent's database (storage\) has to be closed. If something has it open,
+// `in_use` says so and nothing at all is moved. It is copied before anything else
+// moves, so that a copy that fails leaves everything as it was, and the original
+// is removed last, when nothing else failed. Nor does anything move when its
+// folder cannot be restricted at the destination.
+//
 // Pass require_pristine on the first switch into a folder the caller just
 // created and adopted; see destination_policy.
 migration_report apply_migration(const std::string &from, const std::string &to,
-                                 destination_policy policy = destination_policy::adopt_existing);
+                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use,
+                                 const store_restrictor &restrict_store = &restrict_storage);
 
 // ---------------------------------------------------------------------------
 // Getting the destination ready - the part both callers must do identically.
@@ -113,8 +139,9 @@ migration_report apply_migration(const std::string &from, const std::string &to,
 // Windows and a permissive no-op elsewhere, where the folder's permissions are
 // the package's business.
 struct destination_acl {
-  // Owned by SYSTEM or Administrators, no grant to anyone else, and not a
-  // junction or link. Asked of the folder and of every entry in it.
+  // Owned by SYSTEM or Administrators, no grant to anyone else (the service's
+  // account included), and not a junction or link. Asked of the folder and of
+  // every entry in it.
   std::function<bool(const std::string &, std::list<std::string> &)> is_protected;
   std::function<bool(const std::string &, std::list<std::string> &)> protect_directory;
   std::function<bool(const std::string &, std::list<std::string> &)> reset_to_inherited;
@@ -145,6 +172,9 @@ struct prepared_destination {
   // True when existing content was accepted under adoption::if_restricted.
   bool adopted_leftover = false;
   std::string error;
+  // What an operator should be told about the access to a destination that was
+  // restricted all the same; usually nothing.
+  std::string access_note;
   // Detail for an installer log or a CLI: ACL errors, what was adopted.
   std::vector<std::string> log;
 };

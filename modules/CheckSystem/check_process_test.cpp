@@ -257,6 +257,55 @@ TEST(ProcessInfoGauges, WorkingSetPctUsesTotalPhysicalMemory) {
   EXPECT_EQ(25, p.get_working_set_pct());               // 2/8 = 25%
 }
 
+TEST(ProcessInfoGauges, MemoryPctHasTwoDecimals) {
+  process_info p;
+  p.WorkingSetSize = 21;
+  EXPECT_DOUBLE_EQ(0, p.get_memory_pct());  // no base: never a divide-by-zero
+  p.total_physical_memory = 9000;
+  EXPECT_DOUBLE_EQ(0.23, p.get_memory_pct());
+}
+
+TEST(ProcessInfoPlus, CpuSharesAreSummedAndUnknownIfOneIs) {
+  process_info total, a, b;
+  total.has_cpu_share = a.has_cpu_share = b.has_cpu_share = true;
+  a.cpu_share = 0.25;
+  b.cpu_share = 0.504;
+  total += a;
+  total += b;
+  EXPECT_TRUE(total.has_cpu_share);
+  EXPECT_DOUBLE_EQ(0.75, total.get_cpu_pct());
+  b.has_cpu_share = false;
+  total += b;
+  EXPECT_FALSE(total.has_cpu_share);
+}
+
+TEST(ApplyCpuDelta, CpuPctIsUnknownWithoutASampleOfThisProcess) {
+  process_checks::cpu_delta sample;
+  sample.kernel_pct = 1;
+  sample.user_pct = 2;
+  sample.total_pct = 3;
+  sample.total_share = 2.96;
+  sample.creation_time = 1000;
+  const process_checks::cpu_delta_map deltas = {{42, sample}};
+  const auto applied = [&deltas](const int pid, const unsigned long long created) {
+    process_info p;
+    p.pid = pid;
+    p.creation_time = created;
+    p.total_time = 777;  // cumulative seconds
+    process_checks::active::apply_cpu_delta(p, deltas);
+    return p;
+  };
+  const process_info sampled = applied(42, 1000);
+  EXPECT_TRUE(sampled.has_cpu_share);
+  EXPECT_DOUBLE_EQ(2.96, sampled.get_cpu_pct());
+  EXPECT_EQ(3, sampled.get_total_time());
+  // Not sampled yet, and one that took over a sampled pid.
+  for (const process_info &p : {applied(43, 1000), applied(42, 1001)}) {
+    EXPECT_FALSE(p.has_cpu_share);
+    EXPECT_EQ(0, p.get_total_time());
+  }
+}
+
 TEST(ProcessInfoGauges, PagefilePctUsesCommitLimit) {
   process_info p;
   p.PageFileUsage = 1ull * 1024 * 1024 * 1024;    // 1 GB committed

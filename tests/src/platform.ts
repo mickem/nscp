@@ -28,9 +28,7 @@ export const onDarwin = process.platform === "darwin";
 export const onUnix = !onWindows;
 
 /**
- * The check modules the macOS build does not carry yet. CheckDisk and
- * CheckLogFile read the Linux kernel (mntent, inotify) and each module's
- * `module.cmake` skips it on Darwin until a Darwin data source exists;
+ * The check modules the macOS build does not carry yet:
  * PythonScript needs Boost.Python, which build-macos.yml leaves out.
  *
  * A suite that loads one of them gates on `describeWithModules(...)` in
@@ -43,13 +41,49 @@ export const onUnix = !onWindows;
  * and Windows these modules are always built, and a suite that quietly
  * skipped because one was missing there would be hiding a broken package.
  */
-const NOT_BUILT_ON_DARWIN: ReadonlySet<string> = new Set([
-  "CheckDisk",
-  "CheckLogFile",
-  "PythonScript",
-]);
+const NOT_BUILT_ON_DARWIN: ReadonlySet<string> = new Set(["PythonScript"]);
 
 /** True when this platform's build carries `module`. */
 export function moduleBuiltHere(module: string): boolean {
   return !(onDarwin && NOT_BUILT_ON_DARWIN.has(module));
+}
+
+let elevated: boolean | undefined;
+
+/**
+ * True when the suite - and so every agent it starts - runs with
+ * administrative rights: an elevated token on Windows, root elsewhere.
+ *
+ * For the few cases whose subject cannot be seen at all without them
+ * (csrss.exe, which an unelevated agent cannot open even with the limited
+ * right). CI runs elevated, so gating on this loses no coverage there; on a
+ * developer's ordinary shell the case skips instead of failing on something
+ * the change under test has no part in.
+ *
+ * Read from the integrity level in `whoami /groups`, by SID (High or System),
+ * so the answer does not depend on the language Windows speaks. The full path
+ * matters: from Git Bash a bare `whoami` is the MSYS one. A function rather
+ * than a constant so only the suites that ask pay for the process.
+ */
+export function runningElevated(): boolean {
+  if (elevated === undefined) {
+    if (!onWindows) {
+      elevated = process.getuid?.() === 0;
+    } else {
+      // Imported here, not at the top: this file must stay loadable by the
+      // harness modules that run before a test context exists, and most
+      // suites never ask.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { execFileSync } = require("child_process") as typeof import("child_process");
+      const whoami = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\whoami.exe`;
+      try {
+        elevated = /S-1-16-(12288|16384)\b/.test(
+          execFileSync(whoami, ["/groups"], { encoding: "latin1" }),
+        );
+      } catch {
+        elevated = false;
+      }
+    }
+  }
+  return elevated;
 }

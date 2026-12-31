@@ -165,6 +165,22 @@ Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:
 {{/perf}}
 {{/lines}}
 {{/has_perf}}
+{{#has_context}}
+
+Diagnostics of the agent's machine{{#context.captured}}, taken {{context.captured}}{{/context.captured}}:
+{{#context.tables}}
+
+{{title}}
+{{text}}
+{{#more}}
+  and {{more}} more rows
+{{/more}}
+{{/context.tables}}
+{{#context.truncated}}
+
+(context truncated: not everything that was collected fits in a mail)
+{{/context.truncated}}
+{{/has_context}}
 
 -- 
 NSClient++ on {{host}}, check "{{command}}", {{time}}
@@ -200,12 +216,39 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 {{/lines}}
   </table>
 {{/has_perf}}
+{{#has_context}}
+  <div style="margin:16px 0 0;color:#666">Diagnostics of the agent's machine{{#context.captured}}, taken {{context.captured}}{{/context.captured}}</div>
+{{#context.tables}}
+  <div style="margin:12px 0 4px;font-weight:600">{{title}}</div>
+{{#empty}}
+  <div style="color:#666;font-size:13px">(no rows)</div>
+{{/empty}}
+{{^empty}}
+  <table style="border-collapse:collapse;font-size:13px">
+    <tr style="text-align:left;color:#666">{{#columns}}<th style="padding:2px 12px 2px 0">{{.}}</th>{{/columns}}</tr>
+{{#rows}}
+    <tr>{{#.}}<td style="padding:2px 12px 2px 0">{{.}}</td>{{/.}}</tr>
+{{/rows}}
+  </table>
+{{/empty}}
+{{#more}}
+  <div style="color:#666;font-size:13px">and {{more}} more rows</div>
+{{/more}}
+{{/context.tables}}
+{{#context.truncated}}
+  <div style="margin-top:12px;color:#666;font-size:13px">(context truncated: not everything that was collected fits in a mail)</div>
+{{/context.truncated}}
+{{/has_context}}
   <div style="margin-top:16px;color:#999;font-size:12px">NSClient++ on {{host}}, {{time}}</div>
 </div>
 ```
 
 To change the layout, save these as `alert.html` and `alert.txt`, edit them, and
 point `template file` and `text template file` at them.
+
+The `has_context` block prints nothing unless the target sets
+[`include context`](#what-the-machine-looked-like-include-context); a mail
+without it is the mail these templates sent before they had the block.
 
 ##### Mail on changes only
 
@@ -524,6 +567,106 @@ An agent that is down sends nothing: no problem, no reminder, no recovery, no
 removal and no heartbeat, for any check, until it runs again. That is a limit of mailing
 from the monitored host itself, not something a setting can change; watch the
 agent from somewhere else if that matters.
+
+##### What the machine looked like: `include context`
+
+An alert says that the CPU is critical; it does not say what was using it. The
+agent can know: with `capture diagnostics = true` under
+`/settings/core/failed checks` the core keeps small tables of what is going on
+- the processes using the most CPU and memory, services in trouble, the last
+failed checks - and records every failed check with the latest of them (see
+[Diagnostics context](../../api/rest/failures.md#diagnostics-context)).
+`include context = diagnostics` on a target puts those tables in its mails:
+
+```ini
+[/settings/core/failed checks]
+capture diagnostics = true
+
+; Which tables there are is the producing module's to say. On Windows the
+; section is /settings/system/windows/diagnostics.
+[/settings/system/unix/diagnostics]
+processes = true
+
+[/settings/SMTP/client/targets/default]
+include context = diagnostics
+```
+
+| `include context` | What a mail carries |
+|-------------------|---------------------|
+| `none` (default)  | The check's result and nothing else. |
+| `diagnostics`     | The result, and after its performance data the tables of the diagnostics snapshot. |
+
+Only `diagnostics` is supported. The core can also record a failure with a
+metrics snapshot, but that is thousands of values with no sensible place in a
+mail, so there is no `metrics` and no `all`; a value that is not known is
+reported as an error when the module loads and is treated as `none`.
+
+The tables are of **the whole machine, not of the check**. A snapshot is taken
+once every `diagnostics interval` and shared by every check that fails in that
+interval, so the mail does not look for "its" failure: when the mail is built
+it reads the snapshot of the newest failed check in the core's log, and uses it
+if that failure is within two minutes of when the result the mail is about
+arrived. It is therefore the machine as it was up to one interval before the
+check failed, and the machine the **agent** runs on - also for a result the
+agent only relays for another host.
+
+Which mails carry it:
+
+| Mail | Context |
+|------|---------|
+| `problem`, `change`, `reminder` (`notify = changes`) | yes |
+| A result that is not `OK` on a target with `notify = all` | yes |
+| `recovery`, `removed`, a result that is `OK` | no |
+| A heartbeat | no |
+| `nscp smtp test`, `submit_smtp` on the command line or over REST | no |
+
+A mail goes out without context, and without an error, whenever there is none
+to show: `capture diagnostics` is off, no diagnostics round has run yet, the
+snapshot was released to stay within `metrics context budget`, the newest
+failure is more than two minutes from the result (a mail that waited in the
+queue behind a server that was down, a reminder for a check that last reported
+long ago, a result restored after a restart), or the core predates the
+failed-check log. The reason is in the debug log. Nothing is read for a target
+without the setting, and nothing is held for a mail that waits: the tables are
+read when the mail is sent, so a retried mail may carry a later snapshot or
+none.
+
+What a mail carries is bounded, whatever the tables hold:
+
+| Limit | Value | What is said when it is reached |
+|-------|-------|---------------------------------|
+| Tables | 10 | `(context truncated: ...)` at the end |
+| Rows per table | 20 | `and N more rows` under the table |
+| Columns per table | 12 | `(context truncated: ...)` at the end |
+| Bytes per cell | 200, cut between characters | the cell ends in `...` |
+| The whole context | 64 KiB, as the built-in HTML prints it | `and N more rows` under the table it ended in, and `(context truncated: ...)` |
+
+A cell is always one line: a table cell that holds several (an event log
+message) is shown up to its first line break. In the HTML body every cell is
+escaped, like everything else a check or a process supplies.
+
+A template of your own gets the same tables in its document:
+
+| Field | What it holds |
+|-------|---------------|
+| `has_context` | Whether the mail has a context at all. |
+| `context.captured` | When the snapshot was taken, local time. |
+| `context.tables` | One item per table, with `name` (`processes.top_cpu`), `title` (its description, or the name when it has none), `columns` (the column names, with the unit in brackets), `rows` (a list of rows, each a list of cells as text), `empty` (no rows), `more` (rows left out; absent when none) and `text` (the whole table as aligned plain text, for a template that is not HTML). |
+| `context.truncated` | Whether tables, columns or rows were left out for size. |
+
+`{{#rows}}{{#.}}<td>{{.}}</td>{{/.}}{{/rows}}` walks the rows and their cells;
+the built-in templates above show both forms. Never print a cell with
+`{{{.}}}` in an HTML template: a process is called whatever its owner chose.
+
+**What this sends off the host.** The tables name the processes running on the
+machine, the services in trouble with their executable and the account they
+run as, quote event log or journal messages, and list the other checks that
+failed with the first line of their output - to every recipient of the target,
+and in the clear when the target has `security = none`. That is why it is off
+by default, and why it is a setting of the target that a request cannot
+change. Send it only to recipients who may read it, over `starttls` or `tls`;
+`prune pattern` under `/settings/core/failed checks` leaves a table out of
+every snapshot by name.
 
 ##### What is sent
 

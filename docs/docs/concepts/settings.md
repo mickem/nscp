@@ -590,6 +590,7 @@ actually on disk.
 | base-path        | runtime | Folder holding `nscp.exe`  | Folder holding `nscp`      | Synonym for `exe-path`.                                                |
 | shared-path      | mixed   | `${exe-path}` (legacy), `${common-appdata}/NSClient++` (modern) | /usr/lib/nsclient | Moves with `[layout] mode` on Windows. The package directory on Linux: root-owned, not written at runtime. |
 | data-path        | runtime | The user's profile folder  | /var/lib/nsclient          | Writable per-machine state on Linux; the same as `${appdata}` on Windows. |
+| storage-path     | static  | ${shared-path}/storage     | ${data-path}               | Where the agent's store, `nsclient.sqlite3`, is. Follows the layout on Windows — see [Stored state](storage.md#where-it-lives). |
 | certificate-path | static  | ${shared-path}/security    | ${etc}/nsclient/security   | Certificates and keys, and the CA client certificates are verified against. On Linux written by root and only read by the service — see [File layout](file-layout.md#certificates). |
 | module-path      | static  | ${exe-path}/modules        | ${shared-path}/modules     |                                                                        |
 | web-path         | static  | ${shared-path}/web         | ${shared-path}/web         | Stays with the program, never in the writable state — see [File layout](file-layout.md#the-web-root-stays-with-the-program). |

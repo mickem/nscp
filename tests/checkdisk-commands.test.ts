@@ -27,15 +27,16 @@ import {
   perfOf,
   pollQuery,
   setupQueryNscp,
+  onDarwin,
   onWindows,
   describeWithModules,
+  itOnDarwin,
 } from "@fixtures/index";
 
 jest.setTimeout(300_000);
 
 const ROOT_DRIVE = onWindows ? "c:" : "/";
 
-// Skipped where the build has no CheckDisk (macOS, until it is ported).
 describeWithModules("CheckDisk")("CheckDisk commands", () => {
   let nscp: NscpInstance;
   let key: string;
@@ -203,6 +204,76 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
 
   // --- check_disk_io ----------------------------------------------------------
 
+  itOnDarwin("check_disk_io names whole disks, not partitions or volumes", async () => {
+    // The statistics are kept per block storage driver, which is the whole
+    // disk: disk0, never disk0s2 or the APFS volume disk3s1.
+    const q = await pollQuery(
+      key,
+      "check_disk_io",
+      {
+        filter: "name != '_Total'",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "<${name}>",
+      },
+      (r) => r.result === OK,
+    );
+    expect(q.result).toBe(OK);
+    const names = messageOf(q).match(/<[^>]*>/g) ?? [];
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toMatch(/^<disk\d+>$/);
+  });
+
+  itOnDarwin("check_disk_health joins a mounted volume to the disk under it", async () => {
+    // / is a snapshot of a volume of an APFS container on a partition of the
+    // physical disk. When the walk from the volume to that disk works, the
+    // disk's I/O is on the volume's row and the disk is not an I/O-only row
+    // of its own - so some disk check_disk_io lists is missing from them.
+    const names = async (command: string, filter: string, some: boolean): Promise<string[]> => {
+      const q = await pollQuery(
+        key,
+        command,
+        {
+          filter,
+          warning: "none",
+          critical: "none",
+          "empty-state": "ok",
+          "top-syntax": "${list}",
+          "detail-syntax": "<${name}>",
+        },
+        // The collector's first sample may not be in yet.
+        (r) => r.result === OK && (!some || messageOf(r).includes("<")),
+      );
+      expect(q.result).toBe(OK);
+      return messageOf(q).match(/<[^>]*>/g) ?? [];
+    };
+    const disks = await names("check_disk_io", "name != '_Total'", true);
+    const ioOnly = await names("check_disk_health", "has_space = 0 and name != '_Total'", false);
+    expect(disks.length).toBeGreaterThan(0);
+    expect(disks.filter((d) => !ioOnly.includes(d)).length).toBeGreaterThan(0);
+  });
+
+  it("the default load thresholds are the platform's own measure of a slow disk", async () => {
+    // Busy time where it is measured. macOS only has the time spent on
+    // requests, which reads 100% on a fast disk under parallel load, so the
+    // defaults are on latency there - for both checks.
+    const load = onDarwin
+      ? ["total_latency > 20", "total_latency > 50"]
+      : ["percent_disk_time > 80", "percent_disk_time > 95"];
+    for (const command of ["check_disk_io", "check_disk_health"]) {
+      const q = await executeQuery(key, command, { "show-default": "true" });
+      const line = messageOf(q);
+      expect(line).toContain(load[0]);
+      expect(line).toContain(load[1]);
+      // Only the thresholds: the detail syntax prints the busy share on
+      // every platform.
+      const thresholds = (line.match(/"(?:warning|critical)=[^"]*"/g) ?? []).join(" ");
+      expect(thresholds).toContain(load[0]);
+      if (onDarwin) expect(thresholds).not.toContain("percent_disk_time");
+    }
+  });
+
   it("check_disk_io reports per-device IO rates after collector warm-up", async () => {
     const args = {
       warning: "total_bytes_per_sec > 999999999999",
@@ -315,6 +386,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
       "check_disk_health",
       {
         filter: "has_space = 0",
+        "empty-state": "ok",
         "detail-syntax": "${name}=${free_pct}",
         warning: "percent_disk_time > 999999",
         critical: "percent_disk_time > 999999",
@@ -351,6 +423,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
       "check_disk_health",
       {
         filter: "has_space = 0",
+        "empty-state": "ok",
         warning: "has_space = 1 and free_pct < 20",
         critical: "has_space = 1 and free_pct < 10",
       },
@@ -732,8 +805,8 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
 
   // --- inodes (check_drivesize, Linux) --------------------------------------
 
-  it("check_drivesize exposes inode counts (Linux)", async () => {
-    if (onWindows) return; // inode keywords are a Unix statvfs concept.
+  it("check_drivesize exposes inode counts (Unix)", async () => {
+    if (onWindows) return; // inode keywords are a Unix statvfs/statfs concept.
     const q = await executeQuery(key, "check_drivesize", {
       drive: ROOT_DRIVE,
       warning: "inodes_used_pct > 100",
@@ -846,23 +919,23 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     }
   });
 
-  // --- check_mount (Linux) ---------------------------------------------------
+  // --- check_mount (Unix) ----------------------------------------------------
 
-  it("check_mount confirms the root filesystem is mounted (Linux)", async () => {
+  it("check_mount confirms the root filesystem is mounted (Unix)", async () => {
     if (onWindows) return; // check_mount is implemented on Unix.
     const q = await executeQuery(key, "check_mount", { mount: ROOT_DRIVE });
     expect(q.result).toBe(OK);
     expect(messageOf(q)).toMatch(/mounts are as expected/i);
   });
 
-  it("check_mount reports a missing mount as critical (Linux)", async () => {
+  it("check_mount reports a missing mount as critical (Unix)", async () => {
     if (onWindows) return;
     const q = await executeQuery(key, "check_mount", { mount: "/no/such/mount/point" });
     expect(q.result).toBe(CRITICAL);
     expect(messageOf(q)).toMatch(/not mounted/i);
   });
 
-  it("check_mount detects an unexpected fstype (Linux)", async () => {
+  it("check_mount detects an unexpected fstype (Unix)", async () => {
     if (onWindows) return;
     const q = await executeQuery(key, "check_mount", { mount: ROOT_DRIVE, fstype: "no_such_fs" });
     // fstype mismatch on a specific mount -> issue -> warning by default.

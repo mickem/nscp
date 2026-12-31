@@ -181,6 +181,7 @@ A quick breakdown of the options:
   one file) when it does not exist yet. `--https` is still accepted and means the same as leaving it out. On Linux,
   where the command runs under `sudo` and the packaged service runs as `nsclient`, a generated certificate is handed to
   the service account (the owner of `${data-path}`) so the service can load it; an existing certificate is left as is.
+  On Windows the command prints the `icacls` command to run when the service runs under an account that cannot read it.
 * `--insecure`: Serve cleartext HTTP instead — sets `allow insecure = true`, writes no certificate and moves the
   port from `8443` to `8080` when it is the default. Session keys and passwords then travel in clear, so only for
   loopback or behind a TLS-terminating proxy.
@@ -190,7 +191,9 @@ A quick breakdown of the options:
   [Passwords](#passwords)).
 * `--disable-admin`: Lock out the built-in admin user — no admin row is created, the REST script-upload endpoint
   becomes unreachable. Recommended for monitoring-only deployments. Mutually exclusive with `--password`; create a
-  dedicated user separately (see below).
+  dedicated user separately (see below). A later `nscp web install` keeps the lockout, with or without `--password`, and
+  generates no password while it is in force. To use `admin` again, give it a password with
+  `nscp web password --set <password> --only-web` first, then set `disable admin user = false`.
 
 For a monitoring-only deployment (no remote reconfiguration through the WEB UI), combine `--disable-admin` with a
 dedicated user:
@@ -365,6 +368,52 @@ By default, NSClient++ is running as `local system` which is a easy as it is alw
 A more secure approach is to use a dedicated user account.
 This user account should be a local user account with only relevant admin right given the things you check.
 
+On Windows the agent restricts what it creates to SYSTEM and Administrators, and never adds the service's account by
+itself. A command that creates something the account cannot use says so, with the `icacls` command to run. To set the
+account up, give it *Modify* from an elevated prompt (`HOST\svc-nscp` stands for your account).
+
+On the modern layout, on the shared folder:
+
+```batch
+icacls "%ProgramData%\NSClient++" /grant "HOST\svc-nscp:(OI)(CI)M"
+```
+
+On the legacy layout, on the parts of the install folder the agent writes (skip the ones that do not exist yet, or
+create them first):
+
+```batch
+icacls "%ProgramFiles%\NSClient++\security" /grant "HOST\svc-nscp:(OI)(CI)M"
+icacls "%ProgramFiles%\NSClient++\log" /grant "HOST\svc-nscp:(OI)(CI)M"
+icacls "%ProgramFiles%\NSClient++\fleet" /grant "HOST\svc-nscp:(OI)(CI)M"
+icacls "%ProgramFiles%\NSClient++\cache" /grant "HOST\svc-nscp:(OI)(CI)M"
+```
+
+In both layouts, on the `storage` folder, which holds the agent's stored state and has an access list of its own. This
+creates it when it does not exist yet, and restricts it to SYSTEM (`S-1-5-18`), Administrators (`S-1-5-32-544`) and the
+account. For the modern layout, use `%ProgramData%` in place of `%ProgramFiles%`:
+
+```batch
+mkdir "%ProgramFiles%\NSClient++\storage"
+icacls "%ProgramFiles%\NSClient++\storage" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "HOST\svc-nscp:(OI)(CI)M"
+```
+
+A certificate `nscp` generates has an access list of its own and does not follow the folder's, so grant that file
+separately when the command asks for it.
+
+**Keep the account out of the private key of a generated CA.** The key mints client certificates that
+`verify mode = peer-cert` accepts, and the service never reads it. It is `security\ca-key.pem`, or for a CA certificate
+with another name the file beside it with `-key` added (`company-ca.pem` has `company-ca-key.pem`). A key that a layout
+migration moved inherits the folder's access. After granting access to a folder that holds such a key, restrict the key
+to SYSTEM (`S-1-5-18`) and Administrators (`S-1-5-32-544`), and check the result:
+
+```batch
+icacls "%ProgramData%\NSClient++\security\ca-key.pem" /setowner *S-1-5-32-544
+icacls "%ProgramData%\NSClient++\security\ca-key.pem" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F
+icacls "%ProgramData%\NSClient++\security\ca-key.pem"
+```
+
+If the last command still lists the service's account, remove it with `/remove "HOST\svc-nscp"`.
+
 > TODO: Add example of creating a user account and setting up NSClient++ to use it.
 > TODO: Add example of permissions needed for various checks.
 
@@ -396,11 +445,22 @@ itself stays in Program Files. The practical effect:
 | `nsclient.ini` (passwords) | readable by any user | SYSTEM + Administrators |
 | TLS private key, fleet identity | readable by any user | SYSTEM + Administrators |
 | Log file | readable by any user | SYSTEM + Administrators |
+| Stored state (`storage\nsclient.sqlite3`) | SYSTEM + Administrators | SYSTEM + Administrators |
 | Who can *modify* configuration and scripts | administrators | administrators |
+
+The agent's stored state - the web server's session table, an SMTP target's
+state, what scripts keep - moves with the layout, and is the one part of the
+legacy folder the agent restricts itself: it creates `storage\` for SYSTEM and
+Administrators only. If the service runs under an account of its own, give that
+account *Modify* on `storage\` as described in [User account](#user-account). See
+[Permissions and ownership](../concepts/storage.md#permissions-and-ownership).
 
 It also stops the agent needing write access to its own install directory: a
 non-administrator running `nscp client ...` no longer tries to open a log file
 under Program Files.
+
+A service that runs under an account of its own has to be let into the folder:
+see [User account](#user-account). The agent leaves that entry in place.
 
 ### Should you use it?
 
@@ -432,7 +492,9 @@ reinstalling:
 
 ```shell
 nscp settings --migrate-layout modern --dry-run    # show exactly what will move
-nscp settings --migrate-layout modern              # move it, then restart the service
+net stop nscp                                      # the database cannot be moved while it is open
+nscp settings --migrate-layout modern              # move it
+net start nscp
 ```
 
 See [File layout](../concepts/file-layout.md) for what lives where in each
@@ -939,7 +1001,8 @@ would trust with a local administrator login on the host.
 A wildcard grants the whole category, so `scripts.*` and `settings.*` sit on this list as well. The module controls
 (`modules.load`, `modules.enable`, `modules.put`) only act on modules already installed, so they are not code execution on
 their own, but they switch on whatever the configuration already defines for those modules; treat them as administrative
-too. `logs.put` is not on the list, but it lets the caller write any line, with any source file and line number, into the
+too. `settings.save` cannot change a key, but it writes out every unsaved change in memory, whoever made it, so its
+holder decides when somebody else's trial change becomes permanent. `logs.put` is not on the list, but it lets the caller write any line, with any source file and line number, into the
 agent's log and the web UI's log view, so do not rely on that log as evidence of what a caller with that grant did.
 
 #### When you don't need WEB at all

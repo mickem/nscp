@@ -40,7 +40,7 @@ namespace shared_folder {
 // privileges it takes to get a real one there. The defaults are the real ones.
 struct acl_functions {
   std::function<bool(const std::string &, std::list<std::string> &)> is_reparse_point = &windows_acl::is_reparse_point;
-  std::function<windows_acl::protection(const std::string &, std::list<std::string> &)> inspect_protection = &windows_acl::inspect_protection;
+  std::function<windows_acl::protection(const std::string &, std::list<std::string> &, std::string *)> inspect_protection = &windows_acl::inspect_protection;
   std::function<bool(const std::string &, std::list<std::string> &)> protect_directory = &windows_acl::protect_directory;
   std::function<bool(const std::string &, std::list<std::string> &)> is_protected = &windows_acl::is_protected;
 };
@@ -49,9 +49,11 @@ enum class outcome {
   // Not the modern layout, or no shared folder to speak of: nothing was looked
   // at and nothing was touched.
   not_applicable,
-  // Already restricted to SYSTEM and Administrators. Left alone.
+  // Already restricted to SYSTEM, Administrators and the service's account.
+  // Left alone.
   already_restricted,
-  // The permissions could not be read. Left to the service, quietly.
+  // The permissions could not be read. Left to the service, quietly. Or they
+  // may be there for a service whose account is not known: left with a warning.
   cannot_inspect,
   // Created if it was missing, locked down, and verified.
   restricted,
@@ -106,7 +108,8 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
     boost::system::error_code ec;
     if (boost::filesystem::is_directory(shared, ec)) {
       std::list<std::string> state_errors;
-      switch (acl.inspect_protection(shared, state_errors)) {
+      std::string warning;
+      switch (acl.inspect_protection(shared, state_errors, &warning)) {
         case windows_acl::protection::restricted:
           LOG_DEBUG_CORE(shared + " is already restricted to SYSTEM and Administrators");
           return outcome::already_restricted;
@@ -116,6 +119,7 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
           // itself evidence that the folder is not open, and there is nothing
           // useful an unprivileged process could do about it either way.
           for (const std::string &e : state_errors) LOG_DEBUG_CORE("acl: " + e);
+          if (!warning.empty()) LOG_WARN_CORE(warning);
           LOG_DEBUG_CORE("Cannot inspect the permissions on " + shared + "; leaving that to the service");
           return outcome::cannot_inspect;
         case windows_acl::protection::open:
@@ -140,6 +144,7 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
                      " - it is readable by every user on this machine, including the configuration and the fleet identity.");
       return outcome::protect_failed;
     }
+    for (const std::string &e : errors) LOG_WARN_CORE(e);
     errors.clear();
     if (!acl.is_protected(shared, errors)) {
       // Setting the DACL and the DACL actually excluding everyone else are

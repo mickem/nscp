@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <net/socket/socket_helpers.hpp>
+#include <nscp/service_account.hpp>
 #include <sstream>
 #include <str/format.hpp>
 #include <str/utf8.hpp>
@@ -52,6 +53,8 @@
 #include <accctrl.h>
 #include <aclapi.h>
 #include <io.h>
+//
+#include <win/service_account.hpp>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -295,6 +298,44 @@ std::string socket_helpers::chown_repair_hint(const std::string &target, const s
   return std::string("chown ") + (recursive ? "-R " : "") + "--reference=" + reference + " " + target;
 }
 
+std::string socket_helpers::service_access_warning(const std::vector<std::string> &paths, const std::string &reference, const bool write) {
+#ifdef WIN32
+  static_cast<void>(reference);
+  return nsclient::service_account::access_warning(nsclient::service_account::resolve(), paths, write);
+#else
+  // Who the service is, as far as the disk says so: the owner of the state
+  // directory, or where that is missing or root's, of the folder the file was
+  // put in.
+  struct stat owner = {};
+  std::string whose;
+  std::vector<std::string> candidates{reference};
+  for (const std::string &path : paths) {
+    struct stat st = {};
+    if (::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) candidates.push_back(boost::filesystem::path(path).parent_path().string());
+  }
+  for (const std::string &candidate : candidates) {
+    struct stat st = {};
+    if (candidate.empty() || ::stat(candidate.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid == 0) continue;
+    owner = st;
+    whose = candidate;
+    break;
+  }
+  if (whose.empty()) return std::string();
+  std::vector<nsclient::service_account::created_path> unusable;
+  for (const std::string &path : paths) {
+    struct stat st = {};
+    if (path.empty() || ::stat(path.c_str(), &st) != 0) continue;
+    if (!nsclient::service_account::can_use({st.st_uid, st.st_gid, static_cast<unsigned long>(st.st_mode & 0777), S_ISDIR(st.st_mode)}, owner.st_uid,
+                                            owner.st_gid, write)) {
+      unusable.push_back({path, S_ISDIR(st.st_mode)});
+    }
+  }
+  return nsclient::service_account::no_access_warning(
+      whose == reference ? "The service runs as the owner of " + whose + ", which" : whose + " belongs to another account, which", unusable,
+      [&whose](const nsclient::service_account::created_path &p) { return chown_repair_hint(p.path, whose, false); });
+#endif
+}
+
 #ifdef USE_SSL
 namespace {
 // A probe that says "not there" rather than "could not look": boost clears the
@@ -448,6 +489,12 @@ void socket_helpers::validate_certificate(const std::string &certificate, std::l
         break;
     }
   };
+  // What the service cannot use all the same, said once for what was made.
+  const auto warn_unusable = [&list, &owner_reference](const std::vector<std::string> &paths) {
+    if (owner_reference.empty()) return;
+    const std::string warning = service_access_warning(paths, owner_reference);
+    if (!warning.empty()) list.emplace_back("WARNING: " + warning);
+  };
   if (certificate.empty()) return;
   {
     // The error_code overload: a parent this process cannot even traverse
@@ -507,6 +554,7 @@ void socket_helpers::validate_certificate(const std::string &certificate, std::l
         write_certs(certificate, false);
         hand_over(certificate, "certificate");
         hand_over_created();
+        warn_unusable({certificate});
       } catch (const std::exception &e) {
         list.emplace_back(std::string("WARNING: ") + e.what() + ". No certificate was generated.");
       }
@@ -523,6 +571,7 @@ void socket_helpers::validate_certificate(const std::string &certificate, std::l
         // as does a folder created here, so the service cannot replace or
         // unlink the key beside its certificate either.
         hand_over(certificate, "CA certificate");
+        warn_unusable({certificate});
       } catch (const std::exception &e) {
         list.emplace_back(std::string("WARNING: ") + e.what() + ". No CA was generated.");
       }
@@ -576,7 +625,7 @@ std::string format_name_common_name(const X509_NAME *name) {
   if (index < 0) return {};
   const X509_NAME_ENTRY *entry = X509_NAME_get_entry(mutable_name, index);
   if (!entry) return {};
-  ASN1_STRING *data = X509_NAME_ENTRY_get_data(const_cast<X509_NAME_ENTRY *>(entry));
+  const ASN1_STRING *data = X509_NAME_ENTRY_get_data(const_cast<X509_NAME_ENTRY *>(entry));
   if (!data) return {};
   unsigned char *utf8 = nullptr;
   const int length = ASN1_STRING_to_UTF8(&utf8, data);
@@ -1037,6 +1086,7 @@ int add_ext(X509 *cert, const int nid, const char *value) {
 using BIO_ptr = std::unique_ptr<BIO, decltype(&::BIO_free)>;
 using EVP_PKEY_ptr = std::unique_ptr<EVP_PKEY, decltype(&::EVP_PKEY_free)>;
 using X509_ptr = std::unique_ptr<X509, decltype(&::X509_free)>;
+using X509_NAME_ptr = std::unique_ptr<X509_NAME, decltype(&::X509_NAME_free)>;
 using BIGNUM_ptr = std::unique_ptr<BIGNUM, decltype(&::BN_free)>;
 using X509_EXTENSION_ptr = std::unique_ptr<X509_EXTENSION, decltype(&::X509_EXTENSION_free)>;
 using EVP_PKEY_CTX_ptr = std::unique_ptr<EVP_PKEY_CTX, decltype(&::EVP_PKEY_CTX_free)>;
@@ -1147,22 +1197,25 @@ void make_certificate(const X509_ptr &cert, EVP_PKEY_ptr &pkey, const std::strin
     throw socket_helpers::socket_exception("Failed to set public key: " + get_open_ssl_error());
   }
 
-  X509_NAME *name = X509_get_subject_name(cert.get());
+  const X509_NAME_ptr name(X509_NAME_new(), ::X509_NAME_free);
   if (!name) {
-    throw socket_helpers::socket_exception("Failed to get subject name: " + get_open_ssl_error());
+    throw socket_helpers::socket_exception("Failed to create subject name: " + get_open_ssl_error());
   }
 
-  if (X509_NAME_add_entry_by_txt(name, "C", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("SE"), -1, -1, 0) == 0) {
+  if (X509_NAME_add_entry_by_txt(name.get(), "C", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("SE"), -1, -1, 0) == 0) {
     throw socket_helpers::socket_exception("Failed to add C: " + get_open_ssl_error());
   }
-  if (X509_NAME_add_entry_by_txt(name, "O", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("NSClient++"), -1, -1, 0) == 0) {
+  if (X509_NAME_add_entry_by_txt(name.get(), "O", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("NSClient++"), -1, -1, 0) == 0) {
     throw socket_helpers::socket_exception("Failed to add O: " + get_open_ssl_error());
   }
-  if (X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>(common_name.c_str()), -1, -1, 0) == 0) {
+  if (X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char *>(common_name.c_str()), -1, -1, 0) == 0) {
     throw socket_helpers::socket_exception("Failed to add CN: " + get_open_ssl_error());
   }
 
-  if (X509_set_issuer_name(cert.get(), name) == 0) {
+  if (X509_set_subject_name(cert.get(), name.get()) == 0) {
+    throw socket_helpers::socket_exception("Failed to set subject name: " + get_open_ssl_error());
+  }
+  if (X509_set_issuer_name(cert.get(), name.get()) == 0) {
     throw socket_helpers::socket_exception("Failed to set issuer name: " + get_open_ssl_error());
   }
 
@@ -1525,7 +1578,7 @@ boost::asio::ssl::verify_mode socket_helpers::verify_mode_parser(const std::stri
 
 std::string socket_helpers::certificate_spki_sha256(X509 *cert) {
   if (cert == nullptr) return {};
-  X509_PUBKEY *pubkey = X509_get_X509_PUBKEY(cert);
+  const X509_PUBKEY *pubkey = X509_get_X509_PUBKEY(cert);
   if (pubkey == nullptr) return {};
   unsigned char *der = nullptr;
   const int len = i2d_X509_PUBKEY(pubkey, &der);

@@ -528,5 +528,6 @@ common:
 module: NSCAClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

@@ -1,18 +1,39 @@
 `NCPAServer` serves the [Nagios Cross-Platform Agent](https://github.com/NagiosEnterprises/ncpa) (NCPA) HTTP API on
 port `5693`, so Nagios Core and Nagios XI can poll NSClient++ with the stock `check_ncpa.py` plugin and the XI NCPA
 wizard, unmodified. The module measures nothing itself: it authenticates the request with the NCPA token and answers
-it from the agent's own checks.
+it from what the agent already has - its checks, and the facts its system module collects.
 
-This first release serves the `plugins/` node, which puts every NSClient++ check, alias and external script behind
-`check_ncpa.py -M plugins/<name>`. The built-in NCPA node tree (`cpu/`, `memory/`, `disk/`, `interface/`,
-`services/`, `processes/`, `system/`, `user/`) is not served yet; asking for one of those nodes is answered the way
-NCPA answers any node that does not exist.
+Two parts of the NCPA API are served:
 
-To use this module you need to enable it and give it a token:
+*   The **built-in nodes** `cpu/`, `memory/`, `disk/`, `interface/`, `services/`, `processes/`, `system/` and
+    `user/`, with NCPA's own check semantics (`-w`, `-c`, `-u`, `aggregate=`, `delta`), and `/testconnect/`, so the
+    Nagios XI NCPA wizard and the checks it or an existing NCPA service definition sends work as they are. See
+    [The built-in nodes](#the-built-in-nodes).
+*   The **`plugins/` node**, which puts every NSClient++ check, alias and external script behind
+    `check_ncpa.py -M plugins/<name>`.
+
+NCPA's Windows nodes `windowscounters/` and `logs/` are not served; asking for one of them is answered the way NCPA
+answers any node that does not exist.
+
+The quickest way to set it up is the install command, which enables the module and the three modules the built-in
+nodes are answered by (`CheckSystem`, `CheckDisk` and `CheckSecurity`), switches on the `os` facts they read, and stores the token
+hashed:
+
+```
+nscp ncpa install --token <a long random string> --allowed-hosts 127.0.0.1,192.168.0.10
+```
+
+To do the same by hand, enable the modules and give the server a token:
 
 ```
 [/modules]
 NCPAServer = enabled
+CheckSystem = enabled
+CheckDisk = enabled
+CheckSecurity = enabled
+
+[/settings/system/unix/facts]   ; /settings/system/windows/facts on Windows
+os = true
 
 [/settings/default]
 allowed hosts = 127.0.0.1,192.168.0.10
@@ -40,7 +61,7 @@ check_ncpa.py -H agent.example.com -t '<token>' -M plugins -l
 
 The answer is the check's own output, unchanged: the Nagios exit code becomes `returncode` and the message, followed by
 `|` and the performance data, becomes `stdout`. The `-w`, `-c`, `-u` and `-n` options of `check_ncpa.py` do not
-apply to `plugins/`: the thresholds belong in the check's own arguments.
+apply to `plugins/`, unlike the built-in nodes: the thresholds belong in the check's own arguments.
 
 `check_ncpa.py -M plugins -l` lists the queries the server exposes, aliases included.
 
@@ -56,6 +77,163 @@ name, joined with spaces and split again. The quoting rules are those of the NSC
 
 A backslash is never an escape, not even before a quote, so `"path=C:\Temp\"` ends where it appears to. To pass a
 double quote, put the value in single quotes.
+
+#### The built-in nodes
+
+```
+check_ncpa.py -H agent.example.com -t '<token>' -M cpu/percent -w 80 -c 90 -q 'aggregate=avg'
+check_ncpa.py -H agent.example.com -t '<token>' -M memory/virtual -w 80 -c 90
+check_ncpa.py -H agent.example.com -t '<token>' -M memory/swap/percent -w 50 -c 80
+check_ncpa.py -H agent.example.com -t '<token>' -M system/uptime
+check_ncpa.py -H agent.example.com -t '<token>' -M user/count -w 5 -c 10
+check_ncpa.py -H agent.example.com -t '<token>' -M 'disk/logical/|' -w 70 -c 90
+check_ncpa.py -H agent.example.com -t '<token>' -M interface/eth0/bytes_sent -d -u M -w 10 -c 100
+check_ncpa.py -H agent.example.com -t '<token>' -M services -q 'service=ssh,status=running'
+check_ncpa.py -H agent.example.com -t '<token>' -M processes -q 'name=nscp' -c 1:
+check_ncpa.py -H agent.example.com -t '<token>' -M memory -l
+```
+
+```
+OK: Percent was 0.20 % | 'percent'=0.20%;80;90;
+OK: Memory usage was 20.10 % (Available: 12.55 GiB, Total: 15.71 GiB, Free: 12.55 GiB, Used: 3.16 GiB) | 'available'=12.55GiB;;; 'total'=15.71GiB;;; 'percent'=20.10%;80;90; 'free'=12.55GiB;;; 'used'=3.16GiB;;;
+OK: Uptime was 49 minutes 1 second | 'uptime'=2941.00s;;;
+OK: Used disk space was 13.80 % (Used: 1.07 GiB, Free: 6.31 GiB, Total: 7.78 GiB) | 'used'=1.07GiB;;; 'free'=6.31GiB;;; 'total'=7.78GiB;;;
+OK: Bytes_sent was 0.06 MB/s | 'bytes_sent'=0.06;10;100;
+OK: ssh is running
+OK: Process count for processes named nscp was 1 
+Processes Matched
+PID: Name: Username: Exe: Memory: CPU
+-----------------------------------
+21586: nscp: root: 0.59 % (VMS 1.25 GiB, RSS 0.09 GiB): 0.25 %
+
+Total Memory: 0.59 % (VMS 1.25 GiB, RSS 0.09 GiB)
+Total CPU: 0.25 %
+ |  'process_count'=1;;1:; 'cpu'=0.25%;;; 'memory'=0.59%;;; 'memory_vms'=1.25GiB;;; 'memory_rss'=0.09GiB;;;
+```
+
+| Node                      | Serves                                                                               |
+|---------------------------|--------------------------------------------------------------------------------------|
+| `cpu/percent`             | Load per core, in percent; `aggregate=avg` (or `max`, `min`, `sum`) makes it one value |
+| `cpu/user`, `system`, `idle` | The share of each core's time spent in user code, in the kernel and idle          |
+| `cpu/count`               | The number of cores                                                                  |
+| `memory/virtual`          | Physical memory: `total`, `available`, `free`, `used`, `percent`                     |
+| `memory/swap`             | Swap (the page file on Windows): `total`, `free`, `used`, `percent`                  |
+| `disk/logical/<mount>`    | A file system: `used_percent`, `used`, `free`, `total`, `device_name`, `fstype`, and off Windows the inode counts `inodes`, `inodes_used`, `inodes_free`, `inodes_used_percent` |
+| `interface/<name>`        | A network interface, named as NCPA names it: on Windows by its connection (`Ethernet`), not the adapter (`Intel(R) PRO/1000 MT Desktop Adapter`), which names only an adapter without a connection, with any `/` written `\|`. Its children: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv` (per second), `errin`, `errout` (per second on Windows, totals elsewhere), `status` (0 up, 2 down, 3 unknown) |
+| `services`                | Each service and whether it is `running` or `stopped`; checked with `service=` (and `status=`, `match=`) |
+| `processes`               | The processes: `name`, `exe`, `cmd`, `pid`, `username`, `cpu_percent`, `mem_percent`, `mem_rss`, `mem_vms`; checked as a count, with the processes and their totals listed below the line. Selected with `name=`, `exe=`, `username=`, `cmd=` (and `match=`), `cpu_percent=`, `mem_percent=`, `mem_rss=`, `mem_vms=` (at least that much, the last two in `-u`) and `combiner=`; `short_output=1` leaves the list out |
+| `system`                  | `uptime`, `node`, `system`, `release` (`version` on Windows), `machine`, `processor`, `time`, `agent_version` |
+| `user`                    | `count` and `list`: the users logged on                                              |
+
+A disk is named by its mount point with every `/` (or `\`) written as `|`, as in NCPA: `disk/logical/|` is `/`,
+`disk/logical/|var|lib` is `/var/lib` and `disk/logical/C:|` is `C:\`. Off Windows every mount is listed, as in
+NCPA, less the file system types NCPA leaves out (`tmpfs`, `proc`, `overlayfs`, `fuse`, ... ), which are never
+looked into (`check_drivesize drive=all-mounts` with an `exclude-type=` for each). That includes the APFS volumes
+macOS hides from the Finder: `disk/logical/|System|Volumes|Data` is the volume the user's files are on, while `/`
+is the read-only system volume. `/testconnect/` answers
+`{"value": "Success."}` to a valid token and `{"error": "Bad token."}` to any other, as NCPA does.
+
+`-w` and `-c` take Nagios ranges (`80`, `10:`, `@10:20`) and are judged by the check that measures the node (see
+below), `-u` scales a byte value (`k`, `M`, `G`, `T`, `Ki`, `Mi`,
+`Gi`, `Ti`, or `B` for whole bytes) and a request that names no unit gets `default units`, which is `Gi` as in the
+configuration a stock NCPA agent ships with.
+
+The module measures nothing and judges no threshold itself. Each node is answered by one of the agent's own checks,
+run with the request's `-w` and `-c` translated into the check's filter expressions, so the status is the check's:
+
+| Node                                  | Answered by                                          | `-w 80` becomes          |
+|---------------------------------------|------------------------------------------------------|--------------------------|
+| `cpu/percent`, `user`, `system`, `idle` | `check_cpu time=5s`, per core (`aggregate=avg`: the `total` row) | `load > 80`, `user > 80`, ... |
+| `cpu/count`                           | `check_cpu`, the number of cores it lists             | `count > 80`             |
+| `memory/virtual`                      | `check_memory type=available type=physical` (`type=physical` on Windows), judged on the available row | `type = 'available' and (used > 80%)` |
+| `memory/swap`                         | `check_pagefile`, its `total` row                     | `used > 80%`             |
+| `memory/*/used`, `total`, `free`      | as their parent, in bytes after `-u`                  | `used > 85899345920B` (`-u Gi`) |
+| `system/uptime`                       | `check_uptime`                                        | `uptime > 80`            |
+| `user/count`, `user/list`             | `check_users` (`CheckSecurity`)                       | `count > 80`             |
+| `disk/logical/<mount>`                | `check_drivesize` (`CheckDisk`), that drive alone     | `used > 80%`             |
+| `disk/logical/<mount>/used`, `free`, `total` | as their parent, in bytes after `-u` (`free` is `user_free`) | `used > 85899345920B` (`-u Gi`) |
+| `interface/<name>`, `bytes_sent`, `bytes_recv` | `check_network`, that interface alone (`sent`, `received`) | `sent > 80` (`sent > 80000000` with `-u M`) |
+| `interface/<name>/packets_sent`, `packets_recv`, `errin`, `errout` | `check_network` (`sent_packets`, `received_packets`, `rx_errors`, `tx_errors`; on Windows `packets_out`, `packets_in`, `errors_in`, `errors_out`) | `sent_packets > 80` |
+| `services`                            | `check_service`, the services named; `status=running` makes it `critical=` not running | - |
+| `processes`                           | `check_process delta=true`, the processes selected (`exe`, `filename` for `exe=`, `command_line` for `cmd=`, `cpu_pct`, `memory_pct`, `rss`, and for `mem_vms` `virtual`, on Windows `pagefile`) | `count > 80`             |
+
+The rest of `system` - `system`, `release` (`version` on Windows), `machine` and `processor` - is only shown, never
+judged, and comes from the system module's `os` facts. They are off until switched on (`os = true` above, which
+`nscp ncpa install` writes); without them `system` reports only `node`, `uptime`, `time` and `agent_version`. The NCPA
+server page of the web UI says when the facts are off or a module is missing, and switches the facts on.
+
+A check that does not answer - its module is not loaded, or its collector is still warming up in the first seconds
+after a start - leaves its part of the tree out of a walk, and a check request it would judge answers with the
+check's own message as UNKNOWN.
+
+##### Differences from a real NCPA agent
+
+*   `cpu/user`, `cpu/system` and `cpu/idle` are percentages of the last sample; NCPA reports milliseconds of CPU time
+    since boot. `cpu/percent`, the node the wizard and nearly every service definition use, means the same in both.
+*   The CPU values are `check_cpu`'s, averaged over the last five seconds; NCPA measures for half a second while the
+    request waits.
+*   The thresholds are judged by the check, on the value it measured: a memory percentage is compared unrounded
+    (NCPA rounds to one decimal first), and the range syntax the check accepts is a little wider than NCPA's.
+*   Thresholds on a value NCPA changes before judging it - `aggregate=max`, `min` or `sum` on a `cpu` node, or
+    `delta` - and on `system/time`, which no check measures, answer UNKNOWN with a message saying so. Without
+    thresholds those options work as in NCPA. `aggregate=avg`, what the Nagios XI wizard sends, is judged on
+    `check_cpu`'s `total` row.
+*   `system` has no `timezone`, no `os_release` (NCPA 3.5), and no `version` off Windows (no `release` on Windows):
+    no check or fact holds the time zone, the os-release fields or the kernel build string. `processor` is the
+    architecture; NCPA's is what `uname -p` prints, which is empty on Debian and Ubuntu, and on Windows the CPU's
+    name (`Intel64 Family 15 Model 107 Stepping 1, GenuineIntel`).
+*   `memory/virtual/used` off Windows is total less available, the share `percent` is computed from; psutil, and so
+    NCPA, also leaves the reclaimable cache out of its `used`, so on Linux the two can differ by a little. `percent`,
+    `available` and `free` are the same as NCPA's: `available` is `MemAvailable` (`check_memory type=available`) and
+    `free` is `MemFree` (`type=physical`).
+*   `memory/swap` has no `swapped_in` and `swapped_out`, and `user` has no `countlist`.
+*   A literal `delta=False` (or `0`, `no`, `off`) is read as "no delta"; a real agent reads any value at all, that
+    one included, as "delta". `check_ncpa.py` sends `delta=1` or nothing, which mean the same in both.
+*   A request without a token is answered with `{"error": "Incorrect credentials given."}`; a real agent redirects it
+    to its login page. `check_ncpa.py` reports both as a failure.
+*   `system/agent_version` is the NSClient++ version, or `hidden` with `expose version = false`.
+*   The interface values are `check_network`'s, already per second, so `delta` (`-d`) changes nothing but the unit,
+    and a threshold on them still works with it. NCPA keeps the raw counters and works the rate out itself, so its
+    first `-d` check after a start reports 0. A disk's `used_percent` is used over total, the share
+    `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
+    reserved blocks it is a little higher.
+*   On Windows the loopback (`Loopback Pseudo-Interface 1`) is not listed under `interface`: `check_network` lists
+    network adapters, and it is not one. Interfaces may also be listed in another order than NCPA's.
+*   A walk of the root fills `cpu/percent` and `services`, which NCPA leaves empty there.
+*   `disk/logical` lists the mounts NSClient++ can see. The packaged systemd unit runs it in a mount namespace of its
+    own, where systemd's per-service credential mounts (`/run/credentials/<unit>`, `ramfs`, size 0) are not
+    mounted, so the ones NCPA lists there are missing.
+*   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
+    and `dropout` have no source and are left out.
+*   A process's CPU use is measured over one second, as a share of every core. Off Windows the request waits that
+    second, for a check and for a walk of `processes`; NCPA takes the use since it last looked at the process, and
+    so has 0 the first time. A walk of the root leaves `cpu_percent` out, so as not to wait, and on
+    Windows `username` too, whose lookup can be slow for domain accounts. On Windows the CPU use is
+    measured by `CheckSystem`'s collector, once `process cpu = true` is set under `/settings/system/windows`
+    (`nscp ncpa install` writes it). Until it is, the CPU use is not known and `cpu_percent=` answers UNKNOWN with
+    a message saying so; the rest of the node works.
+*   The owners in the list a `processes` check prints are looked up once per account and then remembered until the
+    agent restarts, so where accounts are in a directory, a domain or LDAP, the first checks after a start can be
+    slow. On Windows an account that could not be looked up is tried again after five minutes. `short_output=1`
+    leaves the list out and looks none up, unless `username=` is asked for.
+*   A process value that could not be read is left out of a walk, and in a check it is `Unknown` in the list and in
+    no total; NCPA says 0. Every process passes a filter of 0 (`mem_percent=0`), as with
+    NCPA. A total that is not known for any process has no perfdata.
+*   The process totals are rounded to two decimals in the perfdata, where NCPA prints what adding them up gives
+    (`7.949999999999999MiB`). In the list, a `|` in a process name is written `/` and a control character as a
+    space.
+*   A process filter given twice (`name=ssh,name=sshd`) selects the processes that match either; NCPA wants both to
+    match, unless `combiner=or` is given, and so finds none.
+*   A process `name` is the short name, completed from the command line where the kernel cut it at 15 characters
+    (`systemd-journald`), as psutil does; it is matched exactly, with case (NCPA ignores case). A process `exe` the
+    agent may not read (another user's, when NSClient++ does not run as root) is the command line's first argument
+    when that is the path of an executable file, and `Unknown` otherwise, as in NCPA. `match=search` and `match=regex` are handed to the check as
+    `like` and `regexp`. A process that rewrote its command line (`sshd-session: root@notty`) has `cmd` without the
+    trailing spaces NCPA keeps.
+*   On Windows a process `exe` is the path as Windows reports it for the loaded image, which can differ in case from
+    NCPA's (`C:\WINDOWS\system32\lsass.exe` against `C:\Windows\System32\lsass.exe`); as `exe=` is matched with
+    case, write it as `processes` lists it. A process with no image file has its name as `exe`; NCPA has the
+    same for Registry, but an empty `exe` for System and `Unknown` for the System Idle Process.
 
 #### Securing the server
 

@@ -1,0 +1,1 @@
+{"returncode": 0, "stdout": "OK: Memory usage was 3.10 % (Available: 15.22 GiB, Total: 15.71 GiB, Free: 14.00 GiB, Used: 0.49 GiB) | 'available'=15.22GiB;;; 'total'=15.71GiB;;; 'percent'=3.10%;80;90; 'free'=14.00GiB;;; 'used'=0.49GiB;;;"}

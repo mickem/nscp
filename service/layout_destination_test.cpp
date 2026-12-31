@@ -77,6 +77,17 @@ TEST_F(LayoutDestinationTest, AMissingDestinationIsCreatedAndRestricted) {
   EXPECT_FALSE(prepared.adopted_leftover);
 }
 
+TEST_F(LayoutDestinationTest, WhatIsToBeSaidAboutTheAccessIsPassedOn) {
+  acl_.protect_directory = [](const std::string &, std::list<std::string> &errors) {
+    errors.push_back("left the entry");
+    return true;
+  };
+  const nscp::paths::prepared_destination prepared = nscp::paths::prepare_destination(to_.string(), adoption::always, acl_);
+  ASSERT_TRUE(prepared.ok) << prepared.error;
+  EXPECT_EQ(prepared.access_note, "left the entry");
+  EXPECT_TRUE(prepared.log.empty());
+}
+
 TEST_F(LayoutDestinationTest, AnEmptyFolderSomeoneElseMadeIsTakenOver) {
   fs::create_directories(to_);
   everything_open_ = true;

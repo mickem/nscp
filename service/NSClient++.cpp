@@ -34,6 +34,7 @@
 
 #ifdef WIN32
 #include <win/com_helpers.hpp>
+#include <win/service_account.hpp>
 #include <win/service_control.hpp>
 com_helper::initialize_com com_helper_;
 #endif
@@ -1080,6 +1081,8 @@ void NSClientT::handle_startup(std::string service_name) {
   service_name_ = service_name;
 #ifdef WIN32
   ExceptionManager::instance()->setup_service_name(service_name);
+  // Before the configuration: opening it is what creates the shared folder.
+  nsclient::service_account::set_running_as_service();
 #endif
   load_configuration_1();
   load_configuration_2();

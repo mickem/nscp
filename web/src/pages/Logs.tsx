@@ -16,6 +16,7 @@ import InfoIcon from "@mui/icons-material/Info";
 import DoneIcon from "@mui/icons-material/Done";
 import AdbIcon from "@mui/icons-material/Adb";
 import { Toolbar } from "../components/atoms/Toolbar.tsx";
+import NscpAlert from "../components/atoms/NscpAlert.tsx";
 import { RefreshButton } from "../components/atoms/RefreshButton.tsx";
 import { useAppDispatch } from "../store/store.ts";
 import { Spacing } from "../components/atoms/Spacing.tsx";
@@ -39,6 +40,7 @@ export default function Logs() {
   const dispatch = useAppDispatch();
   const [level, setLevel] = useState(["info", "warning", "error", "critical"]);
   const [resetStatus] = useResetLogStatusMutation();
+  const [clearError, setClearError] = useState("");
 
   const levelToString = useMemo(() => {
     if (Array.isArray(level)) {
@@ -57,7 +59,15 @@ export default function Logs() {
   };
 
   const clear = async () => {
-    await resetStatus().unwrap();
+    try {
+      await resetStatus().unwrap();
+      setClearError("");
+    } catch (err) {
+      const forbidden = (err as { status?: unknown } | undefined)?.status === 403;
+      setClearError(
+        forbidden ? "You do not have permission to clear the log (it needs the logs.delete grant)." : "Failed to clear the log.",
+      );
+    }
   };
 
   const changeLevel = (level: string[]) => {
@@ -96,6 +106,7 @@ export default function Logs() {
           </Button>
           <RefreshButton onRefresh={onRefresh} />
         </Toolbar>
+        {clearError && <NscpAlert severity="error" text={clearError} />}
         {logs?.count === 0 && <p>No logs found</p>}
         {logs?.content && (
           <>

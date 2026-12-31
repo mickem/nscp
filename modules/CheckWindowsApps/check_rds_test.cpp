@@ -83,6 +83,37 @@ TEST(CheckRdsExperience, JoinsTheTwoCounterSetsBySession) {
   EXPECT_DOUBLE_EQ(tcp.frame_quality, 0);
 }
 
+// Windows Server 2025 spells one session "RDP-tcp 0" in the network set and
+// "RDP-Tcp 0" in the graphics set. Joined on the exact name that was two
+// records, each with half the keywords reading 0.
+TEST(CheckRdsExperience, ASessionTheTwoSetsSpellDifferentlyIsOneRecord) {
+  instance_values network;
+  network["RDP-tcp 0"]["Current TCP RTT"] = 82;
+  network["RDP-tcp 0"]["Current TCP Bandwidth"] = 179459;
+  instance_values graphics;
+  graphics["RDP-Tcp 0"]["Frame Quality"] = 100;
+
+  const std::vector<experience_record> records = merge_experience(network, graphics);
+  ASSERT_EQ(records.size(), 1u);
+  // Named as the network set spells it, with or without a graphics instance.
+  EXPECT_EQ(records[0].session, "RDP-tcp 0");
+  EXPECT_EQ(merge_experience(network, instance_values())[0].session, "RDP-tcp 0");
+  EXPECT_TRUE(records[0].has_network);
+  EXPECT_TRUE(records[0].has_graphics);
+  EXPECT_DOUBLE_EQ(records[0].rtt(), 82);
+  EXPECT_DOUBLE_EQ(records[0].bandwidth(), 179459);
+  EXPECT_DOUBLE_EQ(records[0].frame_quality, 100);
+}
+
+// Sessions are still told apart by their number.
+TEST(CheckRdsExperience, SessionsThatDifferInMoreThanCaseStayApart) {
+  instance_values network;
+  network["RDP-tcp 1"]["Current TCP RTT"] = 10;
+  instance_values graphics;
+  graphics["RDP-Tcp 10"]["Frame Quality"] = 90;
+  EXPECT_EQ(merge_experience(network, graphics).size(), 2u);
+}
+
 TEST(CheckRdsExperience, ASessionOnlyTheGraphicsSetKnowsStillGetsARecord) {
   instance_values graphics;
   graphics["RDP-Tcp 9"]["Frame Quality"] = 60;

@@ -15,3 +15,9 @@ linux:
   privilege: none
   note: '`user=`/`password=` are ignored; the share must already be mounted.'
   without: '"Failed to statvfs <path> (UNC credential access is Windows-only)"'
+macos:
+- source: '`statfs` on an already-mounted path'
+  provides: size, free, used, user_free and their percentages
+  privilege: none
+  note: '`user=`/`password=` are ignored; the share must already be mounted.'
+  without: '"Failed to statvfs <path> (UNC credential access is Windows-only)"'

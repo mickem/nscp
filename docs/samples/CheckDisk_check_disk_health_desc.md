@@ -35,3 +35,10 @@ device rows are produced and the check still reports space and I/O normally.
 By default the check is WARNING when a filesystem drops below 20% free, its disk
 is over 80% busy, or a physical disk reports `Warning` health; and CRITICAL below
 10% free, over 95% busy, or when a physical disk is `Unhealthy` or offline.
+
+On macOS the load clause is on latency instead of busy time: WARNING when a
+disk's `total_latency` is over 20 ms, CRITICAL over 50 ms. `percent_disk_time`
+is the time spent on requests there, which adds up across requests served side
+by side and reads 100% on a fast disk that is coping easily, so it is not
+something to alert on. `show-default` prints the thresholds of the platform the
+agent runs on.

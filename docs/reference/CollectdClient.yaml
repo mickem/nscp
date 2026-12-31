@@ -132,5 +132,6 @@ common:
 module: CollectdClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

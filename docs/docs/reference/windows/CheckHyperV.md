@@ -872,10 +872,11 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ## Configuration
 
-| Path / Section                                    | Description |
-|---------------------------------------------------|-------------|
-| [/settings/hyperv](#/settings/hyperv)             |             |
-| [/settings/hyperv/facts](#/settings/hyperv/facts) |             |
+| Path / Section                                        | Description |
+|-------------------------------------------------------|-------------|
+| [/settings/hyperv](#/settings/hyperv)                 |             |
+| [/settings/hyperv/facts](#/settings/hyperv/facts)     |             |
+| [/settings/hyperv/metrics](#/settings/hyperv/metrics) |             |
 
 
 ### /settings/hyperv <a id="/settings/hyperv"></a>
@@ -946,4 +947,39 @@ Collect the \`hyperv.vms\` fact set: one record per virtual machine on this host
 [/settings/hyperv/facts]
 # HYPER-V VMS FACTS
 hyperv.vms=false
+```
+
+### /settings/hyperv/metrics <a id="/settings/hyperv/metrics"></a>
+
+
+
+| Key                       | Default Value | Description   |
+|---------------------------|---------------|---------------|
+| [default](#metrics-level) | full          | Metrics level |
+
+
+```ini
+# 
+[/settings/hyperv/metrics]
+default=full
+```
+
+#### Metrics level <a id="/settings/hyperv/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything and off publishes nothing. Summary keeps the host counters (vms.health_ok, vms.health_critical, logical_processors, virtual_processors, partitions) and the VM counts (vms.total, vms.running), and drops the per-virtual-machine rows (labelled vm=, except a VM named total, whose label reads as an aggregate); it is a strict subset of full - no key moves. The host counters are read and the \`vm metrics\` walk goes on at every level, off included: to stop the walk turn \`vm metrics\` off. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                           |
+|----------------|-------------------------------------------------------|
+| Path:          | [/settings/hyperv/metrics](#/settings/hyperv/metrics) |
+| Key:           | default                                               |
+| Default value: | `full`                                                |
+
+
+**Sample:**
+
+```
+[/settings/hyperv/metrics]
+# Metrics level
+default=full
 ```

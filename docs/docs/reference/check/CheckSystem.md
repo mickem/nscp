@@ -4,7 +4,7 @@
 
     Various system related checks, such as CPU load, process state, service state memory usage and PDH counters.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Various system related checks, such as CPU load, process state and memory.
 
@@ -38,39 +38,41 @@ A quick reference for all available queries (check commands) in the CheckSystem 
 
 A list of all available queries (check commands)
 
-| Command                                                        | Description                                                                                                                                                                       |
-|----------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [check_battery](#check_battery)                                | Check battery status including charge level, power source, and battery health.                                                                                                    |
-| [check_cpu](#check_cpu)                                        | Check that the load of the CPU(s) are within bounds.                                                                                                                              |
-| [check_cpu_frequency](#check_cpu_frequency)                    | Check CPU clock frequency (current vs max) per processor.                                                                                                                         |
-| [check_cpu_utilization](#check_cpu_utilization)                | Check CPU utilization broken down by user/system/iowait/steal/guest.                                                                                                              |
-| [check_gpu](#check_gpu) *(experimental)*                       | Check GPU load and GPU memory per adapter (busiest engine, dedicated and shared memory, processes) from the vendor-neutral Windows GPU performance counters.                      |
-| [check_hardware](#check_hardware) *(experimental)*             | Check hardware inventory (vendor, model, serial, chassis type, memory modules) with pinned-expectation alerting: serial changed, DIMM dropped, laptop in a server fleet.          |
-| [check_hostname](#check_hostname)                              | Check host identity: hostname, FQDN, DNS domain and domain-join state, with drift detection for the name mismatches that silently break auth and monitoring.                      |
-| [check_installed_software](#check_installed_software)          | Check installed software from the registry Uninstall hives (64-bit, 32-bit and per-user views): inventory, unwanted/EOL software policy and recent-install detection.             |
-| [check_kernel_memory](#check_kernel_memory)                    | Check kernel memory-manager health: paged/nonpaged pool bytes, file-cache bytes and page-fault rates — the pool-exhaustion and hard-fault-storm signals free-RAM thresholds miss. |
-| [check_kernel_stats](#check_kernel_stats)                      | Check system-wide kernel activity: context-switch and system-call rates plus live process and thread counts.                                                                      |
-| [check_load](#check_load)                                      | Check the system load average (1/5/15 minutes), synthesised from the processor queue length plus busy cores.                                                                      |
-| [check_memory](#check_memory)                                  | Check free/used memory on the system.                                                                                                                                             |
-| [check_network](#check_network)                                | Check network interface status.                                                                                                                                                   |
-| [check_os_updates](#check_os_updates)                          | Check for available Windows updates via the Windows Update Agent (WUA) API.                                                                                                       |
-| [check_os_version](#check_os_version)                          | Check the version of the underlying OS.                                                                                                                                           |
-| [check_pagefile](#check_pagefile)                              | Check the size of the system pagefile(s).                                                                                                                                         |
-| [check_patch_age](#check_patch_age)                            | Check installed-hotfix hygiene: how long since the newest hotfix was installed and whether specific required hotfixes are present.                                                |
-| [check_pdh](#check_pdh)                                        | Check the value of a performance (PDH) counter on the local or remote system.                                                                                                     |
-| [check_pending_reboot](#check_pending_reboot) *(experimental)* | Check whether the system is waiting for a reboot, aggregating the servicing, Windows Update, file-rename, computer-rename and domain-join signals.                                |
-| [check_printjobs](#check_printjobs)                            | Check individual Windows print jobs: document, owner, size, pages, age and spooler status of every queued job.                                                                    |
-| [check_printqueue](#check_printqueue)                          | Check Windows print queues: queue depth, oldest-job age, offline and error states plus the driver, port and sharing of each printer.                                              |
-| [check_process](#check_process)                                | Check state/metrics of one or more of the processes running on the computer.                                                                                                      |
-| [check_process_history](#check_process_history)                | Check the history of processes that have been running since NSClient++ started. Useful for verifying if certain applications have been executed.                                  |
-| [check_process_history_new](#check_process_history_new)        | Check for new processes that appeared within a specified time window. Useful for detecting unexpected or unauthorized applications.                                               |
-| [check_registry_key](#check_registry_key)                      | Check existence, last-write time, and child counts of one or more Windows registry keys.                                                                                          |
-| [check_registry_value](#check_registry_value)                  | Check the type, content, and size of one or more Windows registry values.                                                                                                         |
-| [check_service](#check_service)                                | Check the state of one or more of the computer services.                                                                                                                          |
-| [check_swap_io](#check_swap_io)                                | Check system paging (swap) I/O rates: pages/bytes paged in and out per second.                                                                                                    |
-| [check_temperature](#check_temperature)                        | Check ACPI thermal zone temperatures.                                                                                                                                             |
-| [check_uptime](#check_uptime)                                  | Check time since last server re-boot.                                                                                                                                             |
-| [check_w32time](#check_w32time)                                | Check the Windows Time service: whether the machine is following a time source at all, which one, the computed clock offset and the configured peers.                             |
+| Command                                                        | Description                                                                                                                                                                                                                  |
+|----------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [check_battery](#check_battery)                                | Check battery status including charge level, power source, and battery health.                                                                                                                                               |
+| [check_cpu](#check_cpu)                                        | Check that the load of the CPU(s) are within bounds.                                                                                                                                                                         |
+| [check_cpu_frequency](#check_cpu_frequency)                    | Check CPU clock frequency (current vs max) per processor.                                                                                                                                                                    |
+| [check_cpu_utilization](#check_cpu_utilization)                | Check CPU utilization broken down by user/system/iowait/steal/guest.                                                                                                                                                         |
+| [check_gpu](#check_gpu) *(experimental)*                       | Check GPU load and GPU memory per adapter (busiest engine, dedicated and shared memory, processes) from the vendor-neutral Windows GPU performance counters.                                                                 |
+| [check_hardware](#check_hardware) *(experimental)*             | Check hardware inventory (vendor, model, serial, chassis type, memory modules) with pinned-expectation alerting: serial changed, DIMM dropped, laptop in a server fleet.                                                     |
+| [check_hostname](#check_hostname)                              | Check host identity: hostname, FQDN, DNS domain and domain-join state, with drift detection for the name mismatches that silently break auth and monitoring.                                                                 |
+| [check_installed_software](#check_installed_software)          | Check installed software from the registry Uninstall hives (64-bit, 32-bit and per-user views): inventory, unwanted/EOL software policy and recent-install detection.                                                        |
+| [check_kernel_memory](#check_kernel_memory)                    | Check kernel memory-manager health: paged/nonpaged pool bytes, file-cache bytes and page-fault rates — the pool-exhaustion and hard-fault-storm signals free-RAM thresholds miss.                                            |
+| [check_kernel_stats](#check_kernel_stats)                      | Check system-wide kernel activity: context-switch and system-call rates plus live process and thread counts.                                                                                                                 |
+| [check_load](#check_load)                                      | Check the system load average (1/5/15 minutes), synthesised from the processor queue length plus busy cores.                                                                                                                 |
+| [check_memory](#check_memory)                                  | Check free/used memory on the system.                                                                                                                                                                                        |
+| [check_network](#check_network)                                | Check network interface status.                                                                                                                                                                                              |
+| [check_os_updates](#check_os_updates)                          | Check for available Windows updates via the Windows Update Agent (WUA) API.                                                                                                                                                  |
+| [check_os_version](#check_os_version)                          | Check the version of the underlying OS.                                                                                                                                                                                      |
+| [check_pagefile](#check_pagefile)                              | Check the size of the system pagefile(s).                                                                                                                                                                                    |
+| [check_patch_age](#check_patch_age)                            | Check installed-hotfix hygiene: how long since the newest hotfix was installed and whether specific required hotfixes are present.                                                                                           |
+| [check_pdh](#check_pdh)                                        | Check the value of a performance (PDH) counter on the local or remote system.                                                                                                                                                |
+| [check_pending_reboot](#check_pending_reboot) *(experimental)* | Check whether the system is waiting for a reboot, aggregating the servicing, Windows Update, file-rename, computer-rename and domain-join signals.                                                                           |
+| [check_printjobs](#check_printjobs)                            | Check individual Windows print jobs: document, owner, size, pages, age and spooler status of every queued job.                                                                                                               |
+| [check_printqueue](#check_printqueue)                          | Check Windows print queues: queue depth, oldest-job age, offline and error states plus the driver, port and sharing of each printer.                                                                                         |
+| [check_process](#check_process)                                | Check state/metrics of one or more of the processes running on the computer.                                                                                                                                                 |
+| [check_process_history](#check_process_history)                | Check the history of processes that have been running since NSClient++ started. Useful for verifying if certain applications have been executed.                                                                             |
+| [check_process_history_new](#check_process_history_new)        | Check for new processes that appeared within a specified time window. Useful for detecting unexpected or unauthorized applications.                                                                                          |
+| [check_registry_key](#check_registry_key)                      | Check existence, last-write time, and child counts of one or more Windows registry keys.                                                                                                                                     |
+| [check_registry_value](#check_registry_value)                  | Check the type, content, and size of one or more Windows registry values.                                                                                                                                                    |
+| [check_sensors](#check_sensors) *(experimental)*               | Check the motherboard's hardware sensors: fan speeds, voltages and clocks, as published by LibreHardwareMonitor or OpenHardwareMonitor.                                                                                      |
+| [check_service](#check_service)                                | Check the state of one or more of the computer services.                                                                                                                                                                     |
+| [check_swap_io](#check_swap_io)                                | Check system paging (swap) I/O rates: pages/bytes paged in and out per second.                                                                                                                                               |
+| [check_temperature](#check_temperature)                        | Check ACPI thermal zone temperatures.                                                                                                                                                                                        |
+| [check_uptime](#check_uptime)                                  | Check time since last server re-boot.                                                                                                                                                                                        |
+| [check_vmware_guest](#check_vmware_guest) *(experimental)*     | Check host contention as a VMware guest sees it: CPU stolen time, ballooned and host-swapped memory, and the limits, reservations and shares the host applies (the VM Processor / VM Memory counters VMware Tools installs). |
+| [check_w32time](#check_w32time)                                | Check the Windows Time service: whether the machine is following a time source at all, which one, the computed clock offset and the configured peers.                                                                        |
 
 **List of command aliases:**
 
@@ -154,7 +156,7 @@ A list of all short hand aliases for queries (check commands)
     without privileges. A desktop Mac or a virtual machine has no battery and gets
     the no-battery result.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check battery charge level, power source and health.
 
@@ -406,7 +408,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option             | Description                                                  |
     |--------------------|--------------------------------------------------------------|
@@ -567,7 +569,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 
     The Linux module has no `disable` setting; its collector is always running.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check that the load of the CPU(s) are within bounds.
 
@@ -877,7 +879,7 @@ CPU Load ok
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_cpu_time"></a>
 
@@ -977,7 +979,7 @@ CPU Load ok
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option  | Description                                               |
     |---------|-----------------------------------------------------------|
@@ -1018,7 +1020,7 @@ CPU Load ok
     Always UNKNOWN. Apple silicon exposes no per-core clock to an unprivileged
     process; `powermetrics` needs root and the IOReport framework is private.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check the CPU clock frequency (current vs max) per core.
 
@@ -1163,7 +1165,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ### check_cpu_utilization
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 Check CPU utilization broken down by user/system/iowait/steal/guest.
 
@@ -1752,7 +1754,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 
     Not supported yet: the check returns `UNKNOWN`.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check hardware inventory (vendor, model, serial, chassis type, memory modules) from DMI/SMBIOS with pinned-expectation alerting: serial changed, DIMM dropped, laptop in a server fleet.
 
@@ -2055,7 +2057,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option         | Description                                                                                                                                                                                                                                                                                                                                |
     |----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -2144,7 +2146,7 @@ This command also accepts the standard [help options](../common-options.md#stand
     CheckSecurity's `check_nla` covers the runtime side of the same question — which
     network profile (domain/private/public) the host is currently on.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check host identity: hostname, canonical FQDN and DNS domain, with drift detection for the name mismatches that silently break auth and monitoring.
 
@@ -2353,7 +2355,7 @@ OK: web01 (web01.corp.example.com), domain=corp.example.com
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     **Common options:**
 
@@ -2409,7 +2411,7 @@ OK: web01 (web01.corp.example.com), domain=corp.example.com
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option          | Description                                                                                                                                             |
     |-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -2499,7 +2501,7 @@ OK: web01 (web01.corp.example.com), domain=corp.example.com
 
     `architecture` and `size` are not recorded by any of them.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check installed software packages via the system package manager (dpkg/rpm/pacman; installer receipts, applications and Homebrew on macOS): inventory, unwanted/EOL software policy and recent-install detection.
 
@@ -2740,7 +2742,7 @@ OK: bash 5.2.21-2 via dpkg|'count'=1;0;0
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     **Common options:**
 
@@ -2802,7 +2804,7 @@ OK: bash 5.2.21-2 via dpkg|'count'=1;0;0
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option         | Description                                                                                                              |
     |----------------|--------------------------------------------------------------------------------------------------------------------------|
@@ -2874,7 +2876,7 @@ OK: bash 5.2.21-2 via dpkg|'count'=1;0;0
     `unknown` on Linux. `cache` is the file-backed pages, `page_faults_per_sec`
     counts every fault and `major_faults_per_sec` the pageins.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check kernel memory-manager health: slab bytes (reclaimable/unreclaimable), page-cache bytes and page-fault rates — the kernel-leak and fault-storm signals free-RAM thresholds miss.
 
@@ -3119,6 +3121,43 @@ OK: slab 512MB (128MB unreclaimable), cache 4GB, 2 major faults/s
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
+=== "macOS"
+
+    **Common options:**
+
+    These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+    | Option                                                                                                              | Default Value                                                                                    |
+    |---------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
+    | <a id="check_kernel_memory_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                                  |
+    | <a id="check_kernel_memory_warning"></a>[warning](../common-options.md#warning)                                     |                                                                                                  |
+    | <a id="check_kernel_memory_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                                  |
+    | <a id="check_kernel_memory_critical"></a>[critical](../common-options.md#critical)                                  |                                                                                                  |
+    | <a id="check_kernel_memory_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                                  |
+    | <a id="check_kernel_memory_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                                  |
+    | <a id="check_kernel_memory_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                            |
+    | <a id="check_kernel_memory_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                            |
+    | <a id="check_kernel_memory_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | ignored                                                                                          |
+    | <a id="check_kernel_memory_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                                  |
+    | <a id="check_kernel_memory_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                            |
+    | <a id="check_kernel_memory_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                                |
+    | <a id="check_kernel_memory_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                               |
+    | <a id="check_kernel_memory_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               |                                                                                                  |
+    | <a id="check_kernel_memory_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                                                                                  |
+    | <a id="check_kernel_memory_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | wired ${wired}, compressed ${compressed}, cache ${cache}, ${major_faults_per_sec} major faults/s |
+    | <a id="check_kernel_memory_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | kernel                                                                                           |
+    | <a id="check_kernel_memory_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                            |
+    | <a id="check_kernel_memory_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                  |
+    | <a id="check_kernel_memory_c"></a>[c](../common-options.md#c)                                                       |                                                                                                  |
+    | <a id="check_kernel_memory_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                  |
+    | <a id="check_kernel_memory_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                               |
+    | <a id="check_kernel_memory_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                  |
+    | <a id="check_kernel_memory_w"></a>[w](../common-options.md#w)                                                       |                                                                                                  |
+
+
+    This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
 
 <a id="check_kernel_memory_filter_keys"></a>
 #### Filter keywords
@@ -3136,7 +3175,7 @@ OK: slab 512MB (128MB unreclaimable), cache 4GB, 2 major faults/s
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option               | Description                                                                                                                                                                                                               |
     |----------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -3217,7 +3256,7 @@ OK: slab 512MB (128MB unreclaimable), cache 4GB, 2 major faults/s
     counter in this set, so its `processes` row is a *gauge* (current count).
     Windows adds the `syscalls` row, which Linux does not have.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check kernel activity: context-switch rate, fork rate and live thread count.
 
@@ -3419,7 +3458,7 @@ OK - Context Switches 57111.0/s, Process Creations 317.0/s
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_kernel_stats_type"></a>
 
@@ -3482,7 +3521,7 @@ OK - Context Switches 57111.0/s, Process Creations 317.0/s
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option  | Description                                                  |
     |---------|--------------------------------------------------------------|
@@ -3562,7 +3601,7 @@ OK - Context Switches 57111.0/s, Process Creations 317.0/s
     `/settings/system/windows` (the check then reports UNKNOWN *"Load average 
     sampling is disabled"* rather than zeros, whatever `warmup-state` says).
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check the system load average (1/5/15 minutes).
 
@@ -3802,7 +3841,7 @@ OK: total load average: 2.33528, 1.84625, 1.74261
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
 
 
@@ -3890,7 +3929,7 @@ OK: total load average: 2.33528, 1.84625, 1.74261
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option        | Description                                                                                             |
     |---------------|---------------------------------------------------------------------------------------------------------|
@@ -4016,16 +4055,16 @@ page = 8.05G, physical = 7.85G
 <a id="check_memory_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                | Provides                                    | Privilege        | Notes  |
-|----------|---------------------------------------------------------------------------------------|---------------------------------------------|------------------|--------|
-| Windows  | `GlobalMemoryStatusEx`                                                                | the physical, committed and virtual records | none             | note 1 |
-| Linux    | `/proc/meminfo` (`MemTotal`, `MemFree`, `Buffers`, `Cached`, `SwapTotal`, `SwapFree`) | the physical, cached and swap records       | none             | note 2 |
-| macOS    | `host_statistics64(HOST_VM_INFO64)` and `sysctl hw.memsize`                           | the physical and cached records             | *not determined* | note 3 |
-| macOS    | `sysctl vm.swapusage`                                                                 | the swap record                             | *not determined* |        |
+| Platform | Source                                                                                                | Provides                                         | Privilege        | Notes  |
+|----------|-------------------------------------------------------------------------------------------------------|--------------------------------------------------|------------------|--------|
+| Windows  | `GlobalMemoryStatusEx`                                                                                | the physical, committed and virtual records      | none             | note 1 |
+| Linux    | `/proc/meminfo` (`MemTotal`, `MemFree`, `MemAvailable`, `Buffers`, `Cached`, `SwapTotal`, `SwapFree`) | the physical, cached, available and swap records | none             | note 2 |
+| macOS    | `host_statistics64(HOST_VM_INFO64)` and `sysctl hw.memsize`                                           | the physical, cached and available records       | *not determined* | note 3 |
+| macOS    | `sysctl vm.swapusage`                                                                                 | the swap record                                  | *not determined* |        |
 
 1. Read when the check runs; falls back to `GlobalMemoryStatus` where the Ex call is not exported. No warm-up. *Without it:* UNKNOWN with the failing call, e.g. "GlobalMemoryStatusEx failed: ..."
-2. Sampled once a second by the background collector; the check reads its latest sample. *Without it:* A collector that cannot read `/proc/meminfo` makes the check UNKNOWN "No memory data available: the collector failed to sample it: ..."
-3. Sampled once a second by the background collector. Cached counts file-backed and purgeable pages as free. *Without it:* The collector fails to sample and the check is UNKNOWN "No memory data available: the collector failed to sample it: ..."
+2. Sampled once a second by the background collector; the check reads its latest sample. Available is `MemAvailable`, or the cached record on kernels older than 3.14, which do not report it. *Without it:* A collector that cannot read `/proc/meminfo` makes the check UNKNOWN "No memory data available: the collector failed to sample it: ..."
+3. Sampled once a second by the background collector. Cached counts file-backed and purgeable pages as free; available is the same as cached. *Without it:* The collector fails to sample and the check is UNKNOWN "No memory data available: the collector failed to sample it: ..."
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -4098,7 +4137,7 @@ page = 8.05G, physical = 7.85G
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_memory_type"></a>
 
@@ -4106,12 +4145,12 @@ page = 8.05G, physical = 7.85G
 
 
 
-    | Option                                     | Default Value | Description                                                                                                                                                             |
-    |--------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | [warmup-state](#check_memory_warmup-state) | unknown       | Return status to use while the background collector has not produced its first sample yet (shortly after the agent or module starts): ok, warning, critical or unknown. |
-    | type                                       |               | The type of memory to check (physical = Physical memory (RAM), committed = total memory (RAM+PAGE)                                                                      |
-    | [w](#check_memory_w)                       | 20            | Short form of warning: -w N is the same as warning="free < N%" and replaces the default warning.                                                                        |
-    | [c](#check_memory_c)                       | 10            | Short form of critical: -c N is the same as critical="free < N%" and replaces the default critical.                                                                     |
+    | Option                                     | Default Value | Description                                                                                                                                                                                                                                                                                   |
+    |--------------------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | [warmup-state](#check_memory_warmup-state) | unknown       | Return status to use while the background collector has not produced its first sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.                                                                                                                       |
+    | type                                       |               | The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap. |
+    | [w](#check_memory_w)                       | 20            | Short form of warning: -w N is the same as warning="free < N%" and replaces the default warning.                                                                                                                                                                                              |
+    | [c](#check_memory_c)                       | 10            | Short form of critical: -c N is the same as critical="free < N%" and replaces the default critical.                                                                                                                                                                                           |
 
 
 
@@ -4193,7 +4232,7 @@ page = 8.05G, physical = 7.85G
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option | Description                                     |
     |--------|-------------------------------------------------|
@@ -4417,7 +4456,37 @@ page = 8.05G, physical = 7.85G
       records and are all counted. Leave one of them out with the filter, for
       instance `filter=team = ''` to count the team and not its members.
 
-=== "Linux"
+    #### Performance data labels for Graphite
+
+    On Windows each perfdata label is the adapter's name, the driver's description
+    of the card: `Realtek PCIe 2.5GbE Family Controller`, `Intel(R) Ethernet
+    Connection #2`. That is valid perfdata, but Graphite (for example behind
+    Icinga Web 2) builds its metric paths from the label, and parentheses, `#` and
+    similar characters in a path make its render requests fail.
+
+    `perf-syntax` sets the label. `net_connection_id` is the connection name shown
+    in *Network Connections* (`Ethernet`, `Ethernet 2`, `Wi-Fi`), which is short
+    and usually plain. With the default labels:
+
+    ```
+    check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000"
+    OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Realtek USB GbE Family Controller'=0Bps;10000000;100000000 'Realtek PCIe 2.5GbE Family Controller'=0Bps;10000000;100000000
+    ```
+
+    With `perf-syntax=%(net_connection_id)`:
+
+    ```
+    check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000" "perf-syntax=%(net_connection_id)"
+    OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Ethernet 2'=0Bps;10000000;100000000 'Ethernet'=0Bps;10000000;100000000
+    ```
+
+    Only the labels change; the message still names the adapters. A connection
+    name can be renamed in Windows, and on a non-English install it is localised
+    (a Bluetooth connection on a Swedish host is `Bluetooth-nätverksanslutning`),
+    so rename any connection whose name Graphite would still reject. `%(MAC)` is
+    another stable choice, if a hardware address is an acceptable metric name.
+
+=== "Linux / macOS"
 
     Check network interface status and throughput.
 
@@ -4627,6 +4696,36 @@ page = 8.05G, physical = 7.85G
     * with `mode=adapter` or `mode=both`, a NIC team and its members are separate
       records and are all counted. Leave one of them out with the filter, for
       instance `filter=team = ''` to count the team and not its members.
+
+    #### Performance data labels for Graphite
+
+    On Windows each perfdata label is the adapter's name, the driver's description
+    of the card: `Realtek PCIe 2.5GbE Family Controller`, `Intel(R) Ethernet
+    Connection #2`. That is valid perfdata, but Graphite (for example behind
+    Icinga Web 2) builds its metric paths from the label, and parentheses, `#` and
+    similar characters in a path make its render requests fail.
+
+    `perf-syntax` sets the label. `net_connection_id` is the connection name shown
+    in *Network Connections* (`Ethernet`, `Ethernet 2`, `Wi-Fi`), which is short
+    and usually plain. With the default labels:
+
+    ```
+    check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000"
+    OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Realtek USB GbE Family Controller'=0Bps;10000000;100000000 'Realtek PCIe 2.5GbE Family Controller'=0Bps;10000000;100000000
+    ```
+
+    With `perf-syntax=%(net_connection_id)`:
+
+    ```
+    check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000" "perf-syntax=%(net_connection_id)"
+    OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Ethernet 2'=0Bps;10000000;100000000 'Ethernet'=0Bps;10000000;100000000
+    ```
+
+    Only the labels change; the message still names the adapters. A connection
+    name can be renamed in Windows, and on a non-English install it is localised
+    (a Bluetooth connection on a Swedish host is `Bluetooth-nätverksanslutning`),
+    so rename any connection whose name Graphite would still reject. `%(MAC)` is
+    another stable choice, if a hardware address is an acceptable metric name.
 
 **Jump to section:**
 
@@ -4852,7 +4951,7 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
 
 
@@ -4969,7 +5068,7 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option           | Description                                                                                                        |
     |------------------|--------------------------------------------------------------------------------------------------------------------|
@@ -5127,7 +5226,7 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
     check_os_updates "detail-syntax=${updates} updates via ${manager}: ${packages}" show-all
     ```
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check for available OS package updates via the system package manager (apt/dnf/yum/zypper/pacman; softwareupdate on macOS).
 
@@ -5440,7 +5539,7 @@ OK: 0 updates available (0 security)
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
 
 
@@ -5528,7 +5627,7 @@ OK: 0 updates available (0 security)
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option       | Description                                                                                                                                                                                                                  |
     |--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -5688,7 +5787,7 @@ OK: 5CG1234ABC / American Megatrends Inc. BIOS 1.7.0 / 10.0.22631.3810 x64|'vers
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     **Common options:**
 
@@ -5747,7 +5846,7 @@ OK: 5CG1234ABC / American Megatrends Inc. BIOS 1.7.0 / 10.0.22631.3810 x64|'vers
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option            | Description                                                                                      |
     |-------------------|--------------------------------------------------------------------------------------------------|
@@ -5980,7 +6079,7 @@ check_pagefile help
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
 
 
@@ -6069,7 +6168,7 @@ check_pagefile help
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option | Description                                     |
     |--------|-------------------------------------------------|
@@ -6755,7 +6854,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 
     Not supported yet: the check returns `UNKNOWN`.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check whether the system is waiting for a reboot: the distribution's reboot marker (/run/reboot-required, /run/reboot-needed) and a newer installed kernel than the running one.
 
@@ -7656,6 +7755,24 @@ agents: `rss` is a straight alias for `working_set` (same bytes and human
 value), and `state` accepts `running` as a synonym for `started` (the rendered
 value stays `started`), so the same expressions work on both platforms.
 
+#### Share of the machine (`memory_pct`, `cpu_pct`)
+
+`memory_pct` is a process's resident memory as a percentage of the installed
+memory, and `cpu_pct` its CPU use over the last second as a percentage of
+every core. Both have two decimals, so a small process on a large machine does
+not read as 0, and both can be used in thresholds:
+
+```
+check_process process=* delta=true "warn=memory_pct > 10 or cpu_pct > 50" "detail-syntax=%(exe) mem=%(memory_pct)% cpu=%(cpu_pct)%"
+```
+
+`cpu_pct` is only measured with `delta=true` and is `unknown` without it. On
+Linux and macOS the check then waits a second to measure; a process that
+started within that second is listed too, with the CPU time it has used since.
+On Windows the value comes from the collector (see below), and is `unknown`
+for a process that the collector has not sampled yet, for a second or two after
+the process or the agent started.
+
 #### `command_line` may carry secrets
 
 The `command_line` keyword returns each process's full command line, read with
@@ -7713,7 +7830,8 @@ what `ps` reads) and the executable path from libproc. `pid`, `ppid`, `uid`,
 `username`, `creation`, `elapsed`, `filename` and `exe` are readable for every
 process.
 The memory, fault and CPU counters (`virtual`, `working_set`, `rss`,
-`page_faults`, `user`, `kernel`, `time`) and `command_line` are not: macOS
+`memory_pct`, `page_faults`, `user`, `kernel`, `time`, `cpu_pct`) and
+`command_line` are not: macOS
 gives them only to the process's owner and to root, and the agent runs as the
 unprivileged `_nsclient` account. For other users' processes those keywords
 render `unknown`, never satisfy a threshold and emit no performance data, and
@@ -7749,11 +7867,11 @@ instead: they are listed and their `state` is `started` as usual, and the
 | Keywords | For a `limited` process |
 |----------|-------------------------|
 | `exe`, `filename`, `pid`, `state`, `started`, `thread_count` | always read |
-| `kernel`, `user`, `time` (also with `delta=true`), `creation` | read |
+| `kernel`, `user`, `time` (also with `delta=true`), `cpu_pct`, `creation` | read |
 | `handles` | read |
 | `gdi_handles`, `user_handles` | tried: Microsoft does not document whether the limited right is enough, so they read `unknown` where Windows refuses |
 | `username`, `uid` (with `resolve-owner=true`) | read when Windows hands out the process token; empty for some protected processes |
-| `virtual`, `peak_virtual`, `working_set`, `rss`, `peak_working_set`, `working_set_pct`, `page_fault`, `pagefile`, `peak_pagefile`, `pagefile_pct` | tried: read where the Windows version allows the memory query through the limited right, `unknown` where it does not |
+| `virtual`, `peak_virtual`, `working_set`, `rss`, `peak_working_set`, `working_set_pct`, `memory_pct`, `page_fault`, `pagefile`, `peak_pagefile`, `pagefile_pct` | tried: read where the Windows version allows the memory query through the limited right, `unknown` where it does not |
 | `command_line` | always empty: it is read out of the process's memory, which the limited right does not allow |
 
 A counter that could not be read renders `unknown`, never satisfies a
@@ -8047,13 +8165,16 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 | Windows  | The process environment block, read with `ReadProcessMemory`                                                      | command_line                                                                                                                                                                                                      | conditional      |                                                       | note 2  |
 | Windows  | `EnumWindows` + `IsHungAppWindow`                                                                                 | hung state                                                                                                                                                                                                        | *not determined* |                                                       | note 3  |
 | Windows  | `OpenProcessToken` + `LookupAccountSidW`                                                                          | username, uid                                                                                                                                                                                                     | *not determined* |                                                       | note 4  |
-| Windows  | `NtQuerySystemInformation(SystemProcessInformation)` and `GetSystemTimes`, sampled once a second by the collector | kernel, user and time as a percentage with delta=true                                                                                                                                                             | *not determined* | `process cpu = true` under `/settings/system/windows` | note 5  |
+| Windows  | `NtQuerySystemInformation(SystemProcessInformation)` and `GetSystemTimes`, sampled once a second by the collector | kernel, user, time and cpu_pct as a percentage with delta=true                                                                                                                                                    | *not determined* | `process cpu = true` under `/settings/system/windows` | note 5  |
+| Windows  | `GlobalMemoryStatusEx`                                                                                            | the installed memory memory_pct and working_set_pct are a share of                                                                                                                                                | *not determined* |                                                       |         |
 | Linux    | `/proc/<pid>/stat`, `/proc/<pid>/status`, `/proc/<pid>/statm`, `/proc/<pid>/cmdline`                              | state, proc_state, ppid, uid, memory, fault and CPU-time keywords, elapsed, command_line                                                                                                                          | none             |                                                       |         |
 | Linux    | `readlink /proc/<pid>/exe`                                                                                        | filename, exe                                                                                                                                                                                                     | conditional      |                                                       | note 6  |
 | Linux    | `getpwuid_r` (NSS)                                                                                                | username                                                                                                                                                                                                          | *not determined* |                                                       | note 7  |
-| Linux    | `/proc/stat` CPU total                                                                                            | CPU percentages with delta=true                                                                                                                                                                                   | *not determined* |                                                       | note 8  |
+| Linux    | `/proc/stat` CPU total                                                                                            | CPU percentages with delta=true (kernel, user, time, cpu_pct)                                                                                                                                                     | *not determined* |                                                       | note 8  |
+| Linux    | `/proc/meminfo` `MemTotal`                                                                                        | the installed memory memory_pct is a share of                                                                                                                                                                     | none             |                                                       |         |
 | macOS    | `sysctl KERN_PROC` (the kernel process table) and `proc_pidpath`                                                  | pid, ppid, uid, username, creation, elapsed, filename, exe, state                                                                                                                                                 | none             |                                                       |         |
-| macOS    | `proc_pidinfo(PROC_PIDTASKINFO)`                                                                                  | virtual, working_set, rss, page_faults, user, kernel, time, proc_state (running vs sleeping)                                                                                                                      | conditional      |                                                       | note 9  |
+| macOS    | `proc_pidinfo(PROC_PIDTASKINFO)`                                                                                  | virtual, working_set, rss, memory_pct, page_faults, user, kernel, time, cpu_pct, proc_state (running vs sleeping)                                                                                                 | conditional      |                                                       | note 9  |
+| macOS    | `sysctl hw.memsize`                                                                                               | the installed memory memory_pct is a share of                                                                                                                                                                     | none             |                                                       |         |
 | macOS    | `sysctl KERN_PROCARGS2`                                                                                           | command_line                                                                                                                                                                                                      | conditional      |                                                       | note 10 |
 
 1. The scan enables `SeDebugPrivilege`, which the agent holds when it runs as LocalSystem or an administrator. Protected processes (`csrss.exe`, `MsMpEng.exe` and the like) refuse full query rights even then, and other users' processes do without the privilege; both are opened with `PROCESS_QUERY_LIMITED_INFORMATION` only and `limited` is true. Through that right the name (`QueryFullProcessImageName`), creation, kernel, user and time (`GetProcessTimes`) and handles (`GetProcessHandleCount`) are read; gdi_handles and user_handles (`GetGuiResources`) and the memory keywords (`NtQueryInformationProcess(ProcessVmCounters)`) are tried, and whether Windows answers them for a limited handle depends on the Windows version. *Without it:* A process that cannot be opened at all is `unreadable` (dropped by the default filter `state != 'unreadable'`) and all its counters are unknown; for a limited process a counter Windows refuses renders unknown, never satisfies a threshold and emits no perfdata
@@ -8089,6 +8210,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 
 
 
+
     | Option                                        | Default Value | Description                                                                                                                                                                     |
     |-----------------------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | process                                       |               | The service to check, set this to * to check all services                                                                                                                       |
@@ -8096,6 +8218,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
     | scan-16bit                                    | N/A           | If 16bit processes should be included                                                                                                                                           |
     | [delta](#check_process_delta)                 | false         | Report CPU usage as a percentage of total CPU instead of cumulative seconds.                                                                                                    |
     | scan-unreadable                               | N/A           | If unreadable processes should be included (will not have information)                                                                                                          |
+    | [scan-idle](#check_process_scan-idle)         | false         | Include the System Idle Process (pid 0), as Task Manager and psutil list it. It has no counters to read.                                                                        |
     | [total](#check_process_total)                 | false         | Include the total of all matching files                                                                                                                                         |
     | [resolve-owner](#check_process_resolve-owner) | false         | Populate the username/uid keywords with the process owner. Off by default: resolving the owner name can block for seconds on domain / Azure-AD accounts.                        |
     | [w](#check_process_w)                         |               | Short form of warning: -w N is the same as warning="state not in ('started')" and "count > N": the default warning with its bound moved, the other conditions stay.             |
@@ -8107,6 +8230,12 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 
     Report CPU usage as a percentage of total CPU instead of cumulative seconds.
     With delta=true the 'time' (and 'kernel'/'user') fields report the process CPU usage over a one second window as a whole percentage of total CPU. The reading is taken from the CheckSystem background collector (no per-check sleep), so it requires 'process cpu = true' under [/settings/system/windows]; without that the check returns UNKNOWN telling you to enable it.
+
+    *Default Value:* `false`
+
+    <h5 id="check_process_scan-idle">scan-idle:</h5>
+
+    Include the System Idle Process (pid 0), as Task Manager and psutil list it. It has no counters to read.
 
     *Default Value:* `false`
 
@@ -8168,7 +8297,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_process_process"></a>
 
@@ -8262,6 +8391,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
     | Option           | Description                                                                                                                                                                                                                                       |
     |------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | command_line     | Command line of process (not always available)                                                                                                                                                                                                    |
+    | cpu_pct          | CPU use over the last second as a percentage of every core, with two decimals; unknown unless delta=true                                                                                                                                          |
     | creation         | Creation time                                                                                                                                                                                                                                     |
     | error            | Any error messages associated with fetching info                                                                                                                                                                                                  |
     | exe              | The name of the executable                                                                                                                                                                                                                        |
@@ -8272,6 +8402,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
     | kernel           | Kernel CPU time: cumulative seconds, or % of total CPU with delta=true                                                                                                                                                                            |
     | legacy_state     | Get process status (for legacy use via check_nt only)                                                                                                                                                                                             |
     | limited          | The process could only be opened with limited query rights (protected processes such as csrss.exe or MsMpEng.exe, and other users' processes when the agent is unprivileged): command_line is empty and any counter Windows refused reads unknown |
+    | memory_pct       | Resident memory as a percentage of the installed memory, with two decimals                                                                                                                                                                        |
     | new              | Process is new (can inly be used for real-time filters)                                                                                                                                                                                           |
     | page_fault       | Page fault count                                                                                                                                                                                                                                  |
     | pagefile         | Page file usage in bytes (g,m,k,b)                                                                                                                                                                                                                |
@@ -8296,17 +8427,19 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option           | Description                                                                                                                                                                                                                                                                                                                            |
     |------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | command_line     | Command line of process                                                                                                                                                                                                                                                                                                                |
+    | cpu_pct          | CPU use over the last second as a percentage of every core, with two decimals; unknown unless delta=true                                                                                                                                                                                                                               |
     | creation         | Creation time                                                                                                                                                                                                                                                                                                                          |
     | elapsed          | Wall-clock seconds since the process started (0 when not known)                                                                                                                                                                                                                                                                        |
     | error            | Any error messages associated with fetching info                                                                                                                                                                                                                                                                                       |
     | exe              | The name of the executable                                                                                                                                                                                                                                                                                                             |
     | filename         | Name of process (with path)                                                                                                                                                                                                                                                                                                            |
     | kernel           | Kernel time in seconds                                                                                                                                                                                                                                                                                                                 |
+    | memory_pct       | Resident memory as a percentage of the installed memory, with two decimals                                                                                                                                                                                                                                                             |
     | page_fault       | Page fault count                                                                                                                                                                                                                                                                                                                       |
     | page_faults      | Page fault count (major faults on Linux, pageins on macOS)                                                                                                                                                                                                                                                                             |
     | peak_virtual     | Peak virtual size in bytes (unknown on macOS)                                                                                                                                                                                                                                                                                          |
@@ -8392,7 +8525,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
     [`check_process_history_new`](#check_process_history_new), which takes a `time=`
     window and reports only processes first seen inside it.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check the history of processes seen since NSClient++ started (requires 'process history = true').
 
@@ -8680,7 +8813,7 @@ This command also supports the [common filter keywords](../common-options.md#com
     to watch for a specific program starting. See also the companion
     `check_process_history` (full history rather than just recently-new).
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check for processes first seen within a recent time window (requires 'process history = true').
 
@@ -9384,6 +9517,593 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
+### check_sensors
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+=== "Windows"
+
+    Check the motherboard's hardware sensors: fan speeds, voltages and clocks, as published by LibreHardwareMonitor or OpenHardwareMonitor.
+
+    #### About `check_sensors`
+
+    `check_sensors` reports the readings of the motherboard's monitoring chips,
+    one record per sensor: fan speeds, voltage rails and clocks. It is the check
+    for the two hardware failures a thermal check only sees after the fact — a fan
+    that has stopped and a rail that is drifting.
+
+    Every record has a `type` (`fan`, `voltage` or `clock`) and a reading. The
+    reading is available under two names:
+
+    - `value` (with `unit`: `RPM`, `V` or `MHz`) is the reading whatever the type,
+      for the message: `${name}: ${value} ${unit}`.
+    - `rpm`, `voltage` and `clock` are the reading **only on a sensor of that
+      type** and have no value on the others. That is what makes a threshold safe
+      to write without a filter: `warning=rpm < 500` cannot trip on a 12 V rail,
+      because a rail has no `rpm`. These three are also the perfdata, one metric
+      per sensor, whether or not a threshold names them.
+
+    Temperatures are [`check_temperature`](#check_temperature)'s, and the per-core
+    CPU clock on Linux is [`check_cpu_frequency`](#check_cpu_frequency)'s.
+
+    ##### There is no default worth trusting, so there is almost none
+
+    The only default threshold is `critical=fault = 1`: the chip reports the
+    sensor itself as failed or disconnected. Everything else depends on the board:
+
+    - An **unpopulated fan header reads 0 RPM** on nearly every board, and a
+      semi-passive fan stops on purpose. `rpm = 0` is not a failure until you say
+      which fan it is.
+    - The nominal value of a rail is not something the sensor knows. `in3` reading
+      1.65 V is healthy if the board halves the 3.3 V rail before measuring it.
+    - The chip's own `alarm` flag compares against limits that nobody configured
+      on most desktop boards, and then fires on perfectly good readings. On a
+      server whose firmware sets the limits it is the best signal there is — which
+      is why it is a keyword and not a default.
+
+    So the useful shape is: look at what the host reports (`check_sensors
+    show-all=true`), then pin the sensors that matter by `label` or `name`.
+
+    ```
+    check_sensors "filter=type = 'fan' and (rpm > 0 or fault = 1)" "warning=rpm < 600" "critical=rpm < 300 or fault = 1"
+    check_sensors "filter=label = '+12V'" "warning=voltage < 11.6 or voltage > 12.4" "critical=voltage < 11.4 or voltage > 12.6 or fault = 1"
+    ```
+
+    The first filters the empty headers out and then holds every fan that is
+    turning to a floor. A fan that stops altogether drops out of that filter, so
+    pin the ones that must turn by name instead when that is the failure you are
+    after: `critical=label = 'fan1' and rpm < 300`.
+
+    Two things to carry into every threshold of your own:
+
+    - **Your `critical` replaces the default**, it does not add to it. Keep
+      `or fault = 1` in it, as above, or a sensor the chip reports as failed goes
+      unnoticed again.
+    - **A failed sensor may have no reading at all.** It is then reported with
+      `value` `unknown` and no `rpm`, `voltage` or `clock`, and no comparison on
+      those is true of it — neither `rpm < 300` nor `rpm > 0`. That is why the
+      filter above says `rpm > 0 or fault = 1`: a filter on the reading alone
+      would drop exactly the fan that died. Such a sensor has no perfdata; nothing
+      is invented for it.
+
+    ##### Limits and alarms (Linux)
+
+    Where the hwmon driver publishes them, the chip's limits are `low_limit` and
+    `high_limit` (in the sensor's own unit; they render as `none` and match no
+    numeric comparison when the chip has none). They are the warning limits
+    (`_min`, `_max`); on a chip that only has critical limits (`_lcrit`, `_crit`),
+    as many power-supply and PMBus drivers do, they are those. Three keywords put them to work:
+
+    - `alarm` is 1 when the **chip** flags the reading as outside its limits (one
+      of `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm` or `_crit_alarm` is
+      set).
+    - `limit_state` is the **agent's** comparison of the reading with `low_limit`
+      and `high_limit`: `low`, `high` or `ok`. It is for chips that publish limits
+      but no alarm flag, and is `ok` when the chip has no limits and `unknown`
+      when the sensor has no reading.
+    - `fault` is 1 when the chip reports the sensor as failed (`_fault`). A
+      faulted channel is reported even when its reading cannot be read; it then
+      has no reading (see above).
+
+    The filter engine does not compare the reading with another keyword, so
+    `voltage < low_limit` is not something you can write — `limit_state = 'low'`
+    is that comparison.
+
+    ##### Windows needs a helper
+
+    Windows has no interface of its own to the Super I/O chip, and the agent does
+    not ship a kernel driver. `check_sensors` reads
+    [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+    which has to be **running** on the host — as a scheduled task at startup,
+    typically, and elevated, or it cannot reach the chips. The agent neither
+    installs nor starts it. There are two ways in, and which one works depends on
+    the helper's version:
+
+    - **The remote web server** is all that current releases have. Switch it on in
+      LibreHardwareMonitor (*Options → Remote Web Server → Run*) and the check
+      finds it: the agent asks `http://127.0.0.1:8085/data.json`, which is where
+      the helper listens unless you change its port.
+    - **The WMI provider** (namespace `root\LibreHardwareMonitor`) is what older
+      releases have. It is asked first, so a host running one keeps working with
+      the web server off. The older OpenHardwareMonitor
+      (`root\OpenHardwareMonitor`) is read the same way, last.
+
+    A newer release knows more hardware — on a recent board an old one may see
+    the graphics card and nothing of the motherboard — so run a current
+    LibreHardwareMonitor with its web server on unless you have a reason not to.
+
+    The address, and the credentials for a web server set to require
+    authentication, are settings:
+
+    ```ini
+    [/settings/system/windows/sensors]
+    ; the default; set it to empty to never ask the web server
+    web server url = http://127.0.0.1:8085/data.json
+    web server user =
+    web server password =
+    ```
+
+    The user and password go in their own keys, not in the address: a url of the
+    form `http://user:password@host/` is refused, and the check says so without
+    repeating it. No message shows the address as it was written, only its host,
+    port and path, so a query string stays out of the check's output too.
+
+    The web server's readings are the text its own page shows, formatted in the
+    language of the user LibreHardwareMonitor runs as (`1,248 V`); the check reads
+    either decimal separator.
+
+    The agent trusts whatever answers at the address. While LibreHardwareMonitor
+    is not running, any local user can listen on port 8085 instead and answer
+    with readings of their own — and is sent the user and password, when you have
+    set them. On a host with untrusted local users that does not run the helper,
+    set `web server url` to empty.
+
+    What the helper does not have, the check cannot report: there are no limits
+    and no alarm or fault flags on Windows, so `low_limit` and `high_limit` have
+    no value, `alarm` and `fault` are always 0 and the default threshold never
+    fires. Thresholds on `rpm`, `voltage` and `clock` are the whole check there.
+    The helper's `Clock` sensors are where the per-core and bus clocks come from.
+
+    ##### No sensors is UNKNOWN, with the reason
+
+    A host without sensors does not reach the filter: the check answers
+    `UNKNOWN: No hardware sensors found: <why>` — no hwmon device (a virtual
+    machine, or no driver loaded for the chip), or what each of the helper's
+    interfaces answered. A LibreHardwareMonitor that is running but has no WMI
+    provider reads as `LibreHardwareMonitor's WMI provider is not registered` (or
+    `publishes no sensors`, where an older copy left its namespace behind)
+    followed by what its web server answered: switch the web server on. That is permanent on a VM or a cloud instance, so enable the
+    check where there is hardware to read. A filter that matches none of the
+    sensors a host does have is the ordinary empty state, `UNKNOWN: No sensors
+    match the filter.` (change it with `empty-state`).
+
+    ##### Naming is not portable
+
+    `name` is the chip and the sensor's label on it, made unique on the host:
+    `nct6798_fan1` on Linux (spaces become underscores, as in `check_temperature`),
+    `Nuvoton NCT6798D Fan #1` on Windows. A second chip of the same kind gets a
+    numeric suffix (`corsairpsu-1_fan1`), as does a second sensor with the same
+    label. On Windows, where a device labels sensors of different types alike (a
+    processor's `P-Core #1` is both a clock and a voltage), each of those names
+    ends in its type instead: `Intel Core Ultra 7 265KF P-Core #1 clock` and
+    `... P-Core #1 voltage`. `label` stays the helper's own (`P-Core #1`). Labels come from the driver or the helper and differ between boards,
+    kernel versions and helper versions, so a threshold that names a sensor belongs
+    to a hardware model, not to a fleet. `id` is the source's own identifier
+    (`hwmon2/fan1`, `/lpc/nct6798d/fan/0`); on Linux the `hwmon<N>` number can
+    change between boots, so prefer `chip` and `label`.
+
+    ##### macOS
+
+    Always UNKNOWN (`No hardware sensors found: check_sensors is not supported on
+    macOS`): the SMC sensors are reachable only through private interfaces.
+
+=== "Linux / macOS"
+
+    Check the motherboard's hardware sensors: fan speeds, voltages and clocks (hwmon; none on macOS).
+
+    #### About `check_sensors`
+
+    `check_sensors` reports the readings of the motherboard's monitoring chips,
+    one record per sensor: fan speeds, voltage rails and clocks. It is the check
+    for the two hardware failures a thermal check only sees after the fact — a fan
+    that has stopped and a rail that is drifting.
+
+    Every record has a `type` (`fan`, `voltage` or `clock`) and a reading. The
+    reading is available under two names:
+
+    - `value` (with `unit`: `RPM`, `V` or `MHz`) is the reading whatever the type,
+      for the message: `${name}: ${value} ${unit}`.
+    - `rpm`, `voltage` and `clock` are the reading **only on a sensor of that
+      type** and have no value on the others. That is what makes a threshold safe
+      to write without a filter: `warning=rpm < 500` cannot trip on a 12 V rail,
+      because a rail has no `rpm`. These three are also the perfdata, one metric
+      per sensor, whether or not a threshold names them.
+
+    Temperatures are [`check_temperature`](#check_temperature)'s, and the per-core
+    CPU clock on Linux is [`check_cpu_frequency`](#check_cpu_frequency)'s.
+
+    ##### There is no default worth trusting, so there is almost none
+
+    The only default threshold is `critical=fault = 1`: the chip reports the
+    sensor itself as failed or disconnected. Everything else depends on the board:
+
+    - An **unpopulated fan header reads 0 RPM** on nearly every board, and a
+      semi-passive fan stops on purpose. `rpm = 0` is not a failure until you say
+      which fan it is.
+    - The nominal value of a rail is not something the sensor knows. `in3` reading
+      1.65 V is healthy if the board halves the 3.3 V rail before measuring it.
+    - The chip's own `alarm` flag compares against limits that nobody configured
+      on most desktop boards, and then fires on perfectly good readings. On a
+      server whose firmware sets the limits it is the best signal there is — which
+      is why it is a keyword and not a default.
+
+    So the useful shape is: look at what the host reports (`check_sensors
+    show-all=true`), then pin the sensors that matter by `label` or `name`.
+
+    ```
+    check_sensors "filter=type = 'fan' and (rpm > 0 or fault = 1)" "warning=rpm < 600" "critical=rpm < 300 or fault = 1"
+    check_sensors "filter=label = '+12V'" "warning=voltage < 11.6 or voltage > 12.4" "critical=voltage < 11.4 or voltage > 12.6 or fault = 1"
+    ```
+
+    The first filters the empty headers out and then holds every fan that is
+    turning to a floor. A fan that stops altogether drops out of that filter, so
+    pin the ones that must turn by name instead when that is the failure you are
+    after: `critical=label = 'fan1' and rpm < 300`.
+
+    Two things to carry into every threshold of your own:
+
+    - **Your `critical` replaces the default**, it does not add to it. Keep
+      `or fault = 1` in it, as above, or a sensor the chip reports as failed goes
+      unnoticed again.
+    - **A failed sensor may have no reading at all.** It is then reported with
+      `value` `unknown` and no `rpm`, `voltage` or `clock`, and no comparison on
+      those is true of it — neither `rpm < 300` nor `rpm > 0`. That is why the
+      filter above says `rpm > 0 or fault = 1`: a filter on the reading alone
+      would drop exactly the fan that died. Such a sensor has no perfdata; nothing
+      is invented for it.
+
+    ##### Limits and alarms (Linux)
+
+    Where the hwmon driver publishes them, the chip's limits are `low_limit` and
+    `high_limit` (in the sensor's own unit; they render as `none` and match no
+    numeric comparison when the chip has none). They are the warning limits
+    (`_min`, `_max`); on a chip that only has critical limits (`_lcrit`, `_crit`),
+    as many power-supply and PMBus drivers do, they are those. Three keywords put them to work:
+
+    - `alarm` is 1 when the **chip** flags the reading as outside its limits (one
+      of `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm` or `_crit_alarm` is
+      set).
+    - `limit_state` is the **agent's** comparison of the reading with `low_limit`
+      and `high_limit`: `low`, `high` or `ok`. It is for chips that publish limits
+      but no alarm flag, and is `ok` when the chip has no limits and `unknown`
+      when the sensor has no reading.
+    - `fault` is 1 when the chip reports the sensor as failed (`_fault`). A
+      faulted channel is reported even when its reading cannot be read; it then
+      has no reading (see above).
+
+    The filter engine does not compare the reading with another keyword, so
+    `voltage < low_limit` is not something you can write — `limit_state = 'low'`
+    is that comparison.
+
+    ##### Windows needs a helper
+
+    Windows has no interface of its own to the Super I/O chip, and the agent does
+    not ship a kernel driver. `check_sensors` reads
+    [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+    which has to be **running** on the host — as a scheduled task at startup,
+    typically, and elevated, or it cannot reach the chips. The agent neither
+    installs nor starts it. There are two ways in, and which one works depends on
+    the helper's version:
+
+    - **The remote web server** is all that current releases have. Switch it on in
+      LibreHardwareMonitor (*Options → Remote Web Server → Run*) and the check
+      finds it: the agent asks `http://127.0.0.1:8085/data.json`, which is where
+      the helper listens unless you change its port.
+    - **The WMI provider** (namespace `root\LibreHardwareMonitor`) is what older
+      releases have. It is asked first, so a host running one keeps working with
+      the web server off. The older OpenHardwareMonitor
+      (`root\OpenHardwareMonitor`) is read the same way, last.
+
+    A newer release knows more hardware — on a recent board an old one may see
+    the graphics card and nothing of the motherboard — so run a current
+    LibreHardwareMonitor with its web server on unless you have a reason not to.
+
+    The address, and the credentials for a web server set to require
+    authentication, are settings:
+
+    ```ini
+    [/settings/system/windows/sensors]
+    ; the default; set it to empty to never ask the web server
+    web server url = http://127.0.0.1:8085/data.json
+    web server user =
+    web server password =
+    ```
+
+    The user and password go in their own keys, not in the address: a url of the
+    form `http://user:password@host/` is refused, and the check says so without
+    repeating it. No message shows the address as it was written, only its host,
+    port and path, so a query string stays out of the check's output too.
+
+    The web server's readings are the text its own page shows, formatted in the
+    language of the user LibreHardwareMonitor runs as (`1,248 V`); the check reads
+    either decimal separator.
+
+    The agent trusts whatever answers at the address. While LibreHardwareMonitor
+    is not running, any local user can listen on port 8085 instead and answer
+    with readings of their own — and is sent the user and password, when you have
+    set them. On a host with untrusted local users that does not run the helper,
+    set `web server url` to empty.
+
+    What the helper does not have, the check cannot report: there are no limits
+    and no alarm or fault flags on Windows, so `low_limit` and `high_limit` have
+    no value, `alarm` and `fault` are always 0 and the default threshold never
+    fires. Thresholds on `rpm`, `voltage` and `clock` are the whole check there.
+    The helper's `Clock` sensors are where the per-core and bus clocks come from.
+
+    ##### No sensors is UNKNOWN, with the reason
+
+    A host without sensors does not reach the filter: the check answers
+    `UNKNOWN: No hardware sensors found: <why>` — no hwmon device (a virtual
+    machine, or no driver loaded for the chip), or what each of the helper's
+    interfaces answered. A LibreHardwareMonitor that is running but has no WMI
+    provider reads as `LibreHardwareMonitor's WMI provider is not registered` (or
+    `publishes no sensors`, where an older copy left its namespace behind)
+    followed by what its web server answered: switch the web server on. That is permanent on a VM or a cloud instance, so enable the
+    check where there is hardware to read. A filter that matches none of the
+    sensors a host does have is the ordinary empty state, `UNKNOWN: No sensors
+    match the filter.` (change it with `empty-state`).
+
+    ##### Naming is not portable
+
+    `name` is the chip and the sensor's label on it, made unique on the host:
+    `nct6798_fan1` on Linux (spaces become underscores, as in `check_temperature`),
+    `Nuvoton NCT6798D Fan #1` on Windows. A second chip of the same kind gets a
+    numeric suffix (`corsairpsu-1_fan1`), as does a second sensor with the same
+    label. On Windows, where a device labels sensors of different types alike (a
+    processor's `P-Core #1` is both a clock and a voltage), each of those names
+    ends in its type instead: `Intel Core Ultra 7 265KF P-Core #1 clock` and
+    `... P-Core #1 voltage`. `label` stays the helper's own (`P-Core #1`). Labels come from the driver or the helper and differ between boards,
+    kernel versions and helper versions, so a threshold that names a sensor belongs
+    to a hardware model, not to a fleet. `id` is the source's own identifier
+    (`hwmon2/fan1`, `/lpc/nct6798d/fan/0`); on Linux the `hwmon<N>` number can
+    change between boots, so prefer `chip` and `label`.
+
+    ##### macOS
+
+    Always UNKNOWN (`No hardware sensors found: check_sensors is not supported on
+    macOS`): the SMC sensors are reachable only through private interfaces.
+
+**Jump to section:**
+
+* [Sample Commands](#check_sensors_samples)
+* [Data sources and privileges](#check_sensors_sources)
+* [Command-line Arguments](#check_sensors_options)
+* [Filter keywords](#check_sensors_filter_keys)
+
+
+<a id="check_sensors_samples"></a>
+#### Sample Commands
+
+The samples are from a Linux desktop with a Nuvoton Super I/O chip
+(`nct6798`), a monitored power supply (`corsairpsu`) and an AMD graphics card
+(`amdgpu`). Sensor names differ on every board, and on Windows they are the
+helper's (`Nuvoton NCT6798D Fan #1`).
+
+**A host with no sensors:**
+
+Virtual machines and cloud instances have none, and neither does a Windows
+host where LibreHardwareMonitor is not running. The check is UNKNOWN and says
+why, rather than a misleading OK.
+
+```
+check_sensors
+No hardware sensors found: /sys/class/hwmon does not exist (no hwmon support in this kernel or container)
+```
+
+**Windows, with LibreHardwareMonitor running but its web server off:**
+
+Current releases have no WMI provider, so the web server is the only way in.
+Switch it on in LibreHardwareMonitor (*Options → Remote Web Server → Run*).
+
+```
+check_sensors
+No hardware sensors found: LibreHardwareMonitor's WMI provider is not registered, its web server at http://127.0.0.1:8085/data.json could not be read (Failed to connect to 127.0.0.1:8085: No connection could be made because the target machine actively refused it), OpenHardwareMonitor's WMI provider is not registered (run LibreHardwareMonitor elevated with its remote web server switched on, or a helper version that has a WMI provider)
+```
+
+**Windows, what a current LibreHardwareMonitor reports:**
+
+The motherboard's chip, the processor and the graphics card. The processor
+labels a core's clock and its voltage alike, so those names end in the type.
+
+```
+check_sensors show-all=true
+OK: NVIDIA GeForce RTX 5070 GPU Core: 630 MHz, NVIDIA GeForce RTX 5070 GPU Fan 1: 0 RPM, NVIDIA GeForce RTX 5070 GPU Core Voltage: 0.835 V, Intel Core Ultra 7 265KF Bus Speed: 99.4 MHz, Intel Core Ultra 7 265KF P-Core #1 clock: 5171.2 MHz, ... Intel Core Ultra 7 265KF P-Core #1 voltage: 1.181 V, ... Nuvoton NCT6701D Fan #1: 0 RPM, Nuvoton NCT6701D Fan #2: 651 RPM, ... Nuvoton NCT6701D Fan #7: 3118 RPM, Nuvoton NCT6701D Vcore: 1.272 V, Nuvoton NCT6701D +3.3V: 3.312 V, Nuvoton NCT6701D AVCC: 3.376 V, ...
+```
+
+**Default check (only a sensor the chip reports as failed is a problem):**
+
+Every reading is perfdata: fans in `rpm`, voltages in `V`, clocks in `MHz`.
+
+```
+check_sensors
+OK: All 12 sensor(s) seem ok.|'nct6798_fan1'=1180rpm 'nct6798_fan2'=742rpm 'nct6798_fan3'=0rpm ... 'corsairpsu_psu_fan'=612rpm 'corsairpsu_+12V'=12.093V ... 'amdgpu_fan1'=0rpm 'amdgpu_sclk'=300MHz
+```
+
+**See what the host reports:**
+
+The first thing to run on a new hardware model. `nct6798_fan3` is an empty
+header and `amdgpu_fan1` a fan that stops when the card is idle — the reason
+`rpm = 0` is not a default.
+
+```
+check_sensors show-all=true
+OK: nct6798_fan1: 1180 RPM, nct6798_fan2: 742 RPM, nct6798_fan3: 0 RPM, nct6798_in0: 1.248 V, nct6798_in2: 3.392 V, nct6798_in8: 3.184 V, corsairpsu_psu_fan: 612 RPM, corsairpsu_+12V: 12.093 V, corsairpsu_+5V: 5.031 V, corsairpsu_+3.3V: 3.312 V, amdgpu_fan1: 0 RPM, amdgpu_sclk: 300 MHz
+```
+
+**A floor for every fan that is turning:**
+
+`rpm > 0` leaves the empty headers out. `or fault = 1` is in the filter and in
+`critical` on purpose: your `critical` replaces the default one, and a fan the
+chip reports as failed may have no reading for `rpm > 0` to match.
+
+```
+check_sensors "filter=type = 'fan' and (rpm > 0 or fault = 1)" "warning=rpm < 700" "critical=rpm < 300 or fault = 1"
+WARNING: corsairpsu_psu_fan: 612 RPM|'nct6798_fan1'=1180rpm;700;300 'nct6798_fan2'=742rpm;700;300 'corsairpsu_psu_fan'=612rpm;700;300
+```
+
+**The same check when the power supply's fan has failed:**
+
+The driver flags the fan and has no reading for it, so the check reports
+`unknown` rather than a number, and writes no perfdata for it.
+
+```
+check_sensors "filter=type = 'fan' and (rpm > 0 or fault = 1)" "warning=rpm < 700" "critical=rpm < 300 or fault = 1"
+CRITICAL: corsairpsu_psu_fan: unknown RPM|'nct6798_fan1'=1180rpm;700;300 'nct6798_fan2'=742rpm;700;300
+```
+
+**A fan that must never stop:**
+
+The filter above drops a fan once it reads 0, so name the ones whose failure
+you are watching for. `rpm` has no value on a voltage or a clock, so those
+rows cannot trip the threshold.
+
+```
+check_sensors "critical=label = 'fan3' and rpm < 300 or fault = 1"
+CRITICAL: nct6798_fan3: 0 RPM
+```
+
+**A voltage rail held to a tolerance (ATX allows ±5% on +12V):**
+
+```
+check_sensors "filter=label = '+12V'" "warning=voltage < 11.6 or voltage > 12.4" "critical=voltage < 11.4 or voltage > 12.6 or fault = 1"
+CRITICAL: corsairpsu_+12V: 11.35 V|'corsairpsu_+12V'=11.35V;11.6;11.4
+```
+
+**Every rail against the chip's own limits (Linux):**
+
+`limit_state` compares the reading with the `low_limit` and `high_limit` the
+driver publishes; a rail without limits is `ok`.
+
+```
+check_sensors "filter=type = 'voltage'" "warning=limit_state != 'ok'" "detail-syntax=${name}: ${voltage} V is ${limit_state} (${low_limit}..${high_limit})"
+WARNING: corsairpsu_+12V: 11.35 V is low (11.4..12.6)
+```
+
+**Trust the chip's alarm flags (Linux, on hardware whose firmware sets the limits):**
+
+```
+check_sensors "warning=alarm = 1"
+OK: All 12 sensor(s) seem ok.
+```
+
+**One device, in your own words:**
+
+```
+check_sensors "filter=chip = 'corsairpsu'" "top-syntax=${list}" "detail-syntax=${label}=${value}${unit}"
+psu fan=612RPM, +12V=12.093V, +5V=5.031V, +3.3V=3.312V
+```
+
+**Clocks:**
+
+```
+check_sensors "filter=type = 'clock'" "warning=clock > 2000" show-all=true
+OK: amdgpu_sclk: 300 MHz|'amdgpu_sclk'=300MHz;2000
+```
+
+**Over NRPE against a remote host:**
+
+```
+check_nrpe --host 192.168.56.103 --command check_sensors --arguments "filter=type = 'fan' and (rpm > 0 or fault = 1)" "critical=rpm < 300 or fault = 1"
+OK: All 3 sensor(s) seem ok.|'nct6798_fan1'=1180rpm;;300 'nct6798_fan2'=742rpm;;300 'corsairpsu_psu_fan'=612rpm;;300
+```
+
+
+
+<a id="check_sensors_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                                                                                                                  | Provides                                                                                                                                    | Privilege        | Requires                                                                                                                                                                                                                                | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `root\LibreHardwareMonitor`: `Sensor` (`Identifier`, `Name`, `SensorType`, `Value`, `Parent`) and `Hardware` (`Identifier`, `Name`)                                                                                                                 | fan, voltage and clock sensor records; the chip names                                                                                       | *not determined* | Windows Management Instrumentation service (`Winmgmt`)<br>LibreHardwareMonitor running on the host (it publishes the WMI instances only while it runs, and needs to run elevated to reach the chips)                                    | note 1 |
+| Windows  | HTTP GET of `web server url` in `[/settings/system/windows/sensors]`: the `data.json` of LibreHardwareMonitor's remote web server (`SensorId`, `Text`, `Type`, `Value` or `RawValue` of each sensor node, and the `Text` of the hardware node above it) | the same records, when the WMI provider gave none                                                                                           | *not determined* | LibreHardwareMonitor running on the host with its remote web server switched on (Options, Remote Web Server, Run; port 8085 by default)<br>`web server url` pointing at it, which the default does unless the helper's port was changed | note 2 |
+| Windows  | WMI `root\OpenHardwareMonitor`: the same `Sensor` and `Hardware` classes                                                                                                                                                                                | the same records, when LibreHardwareMonitor gave none                                                                                       | *not determined* | OpenHardwareMonitor running on the host                                                                                                                                                                                                 | note 3 |
+| Linux    | `/sys/class/hwmon/hwmon*/`: `name`, `fan*_input`, `in*_input`, `freq*_input` and their `_label`, `_min`, `_max`, `_lcrit`, `_crit`, `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm`, `_crit_alarm` and `_fault` attributes                         | fan (RPM), voltage (millivolts, reported in volts) and clock (hertz, reported in MHz) sensor records with the chip's limits and alarm flags | none             | a loaded hwmon driver for the monitoring chip (`sensors-detect` from `lm-sensors` finds it); VMs and cloud instances usually have none                                                                                                  | note 4 |
+
+1. Read when the check runs, and asked first. What older LibreHardwareMonitor releases have. Only the `Fan`, `Voltage` and `Clock` sensor types are reported. The provider has no limits and no alarm flags, so `low_limit` and `high_limit` have no value and `alarm` and `fault` are always 0. *Without it:* Falls through to the source below. A namespace that does not exist is reported as "is not registered", one without `Sensor` instances as "publishes no sensors": the helper is not running, or is a release without the provider
+2. Read when the check runs, with a 5 second timeout, when the WMI provider gave nothing. The key defaults to `http://127.0.0.1:8085/data.json`; empty means the web server is not asked. The only source current LibreHardwareMonitor releases have. Plain http; `web server user` and `web server password` are sent as HTTP Basic credentials. The readings are parsed out of the helper's display text, with either decimal separator. The agent does not verify what answers at the address. *Without it:* Falls through to the source below. The reason is in the UNKNOWN message: "is not asked" (the key is empty, is not an http address, or holds a user or password), "could not be read (...)", "refused the request (HTTP 401, ...)", "answered HTTP ..." or "has no sensors"
+3. The fallback, for hosts still running the older helper. *Without it:* With no source publishing a fan, voltage or clock sensor the check is UNKNOWN "No hardware sensors found: LibreHardwareMonitor's WMI provider ..., its web server ..., OpenHardwareMonitor's WMI provider ... (run LibreHardwareMonitor elevated ...)"
+4. Read when the check runs. The attributes are world-readable. A channel whose `_input` cannot be read is left out, unless its `_fault` is set; it is then reported without a reading. *Without it:* No fan, voltage or frequency channel gives UNKNOWN "No hardware sensors found: ..." naming what is missing (no `/sys/class/hwmon`, no hwmon device, or no such channel on the devices there)
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_sensors_options"></a>
+#### Command-line Arguments
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                        | Default Value                              |
+|---------------------------------------------------------------------------------------------------------------|--------------------------------------------|
+| <a id="check_sensors_filter"></a>[filter](../common-options.md#filter)                                        |                                            |
+| <a id="check_sensors_warning"></a>[warning](../common-options.md#warning)                                     |                                            |
+| <a id="check_sensors_warn"></a>[warn](../common-options.md#warn)                                              |                                            |
+| <a id="check_sensors_critical"></a>[critical](../common-options.md#critical)                                  | fault = 1                                  |
+| <a id="check_sensors_crit"></a>[crit](../common-options.md#crit)                                              |                                            |
+| <a id="check_sensors_ok"></a>[ok](../common-options.md#ok)                                                    |                                            |
+| <a id="check_sensors_debug"></a>[debug](../common-options.md#debug)                                           | false                                      |
+| <a id="check_sensors_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                      |
+| <a id="check_sensors_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                    |
+| <a id="check_sensors_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                            |
+| <a id="check_sensors_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                      |
+| <a id="check_sensors_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                          |
+| <a id="check_sensors_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${problem_list}                 |
+| <a id="check_sensors_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): All %(count) sensor(s) seem ok. |
+| <a id="check_sensors_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No sensors match the filter.    |
+| <a id="check_sensors_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${value} ${unit}                  |
+| <a id="check_sensors_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                    |
+| <a id="check_sensors_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                      |
+| <a id="check_sensors_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                            |
+| <a id="check_sensors_c"></a>[c](../common-options.md#c)                                                       |                                            |
+| <a id="check_sensors_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                            |
+| <a id="check_sensors_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                         |
+| <a id="check_sensors_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                            |
+| <a id="check_sensors_w"></a>[w](../common-options.md#w)                                                       |                                            |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_sensors_filter_keys"></a>
+#### Filter keywords
+
+| Option      | Description                                                                                                                                                                                  |
+|-------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| alarm       | 1 when the chip itself flags the reading as outside its configured limits (always 0 on Windows)                                                                                              |
+| chip        | The chip or device the sensor sits on, e.g. nct6798 or Nuvoton NCT6798D                                                                                                                      |
+| clock       | Clock frequency in MHz; has no value on a sensor that is not a clock, or has no reading                                                                                                      |
+| fault       | 1 when the chip reports the sensor as failed or disconnected (always 0 on Windows)                                                                                                           |
+| high_limit  | The upper limit configured in the chip, in the sensor's unit (the warning limit, or the critical one when that is all the chip has); has no value when the chip has none (always on Windows) |
+| id          | The identifier the data source gives the sensor, e.g. hwmon2/fan1 or /lpc/nct6798d/fan/0                                                                                                     |
+| label       | The sensor's label on its chip, e.g. fan1, Vcore or CPU Core #1                                                                                                                              |
+| limit_state | The reading against the chip's limits: low (below low_limit), high (above high_limit), ok (within them, or the chip has none) or unknown (no reading)                                        |
+| low_limit   | The lower limit configured in the chip, in the sensor's unit (the warning limit, or the critical one when that is all the chip has); has no value when the chip has none (always on Windows) |
+| name        | The sensor's name: the chip and the sensor's label on it, unique on the host                                                                                                                 |
+| rpm         | Fan speed in revolutions per minute; has no value on a sensor that is not a fan, or has no reading                                                                                           |
+| source      | Where the reading comes from: hwmon, LibreHardwareMonitor or OpenHardwareMonitor                                                                                                             |
+| type        | What the sensor measures: fan, voltage or clock                                                                                                                                              |
+| unit        | The unit of the reading: RPM for a fan, V for a voltage, MHz for a clock                                                                                                                     |
+| value       | The reading, in the sensor's own unit (see unit); unknown when the chip has none to give. Compare it together with type, or use rpm, voltage or clock                                        |
+| voltage     | Voltage in volts; has no value on a sensor that is not a voltage, or has no reading                                                                                                          |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
 ### check_service
 
 Check the state of one or more of the computer services.
@@ -9812,7 +10532,7 @@ OK: All 1 service(s) are ok.
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_service_service"></a>
     <a id="check_service_exclude"></a>
@@ -9894,7 +10614,7 @@ OK: All 1 service(s) are ok.
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option             | Description                                                                                                                                                                                                   |
     |--------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -9962,7 +10682,7 @@ OK: All 1 service(s) are ok.
     16 KiB pages on Apple silicon. macOS creates swap files on demand and removes
     them again, so `swap_count` is 1 while any exist and 0 otherwise.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check the swap in/out paging rate.
 
@@ -10108,7 +10828,7 @@ OK: in 172032B/s, out 28672B/s|'io_swap_in_bytes'=172032B;;; 'io_swap_out_bytes'
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     **Common options:**
 
@@ -10162,7 +10882,7 @@ OK: in 172032B/s, out 28672B/s|'io_swap_in_bytes'=172032B;;; 'io_swap_out_bytes'
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option         | Description                                                                                |
     |----------------|--------------------------------------------------------------------------------------------|
@@ -10233,7 +10953,7 @@ OK: in 172032B/s, out 28672B/s|'io_swap_in_bytes'=172032B;;; 'io_swap_out_bytes'
     only through the undocumented AppleSMC interface or the private
     IOHIDEventSystem, and both change between macOS releases.
 
-=== "Linux"
+=== "Linux / macOS"
 
     Check temperature sensors (thermal zones / hwmon; none on macOS).
 
@@ -10431,7 +11151,7 @@ OK: thermal_zone0: 42 C, thermal_zone1: 38 C
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
 
 
@@ -10505,7 +11225,7 @@ OK: thermal_zone0: 42 C, thermal_zone1: 38 C
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
-=== "Linux"
+=== "Linux / macOS"
 
     | Option      | Description                    |
     |-------------|--------------------------------|
@@ -10708,6 +11428,296 @@ This command also accepts the standard [help options](../common-options.md#stand
 |--------|----------------------|
 | boot   | System boot time     |
 | uptime | Time since last boot |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_vmware_guest
+
+*Available on Windows only.*
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+Check host contention as a VMware guest sees it: CPU stolen time, ballooned and host-swapped memory, and the limits, reservations and shares the host applies (the VM Processor / VM Memory counters VMware Tools installs).
+
+#### About `check_vmware_guest`
+
+`check_vmware_guest` reports host contention as a VMware guest sees it. A VM
+whose host is overcommitted can be slow while every in-guest CPU and memory
+check reads healthy: the guest does not see the time its vCPUs wait for a
+physical CPU, nor the memory the host has taken back. VMware Tools exposes
+those figures inside the guest through two performance counter sets, and this
+check reads them:
+
+| Counter set               | Used for                                                                          |
+|---------------------------|-----------------------------------------------------------------------------------|
+| `VM Processor` (`_Total`) | `cpu_stolen_*`, `cpu_load`, `cpu_effective_mhz`, `cpu_host_mhz`, `cpu_limit`, `cpu_reservation`, `cpu_shares` |
+| `VM Memory`               | the `memory_*` keywords                                                           |
+
+The guest is reported as one row (named `vmware`), so a single expression can
+weigh CPU steal against ballooning.
+
+##### Defaults
+
+| State                                                                 | Result   |
+|-----------------------------------------------------------------------|----------|
+| `memory_ballooned > 0`                                                | WARNING  |
+| `cpu_stolen_pct > 5`                                                  | WARNING  |
+| `host_info != 'available'` (see below)                                | WARNING  |
+| `memory_swapped > 0`                                                  | CRITICAL |
+| `cpu_stolen_pct > 10`                                                 | CRITICAL |
+| Not a VMware guest / no VMware Tools (no counter set found)            | UNKNOWN (the empty state; `empty-state=ok` for a mixed fleet) |
+
+Any ballooning means the host is short of memory and is reclaiming it from
+this guest; any host swapping means guest memory accesses can wait on the
+host's disk, which is far worse.
+
+##### CPU stolen time
+
+`CPU stolen time` is a cumulative count of milliseconds the vCPUs were ready
+to run but the host did not schedule them - the guest's view of what vCenter
+calls *CPU ready*. The check reads it twice, at least one second apart, and
+reports:
+
+* `cpu_stolen_pct` - the stolen time as a share of the vCPU time that passed:
+  the difference divided by the elapsed time **and by `vcpus`** (the logical
+  processors the guest sees). 100 means every vCPU waited the whole second.
+* `cpu_stolen_rate` - the same difference in milliseconds per second, not
+  divided by the vCPU count.
+* `cpu_stolen_ms` - the raw cumulative total.
+
+The per-vCPU normalisation assumes the counter sums the vCPUs, as esxtop's
+`%RDY` and vCenter's ready summation do, which is what VMware's "5% per vCPU"
+guidance is expressed against. VMware does not document this for the guest
+counter. If on your hosts it turns out to be per VM rather than summed, a
+multi-vCPU guest's `cpu_stolen_pct` understates the steal by the vCPU count;
+threshold on `cpu_stolen_rate` instead (for example `cpu_stolen_rate > 50`,
+50 ms per second).
+
+When the total goes backwards between the readings (VMware Tools restarted,
+or the VM was migrated) the sample reads 0.
+
+Because the check samples for a second, a single result is a one-second
+snapshot: let the monitoring server confirm a steal alert over several
+attempts before notifying.
+
+##### `host_info`: when zeroes prove nothing
+
+A guest can only report what the host shares with it. If the host withholds
+its figures (the VMX option `tools.guestlib.enableHostInfo = "FALSE"`) the
+counter sets still exist but read 0, and a row of zeroes would look like an
+uncontended VM. The check tells these apart:
+
+| `host_info` | Meaning |
+|-------------|---------|
+| `available` | The figures are real. |
+| `hidden`    | The host processor speed, the effective VM speed and the mapped memory all read 0 - a running VM on a host that shares its figures always has some of each - so the host is taken to withhold them. |
+| `partial`   | One of the two counter sets, CPU stolen time (either reading), `Memory Ballooned in MB` or `Memory Swapped in MB` did not resolve. `missing_counters` lists what is missing. |
+
+The default warning includes `host_info != 'available'`, so neither case can
+pass as healthy. On hosts where hiding the figures is deliberate, drop that
+term from `warning`.
+
+`hidden` is a heuristic: it cannot tell a host that withholds its figures from
+one whose provider reports 0 for another reason. Either way the zeroes are not
+evidence of health.
+
+##### Limits
+
+`cpu_limit` (MHz) and `memory_limit` (bytes) read `-1` when no limit is set:
+vmGuestLib reports "unlimited" as `0xFFFFFFFF`, and that is translated rather
+than shown as 4 PB. A limit is a common cause of a slow VM on an idle host:
+
+```
+check_vmware_guest "warn=cpu_limit >= 0 or memory_limit >= 0"
+```
+
+##### Counter names
+
+The counter names are those the windows_exporter `vmware` collector reads.
+They have not been verified against every VMware Tools release; a counter a
+release does not have shows up in `missing_counters` rather than as a silent
+0. Each counter is read in its own PDH query, so one missing counter does not
+hide the others.
+
+##### Privileges
+
+The counters are read through PDH like `check_pdh`. The agent's default
+LocalSystem account can read them; a service account needs to be in
+*Performance Log Users*. A read that fails for lack of rights cannot be told
+apart from a missing counter set, so it lands in the same empty state.
+
+**Jump to section:**
+
+* [Sample Commands](#check_vmware_guest_samples)
+* [Data sources and privileges](#check_vmware_guest_sources)
+* [Command-line Arguments](#check_vmware_guest_options)
+* [Filter keywords](#check_vmware_guest_filter_keys)
+
+
+<a id="check_vmware_guest_samples"></a>
+#### Sample Commands
+
+!!! note "Illustrative output"
+    These results were rendered by the check's own code from synthetic counter
+    values (a 4 vCPU guest on a 2.6 GHz host), not captured on a VMware guest.
+    The message and perfdata are exactly what the check's code renders for
+    those values; the values themselves are made up.
+
+**Default check (ballooning warns, host swapping is critical, steal above 5% / 10% per vCPU):**
+
+```
+check_vmware_guest
+OK: VMware guest: CPU stolen 0.3%, ballooned 0B, swapped 0B, host info available|'vmware_cpu_load'=23.4% 'vmware_cpu_stolen_pct'=0.29999%;5;10 'vmware_memory_ballooned'=0B;0 'vmware_memory_swapped'=0B;;0
+```
+
+**A host that is short of memory:**
+
+```
+check_vmware_guest
+WARNING: VMware guest: CPU stolen 1%, ballooned 2GB, swapped 0B, host info available|'vmware_cpu_load'=23.4% 'vmware_cpu_stolen_pct'=1%;5;10 'vmware_memory_ballooned'=2147483648B;0 'vmware_memory_swapped'=0B;;0
+```
+
+```
+check_vmware_guest
+CRITICAL: VMware guest: CPU stolen 1%, ballooned 2GB, swapped 512MB, host info available|'vmware_cpu_load'=23.4% 'vmware_cpu_stolen_pct'=1%;5;10 'vmware_memory_ballooned'=2147483648B;0 'vmware_memory_swapped'=536870912B;;0
+```
+
+**A busy host (CPU steal):**
+
+```
+check_vmware_guest
+WARNING: VMware guest: CPU stolen 7.5%, ballooned 0B, swapped 0B, host info available|'vmware_cpu_load'=23.4% 'vmware_cpu_stolen_pct'=7.5%;5;10 'vmware_memory_ballooned'=0B;0 'vmware_memory_swapped'=0B;;0
+```
+
+**The host withholds its figures:**
+
+Every counter reads 0, which proves nothing, so the default warns.
+
+```
+check_vmware_guest
+WARNING: VMware guest: CPU stolen 0%, ballooned 0B, swapped 0B, host info hidden|'vmware_cpu_load'=0% 'vmware_cpu_stolen_pct'=0%;5;10 'vmware_memory_ballooned'=0B;0 'vmware_memory_swapped'=0B;;0
+```
+
+**Not a VMware guest (or no VMware Tools):**
+
+```
+check_vmware_guest
+UNKNOWN: No VMware guest counters found (VM Processor, VM Memory): not a VMware guest, VMware Tools is not installed, or its counters cannot be read
+```
+
+For a check definition deployed to physical and virtual hosts alike:
+
+```
+check_vmware_guest empty-state=ok
+OK: No VMware guest counters found (VM Processor, VM Memory): not a VMware guest, VMware Tools is not installed, or its counters cannot be read
+```
+
+**Flag a CPU or memory limit set on the VM:**
+
+```
+check_vmware_guest "warn=cpu_limit >= 0 or memory_limit >= 0" crit=none "top-syntax=${status}: ${list}" "detail-syntax=CPU limit ${cpu_limit} MHz (effective ${cpu_effective_mhz} of ${cpu_host_mhz} MHz), memory limit ${memory_limit}, target ${memory_target}"
+WARNING: CPU limit 2000 MHz (effective 2390 of 2600 MHz), memory limit 8GB, target 16GB|'vmware_cpu_limit'=2000MHz;0 'vmware_cpu_load'=23.4% 'vmware_cpu_stolen_pct'=0.29999% 'vmware_memory_ballooned'=0B 'vmware_memory_limit'=8589934592B;0 'vmware_memory_swapped'=0B
+```
+
+**Threshold on the unnormalised steal rate (milliseconds per second over all vCPUs):**
+
+```
+check_vmware_guest "warn=memory_ballooned > 0 or cpu_stolen_rate > 50" "crit=memory_swapped > 0 or cpu_stolen_rate > 100"
+OK: VMware guest: CPU stolen 0.3%, ballooned 0B, swapped 0B, host info available|'vmware_cpu_load'=23.4% 'vmware_cpu_stolen_pct'=0.29999% 'vmware_cpu_stolen_rate'=12;50;100 'vmware_memory_ballooned'=0B;0 'vmware_memory_swapped'=0B;;0
+```
+
+
+
+<a id="check_vmware_guest_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                                                                                                                                                                      | Provides                                                                          | Privilege        | Requires                                                           | Notes  |
+|----------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------|--------|
+| Windows  | PDH `\VM Processor(_Total)\CPU stolen time`                                                                                                                                                                                                                                                                 | cpu_stolen_pct, cpu_stolen_rate, cpu_stolen_ms                                    | *not determined* | VMware Tools installed in the guest (it registers the counter set) | note 1 |
+| Windows  | PDH `\VM Processor(_Total)\` `% Processor Time`, `Effective VM Speed in MHz`, `Host processor speed in MHz`, `Limit in MHz`, `Reservation in MHz`, `Shares`                                                                                                                                                 | cpu_load, cpu_effective_mhz, cpu_host_mhz, cpu_limit, cpu_reservation, cpu_shares | *not determined* | VMware Tools installed in the guest                                | note 2 |
+| Windows  | PDH `\VM Memory\` `Memory Active in MB`, `Memory Ballooned in MB`, `Memory Limit in MB`, `Memory Mapped in MB`, `Memory Overhead in MB`, `Memory Reservation in MB`, `Memory Shared in MB`, `Memory Shared Saved in MB`, `Memory Shares`, `Memory Swapped in MB`, `Memory Target Size`, `Memory Used in MB` | the memory_* keywords                                                             | *not determined* | VMware Tools installed in the guest                                | note 3 |
+| Windows  | `GetSystemInfo` (`dwNumberOfProcessors`)                                                                                                                                                                                                                                                                    | vcpus, the divisor of cpu_stolen_pct                                              | none             |                                                                    |        |
+
+1. Cumulative milliseconds, read twice at least one second apart when the check runs; the rate is the difference over the time between the readings. *Without it:* A missing counter is listed in missing_counters and host_info reads partial (which warns by default)
+2. Read when the check runs, one PDH query per counter so that a counter one VMware Tools version lacks does not hide the rest.
+3. Read when the check runs, one PDH query per counter. *Without it:* When neither counter set resolves the check reports its empty state, UNKNOWN "No VMware guest counters found ..." by default
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_vmware_guest_options"></a>
+#### Command-line Arguments
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                             | Default Value                                                                                                                               |
+|--------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| <a id="check_vmware_guest_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                                                                             |
+| <a id="check_vmware_guest_warning"></a>[warning](../common-options.md#warning)                                     | host_info != 'available' or memory_ballooned > 0 or cpu_stolen_pct > 5                                                                      |
+| <a id="check_vmware_guest_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                                                                             |
+| <a id="check_vmware_guest_critical"></a>[critical](../common-options.md#critical)                                  | memory_swapped > 0 or cpu_stolen_pct > 10                                                                                                   |
+| <a id="check_vmware_guest_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                                                                             |
+| <a id="check_vmware_guest_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                                                                             |
+| <a id="check_vmware_guest_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                                                                       |
+| <a id="check_vmware_guest_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                                                                       |
+| <a id="check_vmware_guest_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                                                                     |
+| <a id="check_vmware_guest_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                                                                             |
+| <a id="check_vmware_guest_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                                                                       |
+| <a id="check_vmware_guest_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                                                                           |
+| <a id="check_vmware_guest_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                                                                          |
+| <a id="check_vmware_guest_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               |                                                                                                                                             |
+| <a id="check_vmware_guest_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No VMware guest counters found (VM Processor, VM Memory): not a VMware guest, VMware Tools is not installed, or its counters cannot be read |
+| <a id="check_vmware_guest_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | VMware guest: CPU stolen ${cpu_stolen_pct}%, ballooned ${memory_ballooned}, swapped ${memory_swapped}, host info ${host_info}               |
+| <a id="check_vmware_guest_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                                                     |
+| <a id="check_vmware_guest_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                       |
+| <a id="check_vmware_guest_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                             |
+| <a id="check_vmware_guest_c"></a>[c](../common-options.md#c)                                                       |                                                                                                                                             |
+| <a id="check_vmware_guest_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                             |
+| <a id="check_vmware_guest_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                          |
+| <a id="check_vmware_guest_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                                             |
+| <a id="check_vmware_guest_w"></a>[w](../common-options.md#w)                                                       |                                                                                                                                             |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_vmware_guest_filter_keys"></a>
+#### Filter keywords
+
+| Option              | Description                                                                                                                                                                                                                                                                                                                                                 |
+|---------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| cpu_effective_mhz   | Effective speed of the VM's vCPUs in MHz (counter 'Effective VM Speed in MHz')                                                                                                                                                                                                                                                                              |
+| cpu_host_mhz        | Clock speed of the host's processors in MHz (counter 'Host processor speed in MHz'); 0 when the host withholds it                                                                                                                                                                                                                                           |
+| cpu_limit           | CPU limit the host applies to the VM in MHz; -1 when there is none (unlimited)                                                                                                                                                                                                                                                                              |
+| cpu_load            | Load of the VM's vCPUs in percent as the host measures it (counter '% Processor Time' of 'VM Processor(_Total)')                                                                                                                                                                                                                                            |
+| cpu_reservation     | CPU reservation of the VM in MHz                                                                                                                                                                                                                                                                                                                            |
+| cpu_shares          | CPU shares of the VM                                                                                                                                                                                                                                                                                                                                        |
+| cpu_stolen_ms       | CPU stolen time accumulated since VMware Tools started counting, in milliseconds (counter 'CPU stolen time')                                                                                                                                                                                                                                                |
+| cpu_stolen_pct      | CPU stolen time in percent of the vCPU time that passed: how long the vCPUs were ready to run but the host did not schedule them, sampled over one second and divided by vcpus (the guest-side view of CPU ready). 0 when the counter could not be read twice                                                                                               |
+| cpu_stolen_rate     | CPU stolen time in milliseconds per second of wall clock, over all vCPUs (not normalised)                                                                                                                                                                                                                                                                   |
+| host_info           | Whether the figures can be trusted: available; hidden (the counter sets exist but the host withholds its figures - host processor speed, effective speed and mapped memory all read 0, as with tools.guestlib.enableHostInfo = FALSE - so a 0 elsewhere proves nothing); partial (a counter set, or a counter the default thresholds need, did not resolve) |
+| memory_active       | Memory the host estimates the guest is actively using, in bytes (supports size units, e.g. 'memory_active > 4G')                                                                                                                                                                                                                                            |
+| memory_ballooned    | Memory the balloon driver has reclaimed from the guest for the host, in bytes: above 0 means the host is short of memory                                                                                                                                                                                                                                    |
+| memory_limit        | Memory limit the host applies to the VM, in bytes; -1 when there is none (unlimited)                                                                                                                                                                                                                                                                        |
+| memory_mapped       | Guest memory backed by host memory, in bytes                                                                                                                                                                                                                                                                                                                |
+| memory_overhead     | Host memory spent on virtualisation overhead for the VM, in bytes                                                                                                                                                                                                                                                                                           |
+| memory_reservation  | Memory reservation of the VM, in bytes                                                                                                                                                                                                                                                                                                                      |
+| memory_shared       | Guest memory shared with other VMs through transparent page sharing, in bytes                                                                                                                                                                                                                                                                               |
+| memory_shared_saved | Host memory saved by page sharing, in bytes                                                                                                                                                                                                                                                                                                                 |
+| memory_shares       | Memory shares of the VM (a share count, not a size)                                                                                                                                                                                                                                                                                                         |
+| memory_swapped      | Guest memory the host has swapped to disk, in bytes: above 0 means guest memory accesses can wait on the host's disk                                                                                                                                                                                                                                        |
+| memory_target       | Memory the host would like the VM to have (its balloon target), in bytes (counter 'Memory Target Size')                                                                                                                                                                                                                                                     |
+| memory_used         | Memory the host has granted the VM and the guest is using, in bytes (counter 'Memory Used in MB')                                                                                                                                                                                                                                                           |
+| missing_counters    | The counters that did not resolve, as 'VM Processor\<counter>' / 'VM Memory\<counter>', comma separated; empty when all did                                                                                                                                                                                                                                 |
+| name                | Always 'vmware': the guest is reported as one row                                                                                                                                                                                                                                                                                                           |
+| vcpus               | Logical processors the guest sees (its vCPUs); cpu_stolen_pct is normalised by this                                                                                                                                                                                                                                                                         |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -10991,6 +12001,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 | [/settings/system/unix](#unix-system)                                         | Unix system              |
 | [/settings/system/unix/diagnostics](#/settings/system/unix/diagnostics)       |                          |
 | [/settings/system/unix/facts](#/settings/system/unix/facts)                   |                          |
+| [/settings/system/unix/metrics](#/settings/system/unix/metrics)               |                          |
 | [/settings/system/unix/real-time/cpu](#realtime-cpu-filters)                  | Realtime cpu filters     |
 | [/settings/system/unix/real-time/memory](#realtime-memory-filters)            | Realtime memory filters  |
 | [/settings/system/unix/real-time/process](#realtime-process-filters)          | Realtime process filters |
@@ -10999,11 +12010,13 @@ This command also supports the [common filter keywords](../common-options.md#com
 | [/settings/system/windows/counters](#pdh-counters)                            | PDH Counters             |
 | [/settings/system/windows/diagnostics](#/settings/system/windows/diagnostics) |                          |
 | [/settings/system/windows/facts](#/settings/system/windows/facts)             |                          |
+| [/settings/system/windows/metrics](#/settings/system/windows/metrics)         |                          |
 | [/settings/system/windows/real-time/checks](#legacy-generic-filters)          | Legacy generic filters   |
 | [/settings/system/windows/real-time/cpu](#realtime-cpu-filters)               | Realtime cpu filters     |
 | [/settings/system/windows/real-time/memory](#realtime-memory-filters)         | Realtime memory filters  |
 | [/settings/system/windows/real-time/process](#realtime-process-filters)       | Realtime process filters |
 | [/settings/system/windows/registry](#predefined-registry-keys)                | PREDEFINED REGISTRY KEYS |
+| [/settings/system/windows/sensors](#/settings/system/windows/sensors)         |                          |
 | [/settings/system/windows/service-tags](#service-tags)                        | Service tags             |
 
 
@@ -11159,7 +12172,7 @@ Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) whe
 password=
 ```
 
-=== "Windows"
+=== "Windows / Linux"
 
     #### Script root <a id="/settings/default/script root"></a>
 
@@ -11181,7 +12194,7 @@ password=
     script root=
     ```
 
-=== "Linux"
+=== "macOS"
 
     #### Script root <a id="/settings/default/script root"></a>
 
@@ -11288,7 +12301,7 @@ timezone=local
 
 ### Unix system <a id="/settings/system/unix"></a>
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 
 Section for system checks and system settings
@@ -11371,7 +12384,7 @@ timezone=local
 
 ### /settings/system/unix/diagnostics <a id="/settings/system/unix/diagnostics"></a>
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 
 
@@ -11453,7 +12466,7 @@ services=false
 
 ### /settings/system/unix/facts <a id="/settings/system/unix/facts"></a>
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 
 
@@ -11577,9 +12590,236 @@ Collect the \`software.installed\` fact set: one record per installed package - 
 software.installed=false
 ```
 
+### /settings/system/unix/metrics <a id="/settings/system/unix/metrics"></a>
+
+*Available on Linux, macOS only.*
+
+
+
+
+| Key                                         | Default Value | Description             |
+|---------------------------------------------|---------------|-------------------------|
+| [battery](#battery-metrics)                 |               | BATTERY METRICS         |
+| [cpu](#cpu-metrics)                         |               | CPU METRICS             |
+| [cpu_frequency](#cpu-frequency-metrics)     |               | CPU FREQUENCY METRICS   |
+| [default](#metrics-level)                   | full          | Metrics level           |
+| [mem](#memory-metrics)                      |               | MEMORY METRICS          |
+| [network](#network-metrics)                 |               | NETWORK METRICS         |
+| [pressure](#pressure-metrics)               |               | PRESSURE METRICS        |
+| [process_history](#process-history-metrics) |               | PROCESS HISTORY METRICS |
+| [temperature](#temperature-metrics)         |               | TEMPERATURE METRICS     |
+| [uptime](#uptime-metrics)                   |               | UPTIME METRICS          |
+
+
+```ini
+# 
+[/settings/system/unix/metrics]
+default=full
+```
+
+#### BATTERY METRICS <a id="/settings/system/unix/metrics/battery"></a>
+
+Level for system.battery, the state of each battery and the mains. There is no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | battery                                                         |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# BATTERY METRICS
+battery=
+```
+
+#### CPU METRICS <a id="/settings/system/unix/metrics/cpu"></a>
+
+Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary keeps the total row (system.cpu.total.*) and drops the per-core rows. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | cpu                                                             |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# CPU METRICS
+cpu=
+```
+
+#### CPU FREQUENCY METRICS <a id="/settings/system/unix/metrics/cpu_frequency"></a>
+
+Level for system.cpu_frequency, the clock frequency of each core. There is no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | cpu_frequency                                                   |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# CPU FREQUENCY METRICS
+cpu_frequency=
+```
+
+#### Metrics level <a id="/settings/system/unix/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything; summary keeps each section's totals and drops its per-instance samples (per core, per interface, per disk), and is a strict subset of full - no key moves; off publishes nothing. The other keys in this section override it for one section, and an empty one inherits it. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | default                                                         |
+| Default value: | `full`                                                          |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# Metrics level
+default=full
+```
+
+#### MEMORY METRICS <a id="/settings/system/unix/metrics/mem"></a>
+
+Level for system.mem, physical, cached and swap memory. It has no per-instance samples, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | mem                                                             |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# MEMORY METRICS
+mem=
+```
+
+#### NETWORK METRICS <a id="/settings/system/unix/metrics/network"></a>
+
+Level for system.network, traffic per interface plus system.network.total.{received,sent,total}: the traffic entering and leaving the host, counted once. That is the sum over the interfaces backed by a device of their own (a NIC, physical or a hypervisor's): a bond, bridge, VLAN, veth pair or tunnel carries bytes one of those has already counted, and the loopback's never leave the host. A host with no such interface (a container) sums every interface except the loopback instead. The total is published at full and at summary; summary keeps only it and drops the per-interface rows. It is left out when the loopback is the only interface, and when an interface is itself named total. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | network                                                         |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# NETWORK METRICS
+network=
+```
+
+#### PRESSURE METRICS <a id="/settings/system/unix/metrics/pressure"></a>
+
+Level for system.pressure, pressure stall information per resource (cpu, memory, io) and major page faults. The resources are different things rather than instances that add up, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | pressure                                                        |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# PRESSURE METRICS
+pressure=
+```
+
+#### PROCESS HISTORY METRICS <a id="/settings/system/unix/metrics/process_history"></a>
+
+Level for system.process_history (published only while 'process history' is on). summary keeps the count and running totals and drops the per-executable rows. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | process_history                                                 |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# PROCESS HISTORY METRICS
+process_history=
+```
+
+#### TEMPERATURE METRICS <a id="/settings/system/unix/metrics/temperature"></a>
+
+Level for system.temperature, the temperature of each thermal zone. There is no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | temperature                                                     |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# TEMPERATURE METRICS
+temperature=
+```
+
+#### UPTIME METRICS <a id="/settings/system/unix/metrics/uptime"></a>
+
+Level for system.uptime, time since boot. It has no per-instance samples, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                     |
+|----------------|-----------------------------------------------------------------|
+| Path:          | [/settings/system/unix/metrics](#/settings/system/unix/metrics) |
+| Key:           | uptime                                                          |
+| Default value: | _N/A_                                                           |
+
+
+**Sample:**
+
+```
+[/settings/system/unix/metrics]
+# UPTIME METRICS
+uptime=
+```
+
 ### Realtime cpu filters <a id="/settings/system/unix/real-time/cpu"></a>
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 
 A set of filters to use in real-time mode
@@ -11664,7 +12904,7 @@ silent period=false
 
 ### Realtime memory filters <a id="/settings/system/unix/real-time/memory"></a>
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 
 A set of filters to use in real-time mode
@@ -11749,7 +12989,7 @@ silent period=false
 
 ### Realtime process filters <a id="/settings/system/unix/real-time/process"></a>
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 
 A set of filters to use in real-time mode
@@ -11834,7 +13074,7 @@ silent period=false
 
 ### Service tags <a id="/settings/system/unix/service-tags"></a>
 
-*Available on Linux only.*
+*Available on Linux, macOS only.*
 
 
 Services to surface as host tags: each key is a systemd unit name (a launchd label on macOS) and each value the tag to publish. When the service exists and is active (running, on macOS) the tag is published as <tag>=enabled (removed otherwise). Example: postgresql=postgres
@@ -12383,6 +13623,296 @@ Collect the \`software.installed\` fact set: one record per installed program - 
 software.installed=false
 ```
 
+### /settings/system/windows/metrics <a id="/settings/system/windows/metrics"></a>
+
+*Available on Windows only.*
+
+
+
+
+| Key                                         | Default Value | Description                 |
+|---------------------------------------------|---------------|-----------------------------|
+| [battery](#battery-metrics)                 |               | BATTERY METRICS             |
+| [cpu](#cpu-metrics)                         |               | CPU METRICS                 |
+| [cpu_frequency](#cpu-frequency-metrics)     |               | CPU FREQUENCY METRICS       |
+| [default](#metrics-level)                   | full          | Metrics level               |
+| [mem](#memory-metrics)                      |               | MEMORY METRICS              |
+| [metrics](#performance-counter-metrics)     |               | PERFORMANCE COUNTER METRICS |
+| [network](#network-metrics)                 |               | NETWORK METRICS             |
+| [os_updates](#os-updates-metrics)           |               | OS UPDATES METRICS          |
+| [pressure](#pressure-metrics)               |               | PRESSURE METRICS            |
+| [process_history](#process-history-metrics) |               | PROCESS HISTORY METRICS     |
+| [realtime](#real-time-filter-metrics)       |               | REAL-TIME FILTER METRICS    |
+| [temperature](#temperature-metrics)         |               | TEMPERATURE METRICS         |
+| [uptime](#uptime-metrics)                   |               | UPTIME METRICS              |
+
+
+```ini
+# 
+[/settings/system/windows/metrics]
+default=full
+```
+
+#### BATTERY METRICS <a id="/settings/system/windows/metrics/battery"></a>
+
+Level for system.battery, the state of each battery. There is no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | battery                                                               |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# BATTERY METRICS
+battery=
+```
+
+#### CPU METRICS <a id="/settings/system/windows/metrics/cpu"></a>
+
+Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary keeps the total row (system.cpu.total.*) and drops the per-core rows. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | cpu                                                                   |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# CPU METRICS
+cpu=
+```
+
+#### CPU FREQUENCY METRICS <a id="/settings/system/windows/metrics/cpu_frequency"></a>
+
+Level for system.cpu_frequency, the clock frequency of each processor. There is no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | cpu_frequency                                                         |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# CPU FREQUENCY METRICS
+cpu_frequency=
+```
+
+#### Metrics level <a id="/settings/system/windows/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything; summary keeps each section's totals and drops its per-instance samples (per core, per interface, per disk), and is a strict subset of full - no key moves; off publishes nothing. The other keys in this section override it for one section, and an empty one inherits it. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | default                                                               |
+| Default value: | `full`                                                                |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# Metrics level
+default=full
+```
+
+#### MEMORY METRICS <a id="/settings/system/windows/metrics/mem"></a>
+
+Level for system.mem, commit charge, virtual address space, page file and physical memory. It has no per-instance samples, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | mem                                                                   |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# MEMORY METRICS
+mem=
+```
+
+#### PERFORMANCE COUNTER METRICS <a id="/settings/system/windows/metrics/metrics"></a>
+
+Level for system.metrics, the performance counters the agent samples (one sample per instance of a wildcard counter) and the handle, thread and process counts. The instances of a counter are whatever the counter defines, so there is no aggregate to keep and summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | metrics                                                               |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# PERFORMANCE COUNTER METRICS
+metrics=
+```
+
+#### NETWORK METRICS <a id="/settings/system/windows/metrics/network"></a>
+
+Level for system.network, traffic per adapter plus system.network.total.*: the nine per-second rates (bytes and packets received and sent, errors, discards) added up over the physical adapters that have counters, each counted once. A loopback adapter is left out, and so is a NIC team's own adapter and any counter row Windows reports under a name no physical adapter has, since those repeat bytes the team's members and the listed adapters already counted. A virtual switch adapter Windows lists as physical (Hyper-V vEthernet) is still added. The total is published at full and at summary; summary keeps only it and drops the per-adapter rows. It is left out when no physical adapter has counters, and when an adapter is itself named total. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | network                                                               |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# NETWORK METRICS
+network=
+```
+
+#### OS UPDATES METRICS <a id="/settings/system/windows/metrics/os_updates"></a>
+
+Level for system.os_updates, the number of updates available by classification. It has no per-instance samples, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | os_updates                                                            |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# OS UPDATES METRICS
+os_updates=
+```
+
+#### PRESSURE METRICS <a id="/settings/system/windows/metrics/pressure"></a>
+
+Level for system.pressure, the processor queue length and page faults per second. It has no per-instance samples, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | pressure                                                              |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# PRESSURE METRICS
+pressure=
+```
+
+#### PROCESS HISTORY METRICS <a id="/settings/system/windows/metrics/process_history"></a>
+
+Level for system.process_history (published only while 'process history' is on). summary keeps the count, running and unique_processes totals and drops the per-executable rows. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | process_history                                                       |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# PROCESS HISTORY METRICS
+process_history=
+```
+
+#### REAL-TIME FILTER METRICS <a id="/settings/system/windows/metrics/realtime"></a>
+
+Level for system.realtime, how often each configured real-time filter has matched or failed. There is no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | realtime                                                              |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# REAL-TIME FILTER METRICS
+realtime=
+```
+
+#### TEMPERATURE METRICS <a id="/settings/system/windows/metrics/temperature"></a>
+
+Level for system.temperature, the temperature of each thermal zone. There is no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | temperature                                                           |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# TEMPERATURE METRICS
+temperature=
+```
+
+#### UPTIME METRICS <a id="/settings/system/windows/metrics/uptime"></a>
+
+Level for system.uptime, time since boot. It has no per-instance samples, so summary is the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/metrics](#/settings/system/windows/metrics) |
+| Key:           | uptime                                                                |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/metrics]
+# UPTIME METRICS
+uptime=
+```
+
 ### Legacy generic filters <a id="/settings/system/windows/real-time/checks"></a>
 
 *Available on Windows only.*
@@ -12732,6 +14262,87 @@ A name defined here can be used as key=<name> in any access mode, and is the onl
 ```ini
 # Registry keys the registry checks may use by name, as <name> = <key>.
 [/settings/system/windows/registry]
+```
+
+### /settings/system/windows/sensors <a id="/settings/system/windows/sensors"></a>
+
+*Available on Windows only.*
+
+
+
+
+| Key                                                              | Default Value                   | Description                              |
+|------------------------------------------------------------------|---------------------------------|------------------------------------------|
+| [web server password](#librehardwaremonitor-web-server-password) |                                 | LIBREHARDWAREMONITOR WEB SERVER PASSWORD |
+| [web server url](#librehardwaremonitor-web-server)               | http://127.0.0.1:8085/data.json | LIBREHARDWAREMONITOR WEB SERVER          |
+| [web server user](#librehardwaremonitor-web-server-user)         |                                 | LIBREHARDWAREMONITOR WEB SERVER USER     |
+
+
+```ini
+# 
+[/settings/system/windows/sensors]
+web server url=http://127.0.0.1:8085/data.json
+```
+
+#### LIBREHARDWAREMONITOR WEB SERVER PASSWORD <a id="/settings/system/windows/sensors/web server password"></a>
+
+The password, when LibreHardwareMonitor's web server is set to require authentication. It is sent unencrypted to whatever answers at the url, which is the reason to keep the url on the loopback interface.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/sensors](#/settings/system/windows/sensors) |
+| Key:           | web server password                                                   |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/sensors]
+# LIBREHARDWAREMONITOR WEB SERVER PASSWORD
+web server password=
+```
+
+#### LIBREHARDWAREMONITOR WEB SERVER <a id="/settings/system/windows/sensors/web server url"></a>
+
+The address of the data.json that LibreHardwareMonitor's remote web server serves. Current LibreHardwareMonitor releases have no WMI provider, so this is how check_sensors reads them: switch the web server on in LibreHardwareMonitor (Options, Remote Web Server, Run) and it listens where the default points. It is asked only when LibreHardwareMonitor's WMI provider publishes no sensors. Plain http only. Set it to empty to never ask the web server. A user and password do not go in the address (http://user:password@host is refused): use the two keys below.
+The readings are whatever answers at this address: while LibreHardwareMonitor is not running, any local user can listen on its port, answer with readings of their own and be sent the user and password below, when those are set. Set it to empty on a host where that matters and the helper is not used.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/sensors](#/settings/system/windows/sensors) |
+| Key:           | web server url                                                        |
+| Default value: | `http://127.0.0.1:8085/data.json`                                     |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/sensors]
+# LIBREHARDWAREMONITOR WEB SERVER
+web server url=http://127.0.0.1:8085/data.json
+```
+
+#### LIBREHARDWAREMONITOR WEB SERVER USER <a id="/settings/system/windows/sensors/web server user"></a>
+
+The user name, when LibreHardwareMonitor's web server is set to require authentication (HTTP Basic).
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/sensors](#/settings/system/windows/sensors) |
+| Key:           | web server user                                                       |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/sensors]
+# LIBREHARDWAREMONITOR WEB SERVER USER
+web server user=
 ```
 
 ### Service tags <a id="/settings/system/windows/service-tags"></a>

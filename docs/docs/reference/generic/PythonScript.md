@@ -14,11 +14,12 @@ PythonScript = enabled
 
 ## Configuration
 
-| Path / Section                              | Description    |
-|---------------------------------------------|----------------|
-| [/settings/default](#default-values)        | Default values |
-| [/settings/python](#/settings/python)       |                |
-| [/settings/python/scripts](#python-scripts) | Python scripts |
+| Path / Section                                        | Description    |
+|-------------------------------------------------------|----------------|
+| [/settings/default](#default-values)                  | Default values |
+| [/settings/python](#/settings/python)                 |                |
+| [/settings/python/metrics](#/settings/python/metrics) |                |
+| [/settings/python/scripts](#python-scripts)           | Python scripts |
 
 
 ### Default values <a id="/settings/default"></a>
@@ -173,7 +174,7 @@ Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) whe
 password=
 ```
 
-=== "Windows"
+=== "Windows / Linux"
 
     #### Script root <a id="/settings/default/script root"></a>
 
@@ -195,7 +196,7 @@ password=
     script root=
     ```
 
-=== "Linux"
+=== "macOS"
 
     #### Script root <a id="/settings/default/script root"></a>
 
@@ -376,6 +377,41 @@ The folder this module's scripts live in: ${scripts} by default (empty, or \`def
 [/settings/python]
 # Script root
 script root=
+```
+
+### /settings/python/metrics <a id="/settings/python/metrics"></a>
+
+
+
+| Key                       | Default Value | Description   |
+|---------------------------|---------------|---------------|
+| [default](#metrics-level) | full          | Metrics level |
+
+
+```ini
+# 
+[/settings/python/metrics]
+default=full
+```
+
+#### Metrics level <a id="/settings/python/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything and off publishes nothing. Applies to every metric the loaded scripts return from their fetch_metrics callbacks, together. A script can label a metric (the \`labels\` of the dict form); summary keeps the metrics that carry no label and those whose every label value is \`total\` or \`_Total\`, and drops every other labelled one. A script that labels nothing publishes the same at summary as at full, and one that wants a total kept at summary publishes it labelled \`total\`. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                           |
+|----------------|-------------------------------------------------------|
+| Path:          | [/settings/python/metrics](#/settings/python/metrics) |
+| Key:           | default                                               |
+| Default value: | `full`                                                |
+
+
+**Sample:**
+
+```
+[/settings/python/metrics]
+# Metrics level
+default=full
 ```
 
 ### Python scripts <a id="/settings/python/scripts"></a>

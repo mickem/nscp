@@ -63,11 +63,29 @@
 //               recipient was told), since and duration (absent when the check
 //               has moved on and the mail saying so has not gone out yet)
 //   more        how many open incidents open[] leaves out; absent for none
+//
+// What the machine looked like, when the client has it (SMTPClient's
+// `include context`; notification/context.hpp) - absent otherwise, and never
+// part of a heartbeat:
+//
+//   has_context whether there is any
+//   context.captured
+//               when the tables were taken, local time; absent when not known
+//   context.tables[]
+//               one per table: name ("processes.top_cpu"), title (what it
+//               holds, in words), columns[] (the column names), rows[][]
+//               (the cells of each row, in column order, as text), empty
+//               (whether it has no rows), more (rows left out; absent for
+//               none) and text (the same table as plain text, its columns
+//               aligned, for a template that is not HTML)
+//   context.truncated
+//               whether tables, columns or rows were left out for size
 
 #include <boost/date_time/c_local_time_adjustor.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
 #include <ctime>
 #include <mustache/mustache.hpp>
+#include <notification/context.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
@@ -178,10 +196,42 @@ inline mustache::value perf_value(const PB::Common::PerformanceData &perf) {
   }
   return item;
 }
+
+inline mustache::value context_value(const context &extra) {
+  mustache::value node = mustache::value::object();
+  if (!extra.captured.empty()) node.set("captured", extra.captured);
+  mustache::value tables = mustache::value::list();
+  for (const context_table &t : extra.tables) {
+    mustache::value table = mustache::value::object();
+    table.set("name", t.name);
+    table.set("title", t.title);
+    mustache::value columns = mustache::value::list();
+    for (const std::string &c : t.columns) columns.push_back(c);
+    table.set("columns", std::move(columns));
+    mustache::value rows = mustache::value::list();
+    for (const std::vector<std::string> &r : t.rows) {
+      mustache::value row = mustache::value::list();
+      for (const std::string &cell : r) row.push_back(cell);
+      rows.push_back(std::move(row));
+    }
+    table.set("rows", std::move(rows));
+    table.set("empty", t.rows.empty());
+    // The document's own `more` is a heartbeat's, which has no context, so a
+    // template's {{#more}} inside a table finds this one or none.
+    if (t.more > 0) table.set("more", static_cast<unsigned long long>(t.more));
+    table.set("text", context_table_text(t));
+    tables.push_back(std::move(table));
+  }
+  node.set("tables", std::move(tables));
+  node.set("truncated", extra.truncated);
+  return node;
+}
 }  // namespace detail
 
+// `extra` is the context to put in the document, already cut to size
+// (cap_context()); null or empty for none.
 inline mustache::value build_document(const PB::Commands::QueryResponseMessage::Response &result, const std::string &host, const std::string &time,
-                                      const state &about = state()) {
+                                      const state &about = state(), const context *extra = nullptr) {
   mustache::value doc = mustache::value::object();
   const std::string alias = result.alias().empty() ? result.command() : result.alias();
   doc.set("host", host);
@@ -259,6 +309,10 @@ inline mustache::value build_document(const PB::Commands::QueryResponseMessage::
     doc.set("open", std::move(open));
     if (about.more > 0) doc.set("more", about.more);
   }
+  // A heartbeat is about the target, not about a moment on the machine.
+  const bool has_context = extra != nullptr && !extra->empty() && about.kind != "heartbeat";
+  doc.set("has_context", has_context);
+  if (has_context) doc.set("context", detail::context_value(*extra));
   return doc;
 }
 

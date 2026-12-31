@@ -306,10 +306,11 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 ## Configuration
 
-| Path / Section                              | Description |
-|---------------------------------------------|-------------|
-| [/settings/scheduler](#scheduler)           | Scheduler   |
-| [/settings/scheduler/schedules](#schedules) | Schedules   |
+| Path / Section                                              | Description |
+|-------------------------------------------------------------|-------------|
+| [/settings/scheduler](#scheduler)                           | Scheduler   |
+| [/settings/scheduler/metrics](#/settings/scheduler/metrics) |             |
+| [/settings/scheduler/schedules](#schedules)                 | Schedules   |
 
 
 ### Scheduler <a id="/settings/scheduler"></a>
@@ -389,6 +390,41 @@ Reference clock for cron expressions. Accepts 'local' (default — standard cron
 [/settings/scheduler]
 # Timezone
 timezone=local
+```
+
+### /settings/scheduler/metrics <a id="/settings/scheduler/metrics"></a>
+
+
+
+| Key                       | Default Value | Description   |
+|---------------------------|---------------|---------------|
+| [default](#metrics-level) | full          | Metrics level |
+
+
+```ini
+# 
+[/settings/scheduler/metrics]
+default=full
+```
+
+#### Metrics level <a id="/settings/scheduler/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything and off publishes nothing. The \`scheduler\` bundle (jobs, submitted, errors, threads, queue, avgtime, rate) describes the pool as a whole and has no per-schedule samples, so summary publishes the same as full. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                                 |
+|----------------|-------------------------------------------------------------|
+| Path:          | [/settings/scheduler/metrics](#/settings/scheduler/metrics) |
+| Key:           | default                                                     |
+| Default value: | `full`                                                      |
+
+
+**Sample:**
+
+```
+[/settings/scheduler/metrics]
+# Metrics level
+default=full
 ```
 
 ### Schedules <a id="/settings/scheduler/schedules"></a>

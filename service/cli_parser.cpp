@@ -13,6 +13,7 @@
 #include "logger/nsclient_logger.hpp"
 #include "service_manager.hpp"
 #include "settings_client.hpp"
+#include "storage_cli.hpp"
 #ifndef WIN32
 #include <pid_file.hpp>
 #endif
@@ -75,9 +76,9 @@ cli_parser::cli_parser(const std::shared_ptr<NSClient> &core)
         // an unregistered positional and run the *implicit* migration instead
         // - a destructive move in the opposite direction to the one asked for.
         ("migrate-layout", po::value<std::string>(),
-         "Move this installation's writable state (configuration, certificates, logs, cache) to the folder the given layout ('modern' or 'legacy') uses "
+         "Move this installation's writable state (configuration, certificates, stored state, logs, cache) to the folder the given layout ('modern' or 'legacy') uses "
          "and record the choice in boot.ini. 'modern' keeps it under %ProgramData% with access restricted to SYSTEM and "
-         "administrators; 'legacy' keeps it beside the executable. Needs an elevated prompt, and a service restart to take effect.")
+         "administrators; 'legacy' keeps it beside the executable. Needs an elevated prompt. Stop the service first (its database cannot be moved while it is open) and start it afterwards.")
         ("dry-run", "Show what --migrate-layout would do, without changing anything.")
         ("migrate-from", po::value<std::string>(), "Migrate (copy) settings from old given store to current store")
         ("generate", po::value<std::string>()->implicit_value("settings"), "Deprecated use update in stead.")
@@ -200,6 +201,7 @@ cli_parser::handler_map cli_parser::get_handlers() {
   handlers["unit"] = [this](const int argc, char **argv) { return this->parse_unittest(argc, argv); };
   handlers["enroll"] = [this](const int argc, char **argv) { return this->parse_enroll(argc, argv); };
   handlers["discovery"] = [this](const int argc, char **argv) { return this->parse_discovery(argc, argv); };
+  handlers["storage"] = [this](const int argc, char **argv) { return this->parse_storage(argc, argv); };
   return handlers;
 }
 
@@ -857,6 +859,63 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
   }
 }
 
+int cli_parser::parse_storage(int argc, char *argv[]) {
+  namespace storage_cli = nsclient::core::storage_cli;
+  try {
+    po::options_description all("Allowed options (storage)");
+    all.add(common_light).add(common).add(storage_cli::describe_options());
+
+    po::variables_map vm;
+    po::store(do_parse(argc, argv, all), vm);
+    po::notify(vm);
+    // `nscp storage <verb> [options]`: the verb is the one word that is not
+    // an option (wherever it is: scripts put the common options first).
+    std::string verb;
+    if (!unknown_options.empty() && !boost::algorithm::starts_with(unknown_options.front(), "-")) {
+      verb = utf8::cvt<std::string>(unknown_options.front());
+      unknown_options.erase(unknown_options.begin());
+    }
+
+    // Standard output is for the answer (a listing, JSON, an export): only
+    // errors are logged to the console unless a level is asked for.
+    if (log_level.empty() && !log_debug) log_level.emplace_back("error");
+    if (process_common_options("storage", all)) {
+      if (help) std::cout << storage_cli::usage();
+      return help || version ? 0 : 1;
+    }
+    if (verb.empty() || verb == "help") {
+      std::cout << storage_cli::usage() << std::endl << all << std::endl;
+      return verb.empty() ? storage_cli::exit_usage : storage_cli::exit_ok;
+    }
+    if (!unknown_options.empty()) {
+      std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
+      std::cerr << "See: nscp storage help" << std::endl;
+      return storage_cli::exit_usage;
+    }
+    storage_cli::options options;
+    std::string error;
+    if (!storage_cli::read_options(verb, vm, options, error)) {
+      std::cerr << error << std::endl;
+      std::cerr << "See: nscp storage help" << std::endl;
+      return storage_cli::exit_usage;
+    }
+    // Only what resolves ${storage-path} and ${data-path} (boot.ini,
+    // --path-override): no module is loaded and nothing is started.
+    if (!core_->load_configuration_1()) {
+      std::cerr << "Could not load the configuration, so where the store is is not known" << std::endl;
+      return storage_cli::exit_failed;
+    }
+    std::unique_ptr<nsclient::core::storage_admin> store = storage_cli::make_store(core_->get_path(), core_->get_logger(), options.database);
+    return storage_cli::run(*store, options, std::cout, std::cerr, std::cin);
+  } catch (const std::exception &e) {
+    std::cerr << "Unable to parse command line (storage): " << utf8::utf8_from_native(e.what()) << std::endl;
+    return storage_cli::exit_usage;
+  } catch (...) {
+    std::cerr << "Unable to parse command line (storage): UNKNOWN" << std::endl;
+    return storage_cli::exit_usage;
+  }
+}
+
 int cli_parser::parse_enroll(int argc, char *argv[]) {
 #ifdef HAVE_ONBOARDING
   try {
@@ -1111,7 +1170,11 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
     // created and owned by packaging, so whoever owns it is the service.
     const std::string owner_reference = core_->get_path()->expand_path("${data-path}");
     std::string owner_error;
-    if (!onboarding::adopt_owner(state_file, owner_reference, owner_error)) {
+    // What was handed over, or did not need to be: looked at again at the end.
+    std::vector<std::string> service_paths;
+    if (onboarding::adopt_owner(state_file, owner_reference, owner_error)) {
+      service_paths.push_back(state_file);
+    } else {
       // The identity is written and valid - this is a warning, not a failed
       // enrollment. Say exactly what to run, because the symptom otherwise is a
       // healthy-looking agent that never appears in the fleet.
@@ -1169,6 +1232,8 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
           std::cerr << "WARNING: " << fleet_error << std::endl;
           std::cerr << "The fleet sync may not be able to apply configuration. Fix it with: "
                     << socket_helpers::chown_repair_hint(fleet_dir.string(), owner_reference, true) << std::endl;
+        } else {
+          service_paths.push_back(fleet_dir.string());
         }
       }
       // Ask before adding the include, so the answer describes the host as the
@@ -1195,6 +1260,8 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
       std::cerr << "Enrolled, but failed to add the fleet.ini include to the configuration: " << utf8::utf8_from_native(e.what()) << std::endl;
       std::cerr << "Add it manually: [/includes] fleet = " << fleet_ini_token << std::endl;
     }
+    const std::string service_warning = socket_helpers::service_access_warning(service_paths, owner_reference, true);
+    if (!service_warning.empty()) std::cerr << "WARNING: " << service_warning << std::endl;
     return 0;
   } catch (const onboarding::onboarding_error &e) {
     std::cerr << "Enrollment failed: " << e.what() << std::endl;
@@ -1230,6 +1297,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Enroll (onboard) this host with a fleet server using a one-time bootstrap token.";
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
+  } else if (key == "storage") {
+    return "List, export, import, delete, rename and prune what modules keep in the core's store (sessions, bookmarks, script state).";
   } else if (key == "nrpe") {
     return "Use a NRPE client to request information from other systems via NRPE similar to standard NRPE check_nrpe command.";
   } else if (key == "nscp") {

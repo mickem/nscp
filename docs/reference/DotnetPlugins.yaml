@@ -45,5 +45,6 @@ common:
 module: DotnetPlugins
 namespace: generic
 platforms:
+- darwin
 - unix
 - windows

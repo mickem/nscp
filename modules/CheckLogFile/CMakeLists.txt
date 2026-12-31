@@ -30,6 +30,17 @@ else()
     set(SRCS ${SRCS} csv_source_unix.cpp)
 endif()
 
+# What the real-time thread waits on. Windows waits on folder notifications in
+# realtime_thread.cpp itself.
+if(WIN32)
+    set(LOG_WATCHER_SRCS)
+elseif(APPLE)
+    set(LOG_WATCHER_SRCS log_watcher_darwin.cpp log_watcher.hpp)
+else()
+    set(LOG_WATCHER_SRCS log_watcher_linux.cpp log_watcher.hpp)
+endif()
+set(SRCS ${SRCS} ${LOG_WATCHER_SRCS})
+
 if(WIN32)
     set(SRCS
         ${SRCS}
@@ -97,11 +108,19 @@ NSCP_CREATE_TEST(
 # Unit tests for the module class: the settings it registers, the file access
 # policy, and check_logfile over files the test writes to a temporary
 # directory. The stub core (include/nscapi/test_helpers.hpp) stands in for the
-# daemon; dontStart keeps the real-time monitor thread from starting.
+# daemon; dontStart keeps the real-time monitor thread from starting. What that
+# thread is built from - the watcher and the file positions - is tested beside it.
+if(WIN32)
+    set(LOG_WATCHER_TEST_SRCS)
+else()
+    set(LOG_WATCHER_TEST_SRCS log_watcher_test.cpp ${LOG_WATCHER_SRCS})
+endif()
 NSCP_CREATE_TEST(
     check_logfile_module_test
     SOURCES
         check_logfile_module_test.cpp
+        realtime_data_test.cpp
+        ${LOG_WATCHER_TEST_SRCS}
         ${TARGET}.cpp
         realtime_data.cpp
         realtime_thread.cpp

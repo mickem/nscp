@@ -20,8 +20,7 @@
  * CheckSystemUnix's journal reader (`services`, `errors`) on Linux - which
  * produces none of the three on a host without systemd. disk.growth_spots
  * comes from CheckDisk ([/settings/disk/diagnostics] growth spots), whose
- * first walk starts 15 seconds after the module loads; the module is not
- * built on macOS, so there is no such section there.
+ * first walk starts 15 seconds after the module loads.
  * Rounds run with the 1s metrics round here, so every wait below polls with a
  * deadline rather than sleeping a fixed time.
  */
@@ -60,8 +59,8 @@ function config(
       WEBServer: "enabled",
       CheckHelpers: "enabled",
       CheckSystem: "enabled",
-      // disk.growth_spots. Not built on macOS.
-      ...(onDarwin ? {} : { CheckDisk: "enabled" }),
+      // disk.growth_spots.
+      CheckDisk: "enabled",
       // The event tables on Windows; the journal ones are CheckSystemUnix's.
       ...(onWindows ? { CheckEventLog: "enabled" } : {}),
     },
@@ -473,11 +472,6 @@ describe("REST diagnostics", () => {
     });
 
     it("publishes the size of the usual growth spots (disk.growth_spots)", async () => {
-      // CheckDisk is not built on macOS: no walker, no table.
-      if (onDarwin) {
-        await absent(key, "disk.growth_spots");
-        return;
-      }
       // The first walk starts 15 seconds after the module loads and may take
       // up to its two-minute round limit on a busy host.
       const body = await until(
@@ -517,7 +511,8 @@ describe("REST diagnostics", () => {
       // The temp directories come first, and every host has one (/tmp, the
       // agent's TEMP).
       expect(rows[0].kind).toEqual("temp");
-      if (!onWindows) expect(rows.map((r) => r.path)).toContain("/tmp");
+      // macOS keeps /tmp as a link into /private, and the walk names the target.
+      if (!onWindows) expect(rows.map((r) => r.path)).toContain(onDarwin ? "/private/tmp" : "/tmp");
     });
 
     it("records a failure with the snapshot, readable with failures.list", async () => {

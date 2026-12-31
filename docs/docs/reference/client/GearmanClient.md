@@ -307,12 +307,13 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 ## Configuration
 
-| Path / Section                                                 | Description               |
-|----------------------------------------------------------------|---------------------------|
-| [/settings/gearman/client](#gearman-submit-channel)            | Gearman submit channel    |
-| [/settings/gearman/client/handlers](#client-handler-section)   | CLIENT HANDLER SECTION    |
-| [/settings/gearman/client/targets](#remote-target-definitions) | REMOTE TARGET DEFINITIONS |
-| [/settings/gearman/worker](#gearman-worker)                    | Gearman worker            |
+| Path / Section                                                        | Description               |
+|-----------------------------------------------------------------------|---------------------------|
+| [/settings/gearman/client](#gearman-submit-channel)                   | Gearman submit channel    |
+| [/settings/gearman/client/handlers](#client-handler-section)          | CLIENT HANDLER SECTION    |
+| [/settings/gearman/client/targets](#remote-target-definitions)        | REMOTE TARGET DEFINITIONS |
+| [/settings/gearman/worker](#gearman-worker)                           | Gearman worker            |
+| [/settings/gearman/worker/metrics](#/settings/gearman/worker/metrics) |                           |
 
 
 ### Gearman submit channel <a id="/settings/gearman/client"></a>
@@ -778,4 +779,39 @@ Number of worker threads, each with its own connection. Two is plenty for one ho
 [/settings/gearman/worker]
 # WORKER THREADS
 workers=2
+```
+
+### /settings/gearman/worker/metrics <a id="/settings/gearman/worker/metrics"></a>
+
+
+
+| Key                       | Default Value | Description   |
+|---------------------------|---------------|---------------|
+| [default](#metrics-level) | full          | Metrics level |
+
+
+```ini
+# 
+[/settings/gearman/worker/metrics]
+default=full
+```
+
+#### Metrics level <a id="/settings/gearman/worker/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything and off publishes nothing. The \`gearman\` bundle (worker.jobs, worker.errors, worker.connected, worker.last_job_age) describes the worker pool as a whole and has no per-connection or per-queue samples, so summary publishes the same as full. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/gearman/worker/metrics](#/settings/gearman/worker/metrics) |
+| Key:           | default                                                               |
+| Default value: | `full`                                                                |
+
+
+**Sample:**
+
+```
+[/settings/gearman/worker/metrics]
+# Metrics level
+default=full
 ```

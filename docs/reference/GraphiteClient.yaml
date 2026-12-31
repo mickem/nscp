@@ -320,5 +320,6 @@ common:
 module: GraphiteClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

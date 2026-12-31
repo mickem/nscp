@@ -521,6 +521,17 @@ TEST(EngineFilterWithObject, StringRegexpAndNotRegexp) {
   EXPECT_TRUE(eval_match("svar not regexp '.*\\.bin'", ctx, true));
 }
 
+// The whole value has to match, and (?i) is how an expression asks for the
+// case not to matter: the IcingaAgent translation of -Username relies on both.
+TEST(EngineFilterWithObject, StringRegexpIgnoringCase) {
+  auto ctx = make_native_context();
+  ctx->set_object({0, 0.0, "Backup.Svc"});
+  EXPECT_FALSE(eval_match("svar regexp 'backup[.]svc'", ctx, true));
+  EXPECT_TRUE(eval_match("svar regexp '(?i)backup[.]svc'", ctx, true));
+  EXPECT_FALSE(eval_match("svar regexp '(?i)backup'", ctx, true));
+  EXPECT_FALSE(eval_match("svar regexp '(?i)backupxsvc2'", ctx, true));
+}
+
 TEST(EngineFilterWithObject, IntInList) {
   auto ctx = make_native_context();
   ctx->set_object({3, 0.0, ""});

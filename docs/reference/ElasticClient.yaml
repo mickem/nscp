@@ -131,5 +131,6 @@ common:
 module: ElasticClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

@@ -88,39 +88,44 @@ std::map<std::string, cpu_times> read_cpu_times() {
   return result;
 }
 
-memory_sample read_memory() {
+memory_sample parse_meminfo(std::istream &in) {
   memory_sample result;
-
-  {
-    unsigned long long cached = 0;
-    std::locale mylocale("C");
-    std::ifstream file;
-    file.imbue(mylocale);
-    open_or_throw(file, "/proc/meminfo");
-    std::string line;
-
-    while (std::getline(file, line)) {
-      std::istringstream iss(line);
-      std::string tag;
-      iss >> tag;
-      if (tag == "MemTotal:") {
-        result.physical_total = read_mem_line(iss);
-      } else if (tag == "MemFree:") {
-        result.physical_free = read_mem_line(iss);
-      } else if (tag == "Buffers:" || tag == "Cached:") {
-        cached += read_mem_line(iss);
-      } else if (tag == "SwapTotal:") {
-        result.swap_total = read_mem_line(iss);
-      } else if (tag == "SwapFree:") {
-        result.swap_free = read_mem_line(iss);
-      }
+  unsigned long long cached = 0;
+  bool have_available = false;
+  std::string line;
+  while (std::getline(in, line)) {
+    std::istringstream iss(line);
+    iss.imbue(std::locale::classic());
+    std::string tag;
+    iss >> tag;
+    if (tag == "MemTotal:") {
+      result.physical_total = read_mem_line(iss);
+    } else if (tag == "MemFree:") {
+      result.physical_free = read_mem_line(iss);
+    } else if (tag == "MemAvailable:") {
+      result.available_free = read_mem_line(iss);
+      have_available = true;
+    } else if (tag == "Buffers:" || tag == "Cached:") {
+      cached += read_mem_line(iss);
+    } else if (tag == "SwapTotal:") {
+      result.swap_total = read_mem_line(iss);
+    } else if (tag == "SwapFree:") {
+      result.swap_free = read_mem_line(iss);
     }
-
-    // Cached memory: total is physical total, free is physical free + buffers/cached
-    result.cached_free = result.physical_free + cached;
   }
-
+  // Cached memory: total is physical total, free is physical free + buffers/cached
+  result.cached_free = result.physical_free + cached;
+  // MemAvailable arrived in Linux 3.14; before it, the cached view is the
+  // closest estimate there is.
+  if (!have_available) result.available_free = result.cached_free;
   return result;
+}
+
+memory_sample read_memory() {
+  std::ifstream file;
+  file.imbue(std::locale("C"));
+  open_or_throw(file, "/proc/meminfo");
+  return parse_meminfo(file);
 }
 
 std::map<std::string, unsigned long long> read_memory_extras() { return {}; }

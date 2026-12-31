@@ -238,12 +238,13 @@ the helper goes in its `ALLOWED` set with the reason.
   and compiles on Linux and macOS alike (`file_finder_unix.cpp`;
   `software_facts_unix.cpp` is portable glue whose dpkg/rpm/pacman readers
   live in `check_installed_software.cpp`), `_linux` reads procfs, sysfs or
-  `mntent` (`check_drive_linux.cpp`), `_darwin` reads sysctl, Mach or IOKit.
+  `mntent` (`mount_source_linux.cpp`), `_darwin` reads sysctl, Mach or IOKit.
   Keep the check logic, keyword registry and output builders
   platform-neutral, and put a new data source in its own suffixed file rather
-  than behind `#ifdef` in a shared one. One reader still sits inline behind
-  `#ifndef WIN32` - `check_mount.cpp`'s mntent walk - and it is the seam a
-  macOS port splits out first, not a pattern to copy. CheckSystemUnix shows
+  than behind `#ifdef` in a shared one. CheckDisk's mount table is the
+  example of a seam narrower than a check: `check_drive_unix.cpp`,
+  `check_mount.cpp` and the collector all read it through `mount_source.hpp`,
+  so a port writes one `mount_source_<platform>.cpp`. CheckSystemUnix shows
   the finished shape: `*_source_linux.cpp` / `*_source_darwin.cpp` pairs
   behind the check headers.
 - Packaging: modules self-install via `NSCP_INSTALL_MODULE()` (pulled in by

@@ -535,5 +535,6 @@ common:
 module: CheckHelpers
 namespace: check
 platforms:
+- darwin
 - unix
 - windows

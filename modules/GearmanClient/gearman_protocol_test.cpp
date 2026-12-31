@@ -208,10 +208,55 @@ TEST(gearman_protocol, missing_arguments_read_as_empty) {
 }
 
 TEST(gearman_protocol, names_every_type_it_can_encode) {
-  EXPECT_EQ("CAN_DO", to_string(packet_type::can_do));
-  EXPECT_EQ("JOB_ASSIGN", to_string(packet_type::job_assign));
-  EXPECT_EQ("SUBMIT_JOB_BG", to_string(packet_type::submit_job_bg));
+  // Number, name and argument count straight from gearmand's PROTOCOL
+  // document: a count that is off by one misreads every packet of that type.
+  struct row {
+    std::uint32_t code;
+    const char *name;
+    int arguments;
+  };
+  const row rows[] = {
+      {1, "CAN_DO", 1},
+      {2, "CANT_DO", 1},
+      {3, "RESET_ABILITIES", 0},
+      {4, "PRE_SLEEP", 0},
+      {6, "NOOP", 0},
+      {7, "SUBMIT_JOB", 3},
+      {8, "JOB_CREATED", 1},
+      {9, "GRAB_JOB", 0},
+      {10, "NO_JOB", 0},
+      {11, "JOB_ASSIGN", 3},
+      {12, "WORK_STATUS", 3},
+      {13, "WORK_COMPLETE", 2},
+      {14, "WORK_FAIL", 1},
+      {15, "GET_STATUS", 1},
+      {16, "ECHO_REQ", 1},
+      {17, "ECHO_RES", 1},
+      {18, "SUBMIT_JOB_BG", 3},
+      {19, "ERROR", 2},
+      {20, "STATUS_RES", 5},
+      {21, "SUBMIT_JOB_HIGH", 3},
+      {22, "SET_CLIENT_ID", 1},
+      {23, "CAN_DO_TIMEOUT", 2},
+      {24, "ALL_YOURS", 0},
+      {25, "WORK_EXCEPTION", 2},
+      {26, "OPTION_REQ", 1},
+      {27, "OPTION_RES", 1},
+      {28, "WORK_DATA", 2},
+      {29, "WORK_WARNING", 2},
+      {30, "GRAB_JOB_UNIQ", 0},
+      {31, "JOB_ASSIGN_UNIQ", 4},
+      {32, "SUBMIT_JOB_HIGH_BG", 3},
+      {33, "SUBMIT_JOB_LOW", 3},
+      {34, "SUBMIT_JOB_LOW_BG", 3},
+  };
+  for (const row &r : rows) {
+    const packet_type type = static_cast<packet_type>(r.code);
+    EXPECT_EQ(r.name, to_string(type));
+    EXPECT_EQ(r.arguments, argument_count(type)) << r.name;
+    // Each survives the wire with exactly that many arguments.
+    round_trip(type, std::vector<std::string>(static_cast<std::size_t>(r.arguments), "x"));
+  }
   EXPECT_EQ("UNKNOWN(9999)", to_string(static_cast<packet_type>(9999)));
   EXPECT_EQ(-1, argument_count(static_cast<packet_type>(9999)));
-  EXPECT_EQ(3, argument_count(packet_type::job_assign));
 }

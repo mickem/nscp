@@ -37,8 +37,14 @@ set(service_SRCS
     storage_query_handler.cpp
     storage_manager.cpp
     storage_file_backend.cpp
+    storage_files.cpp
     # Empty unless NSCP_HAVE_SQLITE (linking nscp_sqlite defines it).
     storage_sqlite_backend.cpp
+    # `nscp storage`: the store from the command line.
+    storage_admin.cpp
+    storage_export.cpp
+    storage_cli.cpp
+    ${NSCP_INCLUDEDIR}/bytes/base64.c
     cli_parser.cpp
     settings_client.cpp
     discovery_client.cpp
@@ -67,7 +73,6 @@ if(WIN32)
     set(service_SRCS
         ${service_SRCS}
         ${NSCP_INCLUDEDIR}/win/service_control.cpp
-        ${NSCP_INCLUDEDIR}/bytes/base64.c
         windows_ca_store.cpp
         windows_ca_store.hpp
         ${NSCP_INCLUDEDIR}/win/acl.cpp
@@ -94,7 +99,11 @@ if(WIN32)
         storage_manager.hpp
         storage_backend.hpp
         storage_file_backend.hpp
+        storage_files.hpp
         storage_sqlite_backend.hpp
+        storage_admin.hpp
+        storage_export.hpp
+        storage_cli.hpp
         commands.hpp
         exec_registry.hpp
         channels.hpp
@@ -277,6 +286,9 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
         acl_test.cpp
         ${NSCP_INCLUDEDIR}/win/acl.cpp
+        # Which account that is about, and the warnings: rules without Windows.
+        service_account_test.cpp
+        ${NSCP_INCLUDEDIR}/nscp/service_account.hpp
         # What is done with those ACL calls when the shared folder is prepared.
         # Windows only, like acl_test: both compile to nothing elsewhere.
         shared_folder_test.cpp
@@ -442,15 +454,24 @@ NSCP_CREATE_TEST(
         # and its tests only when nscp_sqlite brings SQLite (NSCP_HAVE_SQLITE).
         storage_manager.cpp
         storage_file_backend.cpp
+        storage_files.cpp
         storage_sqlite_backend.cpp
         storage_query_handler.cpp
         storage_test.cpp
         storage_backend_test.cpp
         storage_test_helpers.hpp
+        # `nscp storage`, driven without a process.
+        storage_admin.cpp
+        storage_export.cpp
+        storage_cli.cpp
+        storage_cli_test.cpp
+        ${NSCP_INCLUDEDIR}/bytes/base64.c
         ${NSCP_INCLUDEDIR}/bytes/unzip.cpp
         path_manager.cpp
         ${service_test_SRCS}
         ${NSCP_INCLUDEDIR}/win/shellapi.cpp
+        # Restricts the store's folder (storage_files.cpp); empty elsewhere.
+        ${NSCP_INCLUDEDIR}/win/acl.cpp
     LIBRARIES
         ${Boost_JSON_LIBRARY}
         # gmock_main, not gtest_main: dll_plugin_test.cpp uses EXPECT_THAT with
@@ -461,6 +482,7 @@ NSCP_CREATE_TEST(
         ${FACTS_HASH_LIBS}
         ${Boost_DATE_TIME_LIBRARY}
         ${Boost_THREAD_LIBRARY}
+        ${Boost_PROGRAM_OPTIONS_LIBRARY}
         settings_manager
         nscp_miniz
         nscp_sqlite

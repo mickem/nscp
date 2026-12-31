@@ -6,5 +6,6 @@ needs. Each page says where its facts about the other product come from and when
 | Compared with                                            | Covers                                                                    |
 |----------------------------------------------------------|---------------------------------------------------------------------------|
 | [Icinga 2 agent and Icinga for Windows](icinga.md)       | Platforms, protocols, how checks are written, the checks, security, management |
+| [NCPA](ncpa.md)                                          | The same, and how much of the NCPA API NSClient++ answers                 |
 
 Every page uses the same marks: ✅ supported out of the box, 🟡 partly, ❌ not provided.

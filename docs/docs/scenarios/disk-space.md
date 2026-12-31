@@ -198,7 +198,8 @@ check_mount mount=/data fstype=ext4
 ## Disk I/O and Combined Health
 
 Beyond free space, `CheckDisk` samples per-device I/O once per second on both
-platforms (PDH counters on Windows, `/proc/diskstats` on Linux).
+platforms (PDH counters on Windows, `/proc/diskstats` on Linux, the IOKit
+block storage drivers on macOS).
 
 **Alert when a device is saturated:**
 
@@ -214,7 +215,8 @@ check_disk_health
 ```
 
 The default alerts when a filesystem is low on space (`free_pct < 20` / `10`)
-*or* a device is busy (`percent_disk_time > 80` / `95`). Devices without a
+*or* a device is busy (`percent_disk_time > 80` / `95`; on macOS, where busy
+time is not measured, slow: `total_latency > 20` / `50` ms). Devices without a
 mounted filesystem (raw disks, swap partitions) carry no space data and are
 only evaluated against the I/O clauses — the `has_space` keyword guards the
 space thresholds.

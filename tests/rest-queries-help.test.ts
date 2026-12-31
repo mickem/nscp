@@ -43,7 +43,6 @@ interface Help {
 const named = <T extends { name: string }>(items: T[], name: string): T | undefined =>
   items.find((item) => item.name === name);
 
-// Skipped where the build has no CheckDisk (macOS, until it is ported).
 describeWithModules("CheckDisk")("REST query help", () => {
   let nscp: NscpInstance;
   let key: string | undefined;

@@ -771,5 +771,6 @@ common:
 module: CheckKubernetes
 namespace: check
 platforms:
+- darwin
 - unix
 - windows

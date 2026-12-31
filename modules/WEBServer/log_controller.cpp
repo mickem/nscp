@@ -29,6 +29,11 @@ long long get_int_or(const json::object &o, const std::string &key, const int de
   return cit->value().as_int64();
 }
 
+namespace {
+// An empty log still has a first page.
+std::size_t last_page(const std::size_t count, const std::size_t ipp) { return count == 0 ? 1 : (count - 1) / ipp + 1; }
+}  // namespace
+
 log_controller::log_controller(const int version, const std::shared_ptr<session_manager_interface> &session, const nscapi::core_wrapper *core,
                                unsigned int plugin_id)
     : RegexpController(version == 1 ? "/api/v1/logs" : "/api/v2/logs"), session(session), core(core), plugin_id(plugin_id) {
@@ -73,7 +78,7 @@ void log_controller::get_log(Mongoose::Request &request, boost::smatch &what, Mo
   if ((page * ipp) < count) {
     next = "<" + base + str::xtos(page + 1) + tail + ">; rel=\"next\", ";
   }
-  response.setHeader("Link", next + "<" + base + str::xtos((count / ipp) + 1) + tail + ">; rel=\"last\"");
+  response.setHeader("Link", next + "<" + base + str::xtos(last_page(count, ipp)) + tail + ">; rel=\"last\"");
   response.setHeader("X-Pagination-Count", str::xtos(count));
   response.setHeader("X-Pagination-Page", str::xtos(page));
   response.setHeader("X-Pagination-Limit", str::xtos(ipp));
@@ -106,13 +111,13 @@ void log_controller::get_log_since(Mongoose::Request &request, boost::smatch &wh
     root.push_back(node);
     last_index = e.index;
   }
-  std::string base = request.get_host() + get_prefix() + "?page=";
+  std::string base = request.get_host() + get_prefix() + "/since?page=";
   std::string tail = "&per_page=" + str::xtos(ipp) + "&since=" + str::xtos(since);
   std::string next = "";
   if ((page * ipp) < count) {
     next = "<" + base + str::xtos(page + 1) + tail + ">; rel=\"next\", ";
   }
-  response.setHeader("Link", next + "<" + base + str::xtos((count / ipp) + 1) + tail + ">; rel=\"last\"");
+  response.setHeader("Link", next + "<" + base + str::xtos(last_page(count, ipp)) + tail + ">; rel=\"last\"");
   response.setHeader("X-Pagination-Count", str::xtos(count));
   response.setHeader("X-Pagination-Page", str::xtos(page));
   response.setHeader("X-Pagination-Limit", str::xtos(ipp));
@@ -151,7 +156,8 @@ void log_controller::get_status(Mongoose::Request &request, boost::smatch &what,
 }
 
 void log_controller::reset_status(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
-  if (!session->is_logged_in("logs.list", request, response)) return;
+  // This empties the log, exactly as delete_logs does, so it takes the same grant.
+  if (!session->is_logged_in("logs.delete", request, response)) return;
   session->reset_log();
   json::object node;
   node.insert(json::object::value_type("errors", 0));

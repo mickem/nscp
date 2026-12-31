@@ -91,7 +91,11 @@ export async function setupRestNscp(nscp: NscpInstance, extra?: SettingsTree): P
     // auth("admin", "default-password") calls work. Pre-0.13 the
     // WEBServer overwrote it with /settings/default/password on every
     // boot; 0.13 removed that, so we now pin it here to match the
-    // hard-coded literal in the test files.
+    // hard-coded literal in the test files. (It also used to be the only
+    // thing keeping admin usable at all: "/modules" is written before the
+    // shared password above, and the seed then left a row with a role and
+    // no password. That is fixed and has a suite of its own,
+    // web-admin-seed-order.test.ts, which runs without this pin.)
     "/settings/WEB/server/users/admin": {
       role: "full",
       password: "default-password",

@@ -275,6 +275,7 @@ the plugin's own parameters, and the services stay as they are:
 | `Invoke-IcingaCheckUptime`              | `check_uptime`               | `-Warning`, `-Critical`                                                      |
 | `Invoke-IcingaCheckService`             | `check_service`              | `-Service`, `-Exclude`, `-Status`, `-FilterStartupType`, `-OverrideNotOk`    |
 | `Invoke-IcingaCheckProcessCount`        | `check_process process=*`    | `-Warning`, `-Critical` on the number of processes                           |
+| `Invoke-IcingaCheckUsers`               | `check_users`                | `-Warning`, `-Critical` on the number of logged-on sessions, `-Username` with one user |
 
 It works with the `CheckCommand` definitions the plugins ship, which import `PowerShell Base` and take each parameter
 from a macro named `Icinga<Plugin>_<Type>_<Parameter>` (`IcingaCheckCPU_Object_Warning`), and with a command that
@@ -308,8 +309,8 @@ on a service that still relies on that.
 
 A parameter that has no counterpart is refused by name, and the service goes `UNKNOWN` instead of running as a
 check that quietly watches something else: `-SocketFilter` and `-OverallTotalAsSum` on the CPU plugin, the page file
-and pages-per-second thresholds of the memory plugin, `-Process` on the process count, `-OverrideNotFound` on the
-service plugin, a date as a threshold, a unit that does not fit the value (`5GB` of uptime). `-Verbosity` and
+and pages-per-second thresholds of the memory plugin, `-Process` on the process count, more than one `-Username` on the users plugin,
+`-OverrideNotFound` on the service plugin, a date as a threshold, a unit that does not fit the value (`5GB` of uptime). `-Verbosity` and
 `-NoPerfData` shape the plugin's output and are ignored, as are `-Limit100Percent`, `-DisableProcessList` and
 `-MitigateUnknown`.
 
@@ -325,6 +326,10 @@ Some things come out differently, because the query is not the plugin:
 - **`Invoke-IcingaCheckMemory`** is the physical memory only; the plugin's page file part is `check_pagefile`.
 - **`Invoke-IcingaCheckService`** without `-Service` checks the automatic services with the query's own defaults,
   which is what the plugin does there too, though the two do not exclude the same services.
+- **`Invoke-IcingaCheckUsers`** counts the sessions somebody is logged on to, at the console or over Remote
+  Desktop. The plugin counts every logon session Windows keeps, those of `SYSTEM`, the window manager (`DWM-1`,
+  `UMFD-0`) and service accounts among them, so its numbers are higher: a threshold tuned to them needs lowering.
+  `-Username` takes the account name as the session has it, without a domain; its case does not matter.
 
 A plugin that is not in the table is passed on as before and answered with `Unknown command`. An entry under
 `commands` for the service's Icinga command (`Invoke-IcingaCheckEventlog = check_eventlog ...`) answers it instead,
@@ -386,7 +391,7 @@ Native Icinga 2 agent: connect to an Icinga 2 parent over the cluster protocol a
 | [allowed ciphers](#allowed-ciphers)                           |                            | ALLOWED CIPHERS              |
 | [certificate directory](#certificate-directory)               | ${certificate-path}/icinga | CERTIFICATE DIRECTORY        |
 | [certificate request interval](#certificate-request-interval) | 86400                      | CERTIFICATE REQUEST INTERVAL |
-| [endpoint name](#endpoint-name)                               | mime-desktop               | ENDPOINT NAME                |
+| [endpoint name](#endpoint-name)                               | runnervm4wwbs              | ENDPOINT NAME                |
 | [parent endpoint](#parent-endpoint)                           |                            | PARENT ENDPOINT              |
 | [parent fingerprint](#parent-fingerprint)                     |                            | PARENT FINGERPRINT           |
 | [parent host](#parent-host)                                   |                            | PARENT HOST                  |
@@ -408,7 +413,7 @@ Native Icinga 2 agent: connect to an Icinga 2 parent over the cluster protocol a
 allow arguments=true
 certificate directory=${certificate-path}/icinga
 certificate request interval=86400
-endpoint name=mime-desktop
+endpoint name=runnervm4wwbs
 parent port=5665
 second parent port=5665
 threads=4
@@ -497,25 +502,71 @@ Seconds between requests for a renewed certificate on an open connection; one is
 certificate request interval=86400
 ```
 
-#### ENDPOINT NAME <a id="/settings/Icinga/agent/endpoint name"></a>
+=== "Windows"
 
-This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the lower-cased host name.
+    #### ENDPOINT NAME <a id="/settings/Icinga/agent/endpoint name"></a>
 
-
-| Key            | Description                                       |
-|----------------|---------------------------------------------------|
-| Path:          | [/settings/Icinga/agent](#/settings/Icinga/agent) |
-| Key:           | endpoint name                                     |
-| Default value: | `mime-desktop`                                    |
+    This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the lower-cased host name.
 
 
-**Sample:**
+    | Key            | Description                                       |
+    |----------------|---------------------------------------------------|
+    | Path:          | [/settings/Icinga/agent](#/settings/Icinga/agent) |
+    | Key:           | endpoint name                                     |
+    | Default value: | `runnervm4wwbs`                                   |
 
-```
-[/settings/Icinga/agent]
-# ENDPOINT NAME
-endpoint name=mime-desktop
-```
+
+    **Sample:**
+
+    ```
+    [/settings/Icinga/agent]
+    # ENDPOINT NAME
+    endpoint name=runnervm4wwbs
+    ```
+
+=== "Linux"
+
+    #### ENDPOINT NAME <a id="/settings/Icinga/agent/endpoint name"></a>
+
+    This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the lower-cased host name.
+
+
+    | Key            | Description                                       |
+    |----------------|---------------------------------------------------|
+    | Path:          | [/settings/Icinga/agent](#/settings/Icinga/agent) |
+    | Key:           | endpoint name                                     |
+    | Default value: | `2e002aa3104a`                                    |
+
+
+    **Sample:**
+
+    ```
+    [/settings/Icinga/agent]
+    # ENDPOINT NAME
+    endpoint name=2e002aa3104a
+    ```
+
+=== "macOS"
+
+    #### ENDPOINT NAME <a id="/settings/Icinga/agent/endpoint name"></a>
+
+    This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the lower-cased host name.
+
+
+    | Key            | Description                                                           |
+    |----------------|-----------------------------------------------------------------------|
+    | Path:          | [/settings/Icinga/agent](#/settings/Icinga/agent)                     |
+    | Key:           | endpoint name                                                         |
+    | Default value: | `sjc22-bm213-45a36c6f-3e28-4eeb-bd14-e76a1b4dcbc7-deed64fb19e2.local` |
+
+
+    **Sample:**
+
+    ```
+    [/settings/Icinga/agent]
+    # ENDPOINT NAME
+    endpoint name=sjc22-bm213-45a36c6f-3e28-4eeb-bd14-e76a1b4dcbc7-deed64fb19e2.local
+    ```
 
 #### PARENT ENDPOINT <a id="/settings/Icinga/agent/parent endpoint"></a>
 

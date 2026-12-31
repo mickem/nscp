@@ -114,7 +114,8 @@ TEST(ScriptRoot, ARootDirectoryKeepsItsSeparator) {
 #else
   EXPECT_EQ(scripts::root::without_trailing_separator("/").string(), "/");
   EXPECT_EQ(scripts::root::without_trailing_separator("//server/").string(), "//server/");
-  EXPECT_EQ(scripts::root::without_trailing_separator("//server/share/").string(), "//server/share");
+  // Not "//server/share/": since Boost 1.93 the share is part of the root name.
+  EXPECT_EQ(scripts::root::without_trailing_separator("//server/share/dir/").string(), "//server/share/dir");
 #endif
 }
 

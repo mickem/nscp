@@ -209,19 +209,6 @@ std::string::size_type match_records(const std::string &filename, const std::str
   return lpos;
 }
 
-// Read (at most) the leading bytes used to fingerprint a file. The stream is
-// left positioned wherever the read ended; every caller seeks afterwards.
-std::string read_head(std::istream &is, std::size_t len) {
-  std::string head;
-  if (len == 0) return head;
-  head.resize(len);
-  is.seekg(0, std::ios::beg);
-  is.read(&head[0], static_cast<std::streamsize>(len));
-  head.resize(static_cast<std::size_t>(is.gcount()));
-  is.clear();
-  return head;
-}
-
 // One message for the two places the unbookmarked read gives up, so the way out
 // is always spelled the same.
 std::string describe_too_large(const std::string &filename, const std::string &limit) {
@@ -457,7 +444,7 @@ void CheckLogFile::check_logfile(const PB::Commands::QueryRequestMessage::Reques
     // fingerprint keeps growing with a file which is still shorter than the cap.
     const std::size_t head_len =
         static_cast<std::size_t>(std::min<std::uint64_t>(std::max<std::uint64_t>(size, prev.fingerprint_len), check_logfile::bookmark::max_fingerprint_len));
-    const std::string head = read_head(file, head_len);
+    const std::string head = check_logfile::file_reader::read_head(file, head_len);
     const bool head_valid = head.size() >= prev.fingerprint_len;
     const std::uint64_t head_fingerprint = head_valid ? check_logfile::bookmark::fnv1a(head.data(), static_cast<std::size_t>(prev.fingerprint_len)) : 0;
 

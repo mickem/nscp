@@ -218,7 +218,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
           "When false (the default) any role named `anonymous` registered via /settings/WEB/server/roles is ignored and the WEB server never answers an "
           "unauthenticated request. Set to true only if you intentionally want to expose endpoints (via the `anonymous` role grants) without authentication.")
       .add_bool("persist sessions", nscapi::settings_helper::bool_fun_key([this](auto value) { this->persist_sessions_ = value; }, true), "PERSIST SESSIONS",
-                "When true (the default) the sessions handed out by /api/v2/login are kept in ${data-path}/nsclient.sqlite3 and restored at the next "
+                "When true (the default) the sessions handed out by /api/v2/login are kept in ${storage-path}/nsclient.sqlite3 and restored at the next "
                 "start, so a restart does not log every web user out. Only the SHA-256 of each session key is stored, a session is only restored "
                 "while the user's password and role are unchanged, and logging one out removes it from the file straight away. Set to false to keep "
                 "sessions in memory only: every restart then ends every session, which is also the way to invalidate all of them at once without "
@@ -512,6 +512,24 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
 
     if (!disable_admin_user && !session->has_user("admin")) {
       session->add_user("admin", "full", admin_password);
+    }
+    if (!disable_admin_user) {
+      // An account without a password is refused at login like a wrong
+      // password is, which gives the operator nothing to go on. Two ways to
+      // get here: no /settings/default/password to seed the admin from, or an
+      // admin section that carries no password of its own - which is what
+      // agents before this check left behind when the module was enabled
+      // ahead of the password (see ensure_user). Such a row is not filled in
+      // from the shared password here: it is on disk, an operator may have
+      // put it there, and turning an account that cannot log in into one that
+      // can is theirs to do.
+      const web_server::user_config_instance admin_row = users_.find_object("admin");
+      const bool has_password = admin_row ? !admin_row->password.empty() : !admin_password.empty();
+      if (!has_password) {
+        NSC_LOG_ERROR(std::string("WEB user 'admin' has no password and cannot log in") +
+                      (admin_row ? " ([/settings/WEB/server/users/admin] has no password key)" : " (/settings/default/password is not set)") +
+                      ". Set one with: nscp web password --set <password>");
+      }
     }
 
     // Every user and role is in place now, so the sessions persisted at the
@@ -1104,12 +1122,21 @@ bool WEBServer::cli_add_role(const PB::Commands::ExecuteRequestMessage::Request 
   }
 }
 
+namespace {
+// The password comes first: with the key set back and none of its own, the
+// admin logs in with the shared password from /settings/default.
+const char *const kEnableAdminHint =
+    "To use it, give it a password with `nscp web password --set <password> --only-web` first, then run "
+    "`nscp settings --path /settings/WEB/server --key \"disable admin user\" --set false`.";
+}  // namespace
+
 bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
   po::options_description desc;
   std::string allowed_hosts, cert, key, port, password, existing_admin_password;
   bool was_insecure = false;
+  bool admin_was_disabled = false;
   const std::string path = "/settings/WEB/server";
   const std::string admin_path = path + "/users/admin";
 
@@ -1120,6 +1147,7 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
   q.get(path, "certificate key", "");
   q.get(path, "port", "8443");
   q.get(path, "allow insecure", false);
+  q.get(path, "disable admin user", "");
   // Whether there is an admin row already, which decides whether a re-run that
   // was given no password may write one (see below).
   q.get(admin_path, "password", "");
@@ -1142,6 +1170,9 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
       port = val.get_string();
     else if (val.matches(path, "allow insecure"))
       was_insecure = val.get_bool();
+    else if (val.matches(path, "disable admin user"))
+      // As the server reads it at start, which takes `yes` too: get_bool() does not.
+      admin_was_disabled = nscapi::settings::settings_value::to_bool(val.get_string());
     else if (val.matches(admin_path, "password"))
       existing_admin_password = val.get_string();
   }
@@ -1223,7 +1254,11 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
     const bool password_was_supplied = vm.count("password") && !vm["password"].defaulted();
     bool password_was_generated = false;
 
-    if (password.empty() && !disable_admin) {
+    // An earlier --disable-admin, or an `nscp ncpa install --web-user`, stays
+    // in force: only the operator setting the key back turns the admin on. So
+    // there is no login to generate a password for, and generating one would
+    // change the password check_nt and others share.
+    if (password.empty() && !disable_admin && !admin_was_disabled) {
       result << "WARNING: No password specified using a generated password" << std::endl;
       password = token_store::generate_token(32);
       if (password.empty()) {
@@ -1339,6 +1374,11 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
       result << "Available roles: restricted (checks without arguments, tightest), metrics (scraping only), "
                 "monitoring (checks and metrics, recommended), client (adds query listing), full (admin)."
              << std::endl;
+    } else if (admin_was_disabled && (!password_was_supplied || password.empty())) {
+      // Nothing to log in with, so neither the shared password nor the admin
+      // row is touched.
+      result << "The admin user is disabled (disable admin user = true under " << path << ") and stays so; no password was set." << std::endl;
+      result << kEnableAdminHint << std::endl;
     } else {
       // Default install: rotate /settings/default/password and seed the
       // per-user admin row. Setting the per-user row is required - without
@@ -1403,6 +1443,8 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
           // (copied from another agent) gets it verbatim; there is no clear
           // text here to echo.
           result << "Password stored as given (already in pbkdf2-sha256 form, so it cannot be shown)." << std::endl;
+        } else if (admin_was_disabled) {
+          result << "Password updated in /settings/default and for the admin user." << std::endl;
         } else {
           result << "Login using this password " << password << std::endl;
         }
@@ -1411,6 +1453,15 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
       } else {
         result << "Keeping the existing password, which is stored in clear text; pass --password to set a new one," << std::endl;
         result << "or `nscp web password --set <password>` to store the same one hashed." << std::endl;
+      }
+
+      // A password alone does not undo the lockout: the flag may be there to
+      // harden the agent, and a re-run of the install from a deployment script
+      // must not hand the full-rights login back.
+      if (admin_was_disabled) {
+        result << "WARNING: The admin user is disabled (disable admin user = true under " << path << ") and stays so: it cannot log in with this password."
+               << std::endl;
+        result << kEnableAdminHint << std::endl;
       }
     }
 
@@ -1513,6 +1564,7 @@ bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request 
     q.get(admin_path, "password", "");
     q.get(admin_path, "role", "");
     q.get(web_path, "password", "");
+    q.get(web_path, "disable admin user", "");
     get_core()->settings_query(q.request(), q.response());
     if (!q.validate_response()) {
       nscapi::protobuf::functions::set_response_bad(*response, q.get_response_error());
@@ -1520,11 +1572,14 @@ bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request 
     }
     bool admin_row_exists = false;
     bool web_override_exists = false;
+    bool admin_disabled = false;
     for (const pf::settings_query::key_values &val : q.get_query_key_response()) {
       if (val.matches(admin_path, "password") || val.matches(admin_path, "role")) {
         if (!val.get_string().empty()) admin_row_exists = true;
       } else if (val.matches(web_path, "password")) {
         if (!val.get_string().empty()) web_override_exists = true;
+      } else if (val.matches(web_path, "disable admin user")) {
+        admin_disabled = nscapi::settings::settings_value::to_bool(val.get_string());
       }
     }
 
@@ -1552,6 +1607,10 @@ bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request 
     if (!s.validate_response()) {
       nscapi::protobuf::functions::set_response_bad(*response, s.get_response_error());
       return true;
+    }
+    if (admin_disabled) {
+      result << "WARNING: The admin user is disabled (disable admin user = true under " << web_path
+             << "), so this password does not open the web UI until that is set to false." << std::endl;
     }
     result << "Please restart nsclient++ for the change to take effect.";
     nscapi::protobuf::functions::set_response_good(*response, result.str());
@@ -1658,13 +1717,24 @@ void WEBServer::ensure_user(const nscapi::settings_helper::settings_registry &se
   // and in the session (so it can authenticate this run before the
   // normalStart loop populates session from users_).
   const std::string the_path = path + "/" + user;
+  // Nothing to seed from yet. This runs on every module load, including the
+  // ones `nscp settings --set` does while a configuration is being put
+  // together one key at a time - typically with the module enabled before
+  // /settings/default/password is written. Seeding then stored the role, no
+  // password (an empty value is not written), and saved the section: a row
+  // that exists, so no later start seeded it, and that nothing can log in
+  // to. Leave the section alone instead, so the first load that does have a
+  // password seeds the whole row.
+  if (password.empty()) {
+    return;
+  }
   // Per-user passwords on disk are stored hashed. The value we were handed
   // is the resolved /settings/default/password (or its WEB override), which
   // is itself a hash on an agent set up by `nscp web install`, and a
   // clear-text value on one where the operator wrote the key by hand; only
   // this per-user slot is migrated, the shared key is left as it is.
   std::string stored = password;
-  if (!stored.empty() && !password_hash::is_hashed(stored)) {
+  if (!password_hash::is_hashed(stored)) {
     const std::string hashed = password_hash::hash_password(stored);
     if (!hashed.empty()) {
       stored = hashed;

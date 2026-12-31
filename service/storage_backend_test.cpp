@@ -25,9 +25,14 @@
 #include "path_manager.hpp"
 #include "plugins/plugin_manager.hpp"
 #include "storage_file_backend.hpp"
+#include "storage_files.hpp"
 #include "storage_manager.hpp"
 #include "storage_query_handler.hpp"
 #include "storage_test_helpers.hpp"
+#ifdef WIN32
+#include <list>
+#include <win/acl.hpp>
+#endif
 #ifdef NSCP_HAVE_SQLITE
 #include <sqlite3.h>
 #ifndef WIN32
@@ -66,7 +71,7 @@ class storage_fixture {
     boost::filesystem::create_directories(dir_);
     logger_ = std::make_shared<recording_logger>();
     path_ = std::make_shared<nsclient::core::path_manager>(logger_);
-    path_->set_overrides({{"data-path", dir_.string()}});
+    path_->set_overrides({{"data-path", dir_.string()}, {"storage-path", dir_.string()}});
     plugins_ = std::make_shared<nsclient::core::plugin_manager>(path_, logger_);
     plugins_->get_plugin_list()->append_plugin(std::make_shared<storage_test_plugin>(kSystem, "CheckSystem"));
     plugins_->get_plugin_list()->append_plugin(std::make_shared<storage_test_plugin>(kWeb, "WEBServer"));
@@ -632,7 +637,7 @@ class SqliteStorageTest : public ::testing::Test, protected storage_fixture {
   }
 };
 
-TEST_F(SqliteStorageTest, the_database_is_nsclient_sqlite3_in_the_data_path) {
+TEST_F(SqliteStorageTest, the_database_is_nsclient_sqlite3_in_the_storage_path) {
   // Compared as paths: on Windows the expanded data path joins with a `/`.
   EXPECT_EQ(db_file(), boost::filesystem::path(backend_->get_filename()));
   store_->load();
@@ -914,7 +919,7 @@ TEST_F(SqliteStorageTest, without_a_usable_location_the_store_lives_in_memory) {
   // The data path is under a regular file: no directory, no database there.
   const auto blocker = dir_ / "blocker";
   { std::ofstream(blocker.string()) << "x"; }
-  path_->set_overrides({{"data-path", (blocker / "sub").string()}});
+  path_->set_overrides({{"data-path", (blocker / "sub").string()}, {"storage-path", (blocker / "sub").string()}});
   store_ = make_store();
   store_->load();
   // Nothing is opened until something is stored, so nothing has failed yet.
@@ -928,6 +933,77 @@ TEST_F(SqliteStorageTest, without_a_usable_location_the_store_lives_in_memory) {
   // ...but nothing reaches a disk, and a flush that asks for that says so.
   EXPECT_FALSE(store_->save());
   EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_ERROR, put(kWeb, "ctx", "key", "value", true).payload(0).result().code());
+}
+
+// ${storage-path} and ${data-path} are two folders on Windows: the database is
+// in the first, what an older agent left in the second.
+TEST_F(SqliteStorageTest, an_old_file_is_imported_from_the_data_path_into_the_storage_path) {
+  const boost::filesystem::path profile = dir_ / "profile";
+  const boost::filesystem::path shared = dir_ / "shared" / "storage";
+  boost::filesystem::create_directories(profile);
+  path_->set_overrides({{"data-path", profile.string()}, {"storage-path", shared.string()}});
+  store_ = make_store();
+  storage_test::write_store_file(profile / "nsclient.db", 2, {{"WEBServer", "ctx", "key", "old"}});
+  store_->load();
+  EXPECT_EQ((kv{{"key", "old"}}), get(kWeb, "ctx"));
+  EXPECT_TRUE(boost::filesystem::exists(shared / "nsclient.sqlite3"));
+  EXPECT_FALSE(boost::filesystem::exists(profile / "nsclient.sqlite3"));
+  EXPECT_FALSE(boost::filesystem::exists(profile / "nsclient.db"));
+  EXPECT_TRUE(boost::filesystem::exists(profile / "nsclient.db.bak"));
+}
+
+// Where ${data-path} is a folder of the running account, only the service's is
+// the agent's: a command somebody else runs must not import their own old file
+// and record the import as done.
+TEST_F(SqliteStorageTest, an_old_file_is_only_taken_by_the_service_or_when_the_data_path_is_set) {
+  const boost::filesystem::path old = dir_ / "profile" / "nsclient.db";
+  boost::filesystem::create_directories(old.parent_path());
+  storage_test::write_store_file(old, 2, {{"WEBServer", "ctx", "key", "old"}});
+  bool service = false;
+  auto make = [&]() {
+    std::unique_ptr<nsclient::core::storage_sqlite_backend> b(
+        new nsclient::core::storage_sqlite_backend(path_, logger_, "${storage-path}/nsclient.sqlite3", old.string()));
+    b->set_service_check([&service]() { return service; });
+    return b;
+  };
+  const nsclient::core::storage_owner web("WEBServer", "");
+
+  path_->set_overrides({{"storage-path", dir_.string()}});
+  {
+    auto someone = make();
+    nsclient::core::record_list records;
+    const nsclient::core::storage_admin_result r = someone->admin_list(nsclient::core::storage_selection(), false, records);
+    EXPECT_EQ(nsclient::core::storage_admin_result::code_type::nothing_stored, r.code);
+    EXPECT_NE(std::string::npos, r.message.find("start it once")) << r.message;
+    ASSERT_TRUE(someone->put(web, make_entry("other", "k", "v")));
+    nsclient::core::storage_manager::entry_list entries;
+    ASSERT_TRUE(someone->try_get(web, "ctx", "", entries));
+    EXPECT_TRUE(entries.empty());
+  }
+  EXPECT_TRUE(boost::filesystem::exists(old));
+
+  service = true;
+  {
+    auto agent = make();
+    agent->load();
+    nsclient::core::storage_manager::entry_list entries;
+    ASSERT_TRUE(agent->try_get(web, "ctx", "", entries));
+    EXPECT_EQ(1u, entries.size());
+  }
+  EXPECT_FALSE(boost::filesystem::exists(old));
+
+  // Set by the operator, it is the same folder for everybody.
+  boost::filesystem::remove(db_file());
+  boost::filesystem::rename(old.string() + ".bak", old);
+  service = false;
+  path_->set_overrides({{"storage-path", dir_.string()}, {"data-path", old.parent_path().string()}});
+  {
+    auto someone = make();
+    someone->load();
+    nsclient::core::storage_manager::entry_list entries;
+    ASSERT_TRUE(someone->try_get(web, "ctx", "", entries));
+    EXPECT_EQ(1u, entries.size());
+  }
 }
 
 TEST_F(SqliteStorageTest, a_save_before_anything_was_stored_creates_nothing) {
@@ -1049,6 +1125,134 @@ TEST_F(SqliteStorageTest, a_database_created_by_root_is_handed_to_the_owner_of_i
     EXPECT_EQ(service_gid, st.st_gid) << suffix;
   }
   EXPECT_TRUE(logger_->errors.empty());
+}
+
+// The folder is made here as well, and a journal needs one it can write to.
+TEST_F(SqliteStorageTest, a_storage_folder_created_by_root_is_handed_to_the_owner_of_the_data_path) {
+  if (::geteuid() != 0) GTEST_SKIP() << "only root can give a folder away";
+  const uid_t service_uid = 65534;
+  ASSERT_EQ(0, ::chown(dir_.string().c_str(), service_uid, 65534));
+  const boost::filesystem::path folder = dir_ / "a" / "b";
+  path_->add_overrides({{"storage-path", folder.string()}});
+
+  store_->load();
+  put(kWeb, "ctx", "key", "value");
+  for (const boost::filesystem::path &made : {dir_ / "a", folder, folder / "nsclient.sqlite3"}) {
+    struct stat st = {};
+    ASSERT_EQ(0, ::stat(made.string().c_str(), &st)) << made;
+    EXPECT_EQ(service_uid, st.st_uid) << made;
+  }
+  EXPECT_TRUE(logger_->errors.empty());
+  EXPECT_TRUE(logger_->warnings.empty());
+}
+
+// A folder that is there already is not taken from whoever it belongs to: the
+// command says that the service cannot use it, and how to change that.
+TEST_F(SqliteStorageTest, a_storage_folder_the_service_cannot_use_is_warned_about) {
+  if (::geteuid() != 0) GTEST_SKIP() << "needs folders of two accounts, so root";
+  ASSERT_EQ(0, ::chown(dir_.string().c_str(), 65534, 65534));
+  const boost::filesystem::path folder = dir_ / "roots";
+  boost::filesystem::create_directories(folder);
+  path_->add_overrides({{"storage-path", folder.string()}});
+
+  store_->load();
+  put(kWeb, "ctx", "key", "value");
+  struct stat st = {};
+  ASSERT_EQ(0, ::stat(folder.string().c_str(), &st));
+  EXPECT_EQ(0u, st.st_uid);
+  ASSERT_EQ(1u, logger_->warnings.size());
+  EXPECT_NE(std::string::npos, logger_->warnings.front().find("cannot use " + folder.string()));
+  EXPECT_NE(std::string::npos, logger_->warnings.front().find("chown --reference="));
+}
+#endif
+
+#ifndef WIN32
+namespace {
+unsigned mode_of(const boost::filesystem::path &file) {
+  struct stat st = {};
+  EXPECT_EQ(0, ::stat(file.string().c_str(), &st)) << file.string();
+  return static_cast<unsigned>(st.st_mode & 07777);
+}
+}  // namespace
+
+TEST_F(SqliteStorageTest, only_the_owner_can_read_the_database_and_its_journal) {
+  const mode_t old_mask = ::umask(0);
+  put(kWeb, "ctx", "key", "value");
+  ::umask(old_mask);
+  for (const char *suffix : {"", "-wal", "-shm"}) {
+    EXPECT_EQ(0600u, mode_of(db_file().string() + suffix)) << suffix;
+  }
+}
+
+TEST_F(SqliteStorageTest, a_database_others_can_read_is_made_private_when_it_is_opened) {
+  put(kWeb, "ctx", "key", "value");
+  store_->close();
+  ASSERT_EQ(0, ::chmod(db_file().string().c_str(), 0644));
+  // What a process that did not close it leaves.
+  for (const char *suffix : {"-wal", "-shm"}) {
+    const std::string file = db_file().string() + suffix;
+    { std::ofstream create(file.c_str()); }
+    ASSERT_EQ(0, ::chmod(file.c_str(), 0644));
+  }
+  store_ = make_store();
+  store_->load();
+  EXPECT_EQ((kv{{"key", "value"}}), get(kWeb, "ctx"));
+  for (const char *suffix : {"", "-wal", "-shm"}) {
+    EXPECT_EQ(0600u, mode_of(db_file().string() + suffix)) << suffix;
+  }
+}
+
+// root:nsclient 2770: the service is let in by its group, so what root creates
+// there has to be open to that group, and to nobody else.
+TEST_F(SqliteStorageTest, a_folder_shared_through_its_group_keeps_the_group_in) {
+  if (::geteuid() != 0) GTEST_SKIP() << "needs a group of its own, so root";
+  const gid_t group = 65534;
+  ASSERT_EQ(0, ::chown(dir_.string().c_str(), 0, group));
+  ASSERT_EQ(0, ::chmod(dir_.string().c_str(), 02770));
+  put(kWeb, "ctx", "key", "value");
+  for (const char *suffix : {"", "-wal", "-shm"}) {
+    struct stat st = {};
+    ASSERT_EQ(0, ::stat((db_file().string() + suffix).c_str(), &st)) << suffix;
+    EXPECT_EQ(group, st.st_gid) << suffix;
+    EXPECT_EQ(0660u, static_cast<unsigned>(st.st_mode & 07777)) << suffix;
+  }
+  store_->close();
+
+  // Opened again it stays so, less what others were given.
+  ASSERT_EQ(0, ::chmod(db_file().string().c_str(), 0664));
+  store_ = make_store();
+  store_->load();
+  EXPECT_EQ(0660u, mode_of(db_file()));
+  store_->close();
+  // A group that may only read the folder is not the service.
+  ASSERT_EQ(0, ::chmod(dir_.string().c_str(), 0750));
+  store_ = make_store();
+  store_->load();
+  EXPECT_EQ(0600u, mode_of(db_file()));
+}
+
+TEST_F(SqliteStorageTest, what_is_left_of_an_imported_file_is_private_too) {
+  write_old_store(path_, logger_);
+  // The file store keeps its file private itself.
+  EXPECT_EQ(0600u, mode_of(legacy_file()));
+  ASSERT_EQ(0, ::chmod(legacy_file().string().c_str(), 0644));
+  store_->load();
+  EXPECT_EQ(0600u, mode_of(dir_ / "nsclient.db.bak"));
+}
+
+TEST_F(SqliteStorageTest, a_link_in_place_of_a_journal_is_not_followed) {
+  put(kWeb, "ctx", "key", "value");
+  store_->close();
+  const boost::filesystem::path other = dir_ / "somebody-elses";
+  { std::ofstream(other.string().c_str()) << "x"; }
+  ASSERT_EQ(0, ::chmod(other.string().c_str(), 0644));
+  const std::string journal = db_file().string() + "-shm";
+  boost::system::error_code ec;
+  boost::filesystem::remove(journal, ec);
+  boost::filesystem::create_symlink(other, journal);
+  nsclient::core::storage_files::make_private(journal, [](const std::string &line) { ADD_FAILURE() << line; });
+  EXPECT_EQ(0644u, mode_of(other));
+  boost::filesystem::remove(journal);
 }
 #endif
 
@@ -1477,3 +1681,27 @@ TEST_F(SqliteStorageTest, a_read_of_nothing_stored_still_creates_nothing_with_a_
 #endif  // NSCP_HAVE_SQLITE
 
 }  // namespace
+
+#ifdef WIN32
+// Whether this can be restricted depends on who runs the test. Either way
+// there is a folder, this process can still use it, and one that could not be
+// restricted is not passed off as one that was.
+TEST(StorageFiles, a_store_folder_is_restricted_or_said_not_to_be) {
+  const boost::filesystem::path parent = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-storage-folder-%%%%-%%%%");
+  const boost::filesystem::path folder = parent / "storage";
+  std::vector<std::string> lines;
+  std::string error;
+  ASSERT_TRUE(nsclient::core::storage_files::create_folder(folder.string(), true, "", error, [&lines](const std::string &line) { lines.push_back(line); }))
+      << error;
+  bool said_open = false;
+  for (const std::string &line : lines) {
+    if (line.find("without administrator rights") != std::string::npos || line.find("could not restrict") != std::string::npos) said_open = true;
+  }
+  std::list<std::string> errors;
+  EXPECT_NE(said_open, nsclient::windows_acl::is_protected(folder.string(), errors));
+  std::ofstream((folder / "probe").string().c_str()) << "x";
+  EXPECT_TRUE(boost::filesystem::exists(folder / "probe"));
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(parent, ec);
+}
+#endif

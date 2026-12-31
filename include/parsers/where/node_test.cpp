@@ -660,3 +660,16 @@ TEST(Factory, CreateFunUnknownFunctionReturnsFalse) {
   EXPECT_EQ(node->get_int_value(ctx), 0);
   EXPECT_TRUE(f->has_error());
 }
+
+TEST(ValueContainer, AssigningReplacesTheWholeValue) {
+  // Used to merge: what the new value did not have was left from the old one.
+  value_container v = value_container::create_int(1, true);
+  v = value_container::create_string("text");
+  EXPECT_FALSE(v.is(type_int));
+  EXPECT_FALSE(v.is_true());
+  EXPECT_FALSE(v.is_unsure);
+  EXPECT_EQ(v.get_string(), "text");
+  v = value_container::create_nil();
+  EXPECT_FALSE(v.is(type_string));
+  EXPECT_THROW(v.get_int(), filter_exception);
+}

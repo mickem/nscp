@@ -113,5 +113,6 @@ common:
 module: Op5Client
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

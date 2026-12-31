@@ -280,7 +280,7 @@ describe("core fleet sync loop", () => {
     nscp = new NscpInstance({ workDir, pathOverrides: { "shared-path": workDir } });
     // A tag producer: on Windows CheckDisk publishes `drives=c:,...` into the
     // central tag repository at load, which must surface in reported_tags.
-    // Where the build has no CheckDisk (macOS, until it is ported) a module
+    // Where the build has no CheckDisk a module
     // it does carry stands in, so the "local configuration present" half of
     // the scenario still runs on a real module rather than a load error.
     await nscp.configure({ "/modules": { [LOCAL_MODULE]: "enabled" } });

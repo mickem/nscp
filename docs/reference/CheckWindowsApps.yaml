@@ -1384,6 +1384,190 @@ windows:
         repeatable: false
         required: false
         short_description: Collect a second sample after one second so rate counters carry real values.
+    check_rds_experience:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${session}: rtt ${rtt}ms, ${bandwidth}kbit/s, frame quality ${frame_quality}%'
+        empty-state: ok
+        empty-syntax: No remote sessions found
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${session}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Bandwidth the transport currently detects, in kbit/s (udp_bandwidth or tcp_bandwidth,
+          see transport; 0 when has_network is false)
+        name: bandwidth
+        short_description: ''
+      - generic: false
+        long_description: Base (best observed) round-trip time in milliseconds (base_udp_rtt or base_tcp_rtt,
+          see transport)
+        name: base_rtt
+        short_description: ''
+      - generic: false
+        long_description: Base TCP round-trip time in milliseconds
+        name: base_tcp_rtt
+        short_description: ''
+      - generic: false
+        long_description: Base UDP round-trip time in milliseconds
+        name: base_udp_rtt
+        short_description: ''
+      - generic: false
+        long_description: Compression ratio of the graphics stream
+        name: compression_ratio
+        short_description: ''
+      - generic: false
+        long_description: Average time to encode a frame, in milliseconds
+        name: encoding_time
+        short_description: ''
+      - generic: false
+        long_description: Forward error correction rate in percent
+        name: fec_rate
+        short_description: ''
+      - generic: false
+        long_description: Quality of the output frames as a percentage of the source frame quality (0
+          when has_graphics is false)
+        name: frame_quality
+        short_description: ''
+      - generic: false
+        long_description: 'Frames skipped per second for any reason: client, network and server together
+          (needs averages=true, otherwise 0)'
+        name: frames_skipped
+        short_description: ''
+      - generic: false
+        long_description: Frames skipped per second because the client could not keep up (needs averages=true,
+          otherwise 0)
+        name: frames_skipped_client
+        short_description: ''
+      - generic: false
+        long_description: Frames skipped per second because the network could not keep up (needs averages=true,
+          otherwise 0)
+        name: frames_skipped_network
+        short_description: ''
+      - generic: false
+        long_description: Frames skipped per second because the server could not keep up (needs averages=true,
+          otherwise 0)
+        name: frames_skipped_server
+        short_description: ''
+      - generic: false
+        long_description: Whether the session has graphics counters (frame_quality, encoding_time, frames_skipped);
+          false means those keywords read 0 without having been measured
+        name: has_graphics
+        short_description: ''
+      - generic: false
+        long_description: Whether the session has transport counters (rtt, bandwidth, loss); false means
+          those keywords read 0 without having been measured
+        name: has_network
+        short_description: ''
+      - generic: false
+        long_description: Frames per second handed to the encoder (needs averages=true, otherwise 0)
+        name: input_fps
+        short_description: ''
+      - generic: false
+        long_description: Packet loss rate in percent
+        name: loss_rate
+        short_description: ''
+      - generic: false
+        long_description: Frames per second sent to the client (needs averages=true, otherwise 0)
+        name: output_fps
+        short_description: ''
+      - generic: false
+        long_description: Bytes received from the client since the session connected
+        name: received_bytes
+        short_description: ''
+      - generic: false
+        long_description: Packet retransmission rate in percent
+        name: retransmission_rate
+        short_description: ''
+      - generic: false
+        long_description: Current round-trip time in milliseconds on the transport the session uses (udp_rtt
+          or tcp_rtt, see transport; 0 when has_network is false)
+        name: rtt
+        short_description: ''
+      - generic: false
+        long_description: Bytes sent to the client since the session connected
+        name: sent_bytes
+        short_description: ''
+      - generic: false
+        long_description: Counter instance name of the remote session (RDP-Tcp <n>)
+        name: session
+        short_description: ''
+      - generic: false
+        long_description: Frames per second the session produced (needs averages=true, otherwise 0)
+        name: source_fps
+        short_description: ''
+      - generic: false
+        long_description: Bandwidth detected on the TCP transport, in kbit/s
+        name: tcp_bandwidth
+        short_description: ''
+      - generic: false
+        long_description: Current TCP round-trip time in milliseconds
+        name: tcp_rtt
+        short_description: ''
+      - generic: false
+        long_description: 'Transport that rtt, base_rtt and bandwidth are read from: udp when the session
+          has UDP figures, otherwise tcp'
+        name: transport
+        short_description: ''
+      - generic: false
+        long_description: Bandwidth detected on the UDP transport, in kbit/s
+        name: udp_bandwidth
+        short_description: ''
+      - generic: false
+        long_description: Current UDP round-trip time in milliseconds
+        name: udp_rtt
+        short_description: ''
+      info:
+        description: Check per-session RDP experience quality (round-trip time, bandwidth, frame quality,
+          skipped frames).
+        experimental: true
+      params:
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Collect a second sample after one second so the per-second keywords (frames_skipped*,
+          input_fps, output_fps, source_fps) carry real values.
+        name: averages
+        repeatable: false
+        required: false
+        short_description: Collect a second sample after one second so the per-second keywords (frames_skipped*,
+          input_fps, output_fps, source_fps) carry real values.
     check_rds_licenses:
       common_fields:
       - count

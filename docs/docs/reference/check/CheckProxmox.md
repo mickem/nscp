@@ -1045,10 +1045,11 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ## Configuration
 
-| Path / Section                                      | Description |
-|-----------------------------------------------------|-------------|
-| [/settings/proxmox](#/settings/proxmox)             |             |
-| [/settings/proxmox/facts](#/settings/proxmox/facts) |             |
+| Path / Section                                          | Description |
+|---------------------------------------------------------|-------------|
+| [/settings/proxmox](#/settings/proxmox)                 |             |
+| [/settings/proxmox/facts](#/settings/proxmox/facts)     |             |
+| [/settings/proxmox/metrics](#/settings/proxmox/metrics) |             |
 
 
 ### /settings/proxmox <a id="/settings/proxmox"></a>
@@ -1405,4 +1406,123 @@ Collect the \`proxmox.vms\` fact set: one record per QEMU virtual machine on the
 [/settings/proxmox/facts]
 # PROXMOX VE VM FACTS
 proxmox.vms=false
+```
+
+### /settings/proxmox/metrics <a id="/settings/proxmox/metrics"></a>
+
+
+
+| Key                         | Default Value | Description     |
+|-----------------------------|---------------|-----------------|
+| [cluster](#cluster-metrics) |               | CLUSTER METRICS |
+| [default](#metrics-level)   | full          | Metrics level   |
+| [guest](#guest-metrics)     |               | GUEST METRICS   |
+| [node](#node-metrics)       |               | NODE METRICS    |
+| [storage](#storage-metrics) |               | STORAGE METRICS |
+
+
+```ini
+# 
+[/settings/proxmox/metrics]
+default=full
+```
+
+#### CLUSTER METRICS <a id="/settings/proxmox/metrics/cluster"></a>
+
+Level for proxmox.cluster: quorum, node counts, the version and the guest counts per type. The section is already the cluster as a whole, so summary publishes it in full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                             |
+|----------------|---------------------------------------------------------|
+| Path:          | [/settings/proxmox/metrics](#/settings/proxmox/metrics) |
+| Key:           | cluster                                                 |
+| Default value: | _N/A_                                                   |
+
+
+**Sample:**
+
+```
+[/settings/proxmox/metrics]
+# CLUSTER METRICS
+cluster=
+```
+
+#### Metrics level <a id="/settings/proxmox/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything; summary keeps each section's totals and drops its per-instance samples (per node, per guest), and is a strict subset of full - no key moves; off publishes nothing. The other keys in this section override it for one section, and an empty one inherits it. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data. Applies while \`metrics\` under [/settings/proxmox] is on; the API is walked at every level, off included, so to stop the walks turn \`metrics\` off.
+
+
+| Key            | Description                                             |
+|----------------|---------------------------------------------------------|
+| Path:          | [/settings/proxmox/metrics](#/settings/proxmox/metrics) |
+| Key:           | default                                                 |
+| Default value: | `full`                                                  |
+
+
+**Sample:**
+
+```
+[/settings/proxmox/metrics]
+# Metrics level
+default=full
+```
+
+#### GUEST METRICS <a id="/settings/proxmox/metrics/guest"></a>
+
+Level for proxmox.guest, one set of rows per VM and container in scope, plus proxmox.guest.total.{vcpus,memory_max,disk_max,memory_used}: what is allocated to every guest in scope, templates excluded and those past the 2500 published one by one included, and the memory the guests that report usage use. No state, running, cpu or uptime total. The total is published at full and at summary; summary keeps only it and drops the per-guest rows. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                             |
+|----------------|---------------------------------------------------------|
+| Path:          | [/settings/proxmox/metrics](#/settings/proxmox/metrics) |
+| Key:           | guest                                                   |
+| Default value: | _N/A_                                                   |
+
+
+**Sample:**
+
+```
+[/settings/proxmox/metrics]
+# GUEST METRICS
+guest=
+```
+
+#### NODE METRICS <a id="/settings/proxmox/metrics/node"></a>
+
+Level for proxmox.node, one set of rows per node in scope, plus proxmox.node.total.{cpus,cpu,memory_used,memory_total,rootfs_used,rootfs_total}: the nodes added up, each family over the nodes that publish it (cpus over every node that reports a count, the rest over the online nodes, which are the ones that report usage), with cpu recomputed as the busy share of those nodes' CPUs. Every node's root file system is its own, so nothing is counted twice. No online or uptime total. The total is published at full and at summary; summary keeps only it and drops the per-node rows. It is left out when a node is itself named total. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                             |
+|----------------|---------------------------------------------------------|
+| Path:          | [/settings/proxmox/metrics](#/settings/proxmox/metrics) |
+| Key:           | node                                                    |
+| Default value: | _N/A_                                                   |
+
+
+**Sample:**
+
+```
+[/settings/proxmox/metrics]
+# NODE METRICS
+node=
+```
+
+#### STORAGE METRICS <a id="/settings/proxmox/metrics/storage"></a>
+
+Level for proxmox.storage, one set of rows per storage (a shared one once, a node-local one per node). There is no total: two storages can be the same space (a ZFS pool behind both \`local\` and \`local-zfs\` reports its free space to each, and two storage ids can point at one export), so a sum would count it twice. Summary publishes the section in full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                             |
+|----------------|---------------------------------------------------------|
+| Path:          | [/settings/proxmox/metrics](#/settings/proxmox/metrics) |
+| Key:           | storage                                                 |
+| Default value: | _N/A_                                                   |
+
+
+**Sample:**
+
+```
+[/settings/proxmox/metrics]
+# STORAGE METRICS
+storage=
 ```

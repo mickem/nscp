@@ -668,6 +668,11 @@ UINT import_config(MSIHANDLE hInstall, const bool unattended) {
   try {
     dump_config(h, L"Before ImportConfig");
 
+    // The dialogs run this again each time a source is picked. Forget what an
+    // earlier source reported, or going Back from one that could not be read
+    // and choosing a good one still ends on the invalid-configuration page.
+    h.setMsiProperty(INT_CONF_HAS_ERRORS, L"");
+
     std::wstring target = h.getTargetPath(L"INSTALLLOCATION");
 
     std::string tls_version = utf8::cvt<std::string>(h.getMsiPropery(L"TLS_VERSION"));
@@ -1955,6 +1960,7 @@ extern "C" UINT __stdcall ExecPrepareLayout(MSIHANDLE hInstall) {
                                                                                                : nscp::paths::adoption::if_restricted;
       const nscp::paths::prepared_destination prepared = nscp::paths::prepare_destination(shared_folder, adopt);
       for (const std::string &line : prepared.log) h.logMessage("layout: " + line);
+      if (!prepared.access_note.empty()) h.logMessage("layout: WARNING: " + prepared.access_note);
       if (!prepared.ok) {
         if (adopt == nscp::paths::adoption::never) {
           h.logMessage("layout: " + install_folder + " holds a configuration of its own, so nothing already in " + shared_folder +

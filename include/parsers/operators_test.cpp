@@ -1634,3 +1634,97 @@ TEST(OperatorNotRegexp, DotStarMatchesReturnsFalse) {
   auto result = eval_bin_op(op_not_regexp, make_string("anything"), make_string(".*"), ctx);
   EXPECT_FALSE(result.is_true());
 }
+
+// ======================================================================
+// Operands an operator cannot use. An error alone is not enough: the result
+// has to be unsure where the operand could not be read, since a sure false
+// reads as "checked, and fine" (see even_simpler_bool_binary_operator_impl).
+// ======================================================================
+
+namespace {
+// A node of a declared type whose value cannot be read as anything.
+struct unreadable_node final : any_node {
+  explicit unreadable_node(value_type type) : any_node(type) {}
+  value_container get_value(evaluation_context, value_type) const override { return value_container::create_nil(); }
+  std::list<node_type> get_list_value(evaluation_context) const override { return std::list<node_type>(); }
+  bool can_evaluate() const override { return false; }
+  node_type evaluate(evaluation_context) const override { return factory::create_false(); }
+  bool bind(object_converter) override { return true; }
+  value_type infer_type(object_converter) override { return get_type(); }
+  value_type infer_type(object_converter, value_type) override { return get_type(); }
+  bool find_performance_data(evaluation_context, performance_collector &) override { return false; }
+  bool static_evaluate(evaluation_context) const override { return false; }
+  bool require_object(evaluation_context) const override { return false; }
+  std::string to_string() const override { return "unreadable"; }
+  std::string to_string(evaluation_context) const override { return "unreadable"; }
+};
+
+node_type make_unreadable(value_type type) { return std::make_shared<unreadable_node>(type); }
+
+node_type make_literal(value_type type) {
+  if (type == type_int) return make_int(1);
+  if (type == type_float) return make_float(1.0);
+  return make_string("1");
+}
+
+const std::initializer_list<operators> comparison_operators = {op_eq, op_ne, op_gt, op_lt, op_ge, op_le};
+}  // namespace
+
+TEST(UnusableOperand, AComparisonIsUnsureNotFalse) {
+  for (const operators op : comparison_operators) {
+    for (const value_type t : {type_int, type_float, type_string}) {
+      for (const bool on_the_left : {true, false}) {
+        auto ctx = make_context();
+        const node_type bad = make_unreadable(t);
+        const node_type good = make_literal(t);
+        const value_container v = on_the_left ? eval_bin_op(op, bad, good, ctx) : eval_bin_op(op, good, bad, ctx);
+        EXPECT_EQ(v.get_int(), 0) << "operator " << op << " type " << t;
+        EXPECT_TRUE(v.is_unsure) << "operator " << op << " type " << t;
+        EXPECT_EQ(ctx->get_error(), "invalid type") << "operator " << op << " type " << t;
+      }
+    }
+  }
+}
+
+TEST(UnusableOperand, APatternMatchIsUnsureNotFalse) {
+  for (const operators op : {op_like, op_not_like, op_regexp, op_not_regexp}) {
+    auto ctx = make_context();
+    const value_container v = eval_bin_op(op, make_unreadable(type_string), make_string("a.*"), ctx);
+    EXPECT_EQ(v.get_int(), 0) << "operator " << op;
+    EXPECT_TRUE(v.is_unsure) << "operator " << op;
+    EXPECT_EQ(ctx->get_error(), "invalid type") << "operator " << op;
+    // A number is matched on its text, and one that cannot be read throws:
+    // parser::evaluate() turns that into the same unsure false.
+    for (const value_type t : {type_int, type_float}) {
+      EXPECT_THROW(eval_bin_op(op, make_unreadable(t), make_string("a.*"), ctx), filter_exception) << "operator " << op << " type " << t;
+    }
+  }
+}
+
+TEST(UnusableOperand, ComparingDifferentTypesIsAnError) {
+  for (const operators op : comparison_operators) {
+    auto ctx = make_context();
+    EXPECT_EQ(eval_bin_op(op, make_string("1"), make_int(1), ctx).get_int(), 0);
+    EXPECT_EQ(ctx->get_error(), "Invalid types (not same) for binary operator") << "operator " << op;
+  }
+}
+
+TEST(UnusableOperand, LogicNeedsNumbersOnBothSides) {
+  for (const operators op : {op_and, op_or}) {
+    auto mixed = make_context();
+    EXPECT_EQ(eval_bin_op(op, make_int(1), make_string("x"), mixed).get_int(), 0);
+    EXPECT_NE(mixed->get_error().find("Incompatible types in binary operator"), std::string::npos) << mixed->get_error();
+    auto strings = make_context();
+    EXPECT_EQ(eval_bin_op(op, make_string("x"), make_string("x"), strings).get_int(), 0);
+    EXPECT_NE(strings->get_error().find("Invalid types in binary operator"), std::string::npos) << strings->get_error();
+  }
+}
+
+TEST(UnusableOperand, ATypeWithNoComparisonIsAnError) {
+  auto ctx = make_context();
+  EXPECT_EQ(eval_bin_op(op_eq, make_unreadable(type_tbd), make_unreadable(type_tbd), ctx).get_int(), 0);
+  EXPECT_EQ(ctx->get_error(), "missing impl for simple bool binary operator");
+  ctx->clear();
+  EXPECT_EQ(eval_bin_op(op_like, make_unreadable(type_tbd), make_string("x"), ctx).get_int(), 0);
+  EXPECT_NE(ctx->get_error().find("missing impl for pattern binary operator"), std::string::npos) << ctx->get_error();
+}

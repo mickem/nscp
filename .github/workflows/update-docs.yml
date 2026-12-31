@@ -122,7 +122,14 @@ jobs:
             echo "::error::No extracted documentation for $platform under $dir"
             exit 1
           fi
-          echo "$platform: $(ls "$dir"/*.yaml | wc -l) files"
+          # The files alone prove nothing: each build uploads its whole
+          # docs/reference, so a build whose extraction did nothing uploads
+          # the checkout's copy. The slice has to be in them.
+          if ! grep -l "^$platform:" "$dir"/*.yaml > /dev/null; then
+            echo "::error::None of the files under $dir carries a $platform slice: that build's extraction wrote nothing"
+            exit 1
+          fi
+          echo "$platform: $(ls "$dir"/*.yaml | wc -l) files, $(grep -l "^$platform:" "$dir"/*.yaml | wc -l) with a $platform slice"
         done
 
     - name: Test the merge tool
@@ -139,6 +146,12 @@ jobs:
           --slice "windows=$RUNNER_TEMP/docs-slices/docs-reference-windows" \
           --slice "unix=$RUNNER_TEMP/docs-slices/docs-reference-unix" \
           --slice "darwin=$RUNNER_TEMP/docs-slices/docs-reference-darwin"
+
+    # A module whose page changed folder changes that page's URL. The
+    # extractor only logs it (an unreadable module.json sends the page to
+    # misc/), so the merged tree is checked before it is rendered.
+    - name: Check that no module's page moved
+      run: python build/python/test_docs_namespace.py
 
     - name: Render the Markdown reference
       run: python build/python/docs_generate.py --input docs --output docs

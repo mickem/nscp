@@ -1657,11 +1657,14 @@ add_subdirectory("op5/config")
 add_subdirectory("op5/scripts")
 add_subdirectory("web")
 add_subdirectory("files")
+
+LOAD_SECTIONS(ALL_MODULE_NAMES "modules/*/module.cmake" "Modules")
+
+# After the modules: the Lua acceptance tests are only registered for modules
+# this build produces, which is not known until their targets exist.
 if(NSCP_BUILD_TESTS)
     add_subdirectory("tests")
 endif(NSCP_BUILD_TESTS)
-
-LOAD_SECTIONS(ALL_MODULE_NAMES "modules/*/module.cmake" "Modules")
 
 # Which module provides which command, from the module.json of every module
 # this build produces: when a query names a command no loaded module has, the

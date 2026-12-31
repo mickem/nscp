@@ -8,7 +8,7 @@
  * global-setup.ts and the jest environment run before those globals exist and
  * import platform.ts instead.
  */
-import { moduleBuiltHere, onDarwin, onLinux, onUnix, onWindows } from "./platform";
+import { moduleBuiltHere, onDarwin, onLinux, onUnix, onWindows, runningElevated } from "./platform";
 
 /** `describe` when `condition` holds, `describe.skip` otherwise. */
 export function describeIf(condition: boolean): jest.Describe {
@@ -42,4 +42,12 @@ export function describeWithModules(...modules: string[]): jest.Describe {
 /** `it` when every named module is built on this platform. */
 export function itWithModules(...modules: string[]): jest.It {
   return itIf(modules.every(moduleBuiltHere));
+}
+
+/**
+ * `it` on Windows when the agent runs elevated; see `runningElevated` in
+ * platform.ts. A function, so the probe only runs for a suite that uses it.
+ */
+export function itOnElevatedWindows(): jest.It {
+  return itIf(onWindows && runningElevated());
 }

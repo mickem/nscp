@@ -18,6 +18,7 @@
 #include <list>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace socket_helpers {
 
@@ -207,8 +208,8 @@ enum class owner_handoff { not_needed, handed_over, failed };
 // the directory holding a generated certificate can be one the service account
 // writes to, and root chowning by path is how a planted symlink hands it
 // /etc/shadow. A path that already has the reference's owner is not_needed.
-// No-op on Windows, where the service runs as LocalSystem and the material is
-// readable as written.
+// No-op on Windows: LocalSystem can read the material as written, and what a
+// service with an account of its own cannot use, service_access_warning() names.
 //
 // This is the single-path counterpart of onboarding::adopt_owner, which hands
 // over a tree by descending from the reference and therefore refuses a target
@@ -229,6 +230,17 @@ NSCP_NET_EXPORT bool is_private_to_caller(const std::string& path);
 // The command that repairs a failed handoff, for the message that reports it:
 // `chown [-R] --reference=<reference> <target>`. Shared with `nscp enroll`.
 NSCP_NET_EXPORT std::string chown_repair_hint(const std::string& target, const std::string& reference, bool recursive);
+
+// The warning that ends a command which created something the service will not
+// be able to use, or nothing. Asked after adopt_file_owner(), which fixes what
+// it can: what is left is a caller who may not give a file away (neither root
+// nor the service), a state directory that says root while the file's own
+// folder belongs to somebody, and on Windows a service that runs under an
+// account of its own without access, or one whose account is not known. Silent
+// when who the service is cannot be told from the disk: a from-source install
+// has nobody to hand anything to. `write`: reading it is not enough. Every
+// command uses this one sentence (nscp/service_account.hpp).
+NSCP_NET_EXPORT std::string service_access_warning(const std::vector<std::string>& paths, const std::string& reference, bool write = false);
 
 // validate_certificate(), and when the certificate had to be generated, hand
 // it to the owner of `owner_reference` as adopt_file_owner() does, along with

@@ -6,7 +6,13 @@
  * started, the assertions read the file back and re-derive the hash with
  * node's PBKDF2 to prove it is a hash *of the password given*.
  */
-import { NscpInstance, iniValue, isStoredHash, pbkdf2StoredForm, storedHashMatches } from "@fixtures/index";
+import {
+  NscpInstance,
+  iniValue,
+  isStoredHash,
+  pbkdf2StoredForm,
+  storedHashMatches,
+} from "@fixtures/index";
 
 jest.setTimeout(120_000);
 
@@ -177,9 +183,59 @@ describe("nscp web install / password: the shared default password is stored has
     // without it the boot loop re-applies the on-disk value and the password
     // install just printed is silently ignored.
     const fresh = new NscpInstance();
-    await fresh.run(["web", "install", "--password", "seeded-password", "--allowed-hosts", "127.0.0.1"]);
-    expect(storedHashMatches(iniValue(fresh.settingsFile, ADMIN, "password"), "seeded-password")).toBe(true);
+    await fresh.run([
+      "web",
+      "install",
+      "--password",
+      "seeded-password",
+      "--allowed-hosts",
+      "127.0.0.1",
+    ]);
+    expect(
+      storedHashMatches(iniValue(fresh.settingsFile, ADMIN, "password"), "seeded-password"),
+    ).toBe(true);
     expect(iniValue(fresh.settingsFile, ADMIN, "role")).toBe("full");
+  });
+
+  // `disable admin user = true` is set by --disable-admin and by
+  // `nscp ncpa install --web-user`. `yes` is what the server accepts too.
+  describe.each(["true", "yes"])("with disable admin user = %s", (value) => {
+    const WEB = "/settings/WEB/server";
+    const locked = async () => {
+      const fresh = new NscpInstance();
+      await fresh.run(["settings", "--path", WEB, "--key", "disable admin user", "--set", value]);
+      return fresh;
+    };
+
+    it("web install without --password generates none and leaves the shared password alone", async () => {
+      const fresh = await locked();
+      const r = await fresh.run(["web", "install", "--allowed-hosts", "127.0.0.1"]);
+      expect(r.all).toContain("The admin user is disabled");
+      expect(r.all).not.toContain("generated password");
+      expect(r.all).not.toContain("Login using this password");
+      expect(iniValue(fresh.settingsFile, SHARED, "password")).toBeFalsy();
+      expect(iniValue(fresh.settingsFile, ADMIN, "password")).toBeFalsy();
+      expect(iniValue(fresh.settingsFile, WEB, "disable admin user")).toBe(value);
+      expect(iniValue(fresh.settingsFile, "/modules", "WEBServer")).toBe("enabled");
+    });
+
+    it("web install --password does not enable the admin again", async () => {
+      const fresh = await locked();
+      const r = await fresh.run([
+        "web",
+        "install",
+        "--password",
+        "a-secret",
+        "--allowed-hosts",
+        "127.0.0.1",
+      ]);
+      expect(r.all).toContain("WARNING: The admin user is disabled");
+      expect(r.all).not.toContain("Login using this password");
+      expect(iniValue(fresh.settingsFile, WEB, "disable admin user")).toBe(value);
+      expect(storedHashMatches(iniValue(fresh.settingsFile, SHARED, "password"), "a-secret")).toBe(
+        true,
+      );
+    });
   });
 
   it("web install --password <a real hash> does not tell you to pass --password", async () => {

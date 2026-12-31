@@ -59,6 +59,9 @@ static bool is_verb(const std::string &command, const std::string &verb) {
   return command.size() > verb.size() && command.compare(0, verb.size(), verb) == 0 && (command[verb.size()] == ' ' || command[verb.size()] == '\t');
 }
 
+// As is_verb(), for a verb that means nothing on its own.
+static bool is_verb_with_arguments(const std::string &command, const std::string &verb) { return command.size() > verb.size() && is_verb(command, verb); }
+
 // The first line of a possibly multi-line text, trimmed. Lists get one line
 // per entry; `desc` shows the full text where there is room for it.
 static std::string first_line(const std::string &text) {
@@ -523,6 +526,44 @@ std::vector<std::string> cli_client::list_keywords(const std::string &query) con
   return ret;
 }
 
+// Send one settings request, and say what went wrong; empty when nothing did.
+//
+// The core reports a write that failed as a message on a result that still
+// says OK (settings_query_handler::parse), so the message is what tells a
+// failure from a success.
+static std::string settings_error(const client::cli_handler_ptr &handler, const PB::Settings::SettingsRequestMessage &request) {
+  std::string response;
+  handler->get_core()->settings_query(request.SerializeAsString(), response);
+  PB::Settings::SettingsResponseMessage message;
+  if (!message.ParseFromString(response) || message.payload_size() == 0) return "no answer from the settings";
+  for (const PB::Settings::SettingsResponseMessage::Response &r : message.payload()) {
+    if (!r.result().message().empty()) return r.result().message();
+    if (r.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) return "unknown error";
+  }
+  return "";
+}
+
+// `enable` and `disable`: write the module's state and save it. Returns the
+// line to show.
+static std::string set_module_state(const client::cli_handler_ptr &handler, const std::string &name, const std::string &verb) {
+  PB::Settings::SettingsRequestMessage update;
+  PB::Settings::SettingsRequestMessage::Request *r = update.add_payload();
+  r->mutable_update()->mutable_node()->set_path("/modules");
+  r->mutable_update()->mutable_node()->set_key(name);
+  r->mutable_update()->mutable_node()->set_value(verb + "d");
+  r->set_plugin_id(handler->get_plugin_id());
+  std::string error = settings_error(handler, update);
+  if (!error.empty()) return "Failed to " + verb + " " + name + ": " + error;
+
+  PB::Settings::SettingsRequestMessage save;
+  r = save.add_payload();
+  r->mutable_control()->set_command(PB::Settings::Command::SAVE);
+  r->set_plugin_id(handler->get_plugin_id());
+  error = settings_error(handler, save);
+  if (!error.empty()) return "Failed to " + verb + " " + name + ", the settings could not be saved: " + error;
+  return name + " " + verb + "d successfully...";
+}
+
 void cli_client::handle_command(const std::string &command) {
   if (is_verb(command, "plugins") || is_verb(command, "modules")) {
     std::list<std::string> args;
@@ -551,83 +592,11 @@ void cli_client::handle_command(const std::string &command) {
     if (!handler->get_core()->reload("delayed,service")) {
       NSC_LOG_ERROR("Failed to reload modules");
     }
-  } else if (command.size() > 6 && command.substr(0, 6) == "enable") {
-    std::string name = command.substr(7);
-    bool has_errors = false;
-    {
-      PB::Settings::SettingsRequestMessage srm;
-      PB::Settings::SettingsRequestMessage::Request *r = srm.add_payload();
-      r->mutable_update()->mutable_node()->set_path("/modules");
-      r->mutable_update()->mutable_node()->set_key(name);
-      r->mutable_update()->mutable_node()->set_value("enabled");
-      r->set_plugin_id(handler->get_plugin_id());
-      std::string response;
-      handler->get_core()->settings_query(srm.SerializeAsString(), response);
-      PB::Settings::SettingsResponseMessage response_message;
-      response_message.ParseFromString(response);
-      for (int i = 0; i < response_message.payload_size(); i++) {
-        if (response_message.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
-          handler->output_message("Failed to load module: " + response_message.payload(i).result().message());
-          has_errors = true;
-        }
-      }
-    }
-    {
-      PB::Settings::SettingsRequestMessage srm;
-      PB::Settings::SettingsRequestMessage::Request *r = srm.add_payload();
-      r->mutable_control()->set_command(PB::Settings::Command::SAVE);
-      r->set_plugin_id(handler->get_plugin_id());
-      std::string response;
-      handler->get_core()->settings_query(srm.SerializeAsString(), response);
-      PB::Settings::SettingsResponseMessage response_message;
-      response_message.ParseFromString(response);
-      for (int i = 0; i < response_message.payload_size(); i++) {
-        if (response_message.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
-          handler->output_message("Failed to load module: " + response_message.payload(i).result().message());
-          has_errors = true;
-        }
-      }
-    }
-    if (!has_errors) handler->output_message(name + " enabled successfully...");
-  } else if (command.size() > 7 && command.substr(0, 7) == "disable") {
-    std::string name = command.substr(8);
-    bool has_errors = false;
-    {
-      PB::Settings::SettingsRequestMessage srm;
-      PB::Settings::SettingsRequestMessage::Request *r = srm.add_payload();
-      r->mutable_update()->mutable_node()->set_path("/modules");
-      r->mutable_update()->mutable_node()->set_key(name);
-      r->mutable_update()->mutable_node()->set_value("disabled");
-      r->set_plugin_id(handler->get_plugin_id());
-      std::string response;
-      handler->get_core()->settings_query(srm.SerializeAsString(), response);
-      PB::Settings::SettingsResponseMessage response_message;
-      response_message.ParseFromString(response);
-      for (int i = 0; i < response_message.payload_size(); i++) {
-        if (response_message.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
-          handler->output_message("Failed to load module: " + response_message.payload(i).result().message());
-          has_errors = true;
-        }
-      }
-    }
-    {
-      PB::Settings::SettingsRequestMessage srm;
-      PB::Settings::SettingsRequestMessage::Request *r = srm.add_payload();
-      r->mutable_control()->set_command(PB::Settings::Command::SAVE);
-      r->set_plugin_id(handler->get_plugin_id());
-      std::string response;
-      handler->get_core()->settings_query(srm.SerializeAsString(), response);
-      PB::Settings::SettingsResponseMessage response_message;
-      response_message.ParseFromString(response);
-      for (int i = 0; i < response_message.payload_size(); i++) {
-        if (response_message.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
-          handler->output_message("Failed to load module: " + response_message.payload(i).result().message());
-          has_errors = true;
-        }
-      }
-    }
-    if (!has_errors) handler->output_message(name + " disabled successfully...");
-  } else if (command.size() > 4 && command.substr(0, 4) == "load") {
+  } else if (is_verb_with_arguments(command, "enable")) {
+    handler->output_message(set_module_state(handler, command.substr(7), "enable"));
+  } else if (is_verb_with_arguments(command, "disable")) {
+    handler->output_message(set_module_state(handler, command.substr(8), "disable"));
+  } else if (is_verb_with_arguments(command, "load")) {
     PB::Registry::RegistryRequestMessage rrm;
     PB::Registry::RegistryRequestMessage::Request *payload = rrm.add_payload();
     std::string name = command.substr(5);
@@ -646,7 +615,7 @@ void cli_client::handle_command(const std::string &command) {
       }
     }
     if (!has_errors) handler->output_message(name + " loaded successfully...");
-  } else if (command.size() > 6 && command.substr(0, 6) == "unload") {
+  } else if (is_verb_with_arguments(command, "unload")) {
     PB::Registry::RegistryRequestMessage rrm;
     PB::Registry::RegistryRequestMessage::Request *payload = rrm.add_payload();
     std::string name = command.substr(7);
@@ -673,7 +642,7 @@ void cli_client::handle_command(const std::string &command) {
     PB::Registry::RegistryResponseMessage response_message;
     create_registry_query(handler->get_core(), "", PB::Registry::ItemType::QUERY_ALIAS, response_message);
     handler->output_message(render_inventory({response_message}));
-  } else if (command.size() > 5 && command.substr(0, 4) == "desc") {
+  } else if (is_verb_with_arguments(command, "desc")) {
     const std::string name = boost::algorithm::trim_copy(command.substr(5));
     PB::Registry::RegistryResponseMessage response_message;
     create_registry_query(handler->get_core(), name, PB::Registry::ItemType::QUERY, response_message);
@@ -745,8 +714,8 @@ void cli_client::handle_command(const std::string &command) {
     // What the last diagnostics round left; asking never collects.
     const std::string section = boost::algorithm::trim_copy(command.substr(11));
     handler->output_message(client::render_diagnostics(handler->get_core()->get_diagnostics(section), section));
-  } else if (command.size() >= 7 && command.substr(0, 7) == "metrics") {
-    for (const metrics::metrics_store::values_map::value_type &v : metrics_store.get(command.substr(7))) {
+  } else if (is_verb(command, "metrics")) {
+    for (const metrics::metrics_store::values_map::value_type &v : metrics_store.get(boost::algorithm::trim_copy(command.substr(7)))) {
       handler->output_message(v.first + "=" + v.second);
     }
   } else if (command == "exec" || (command.size() > 5 && command.substr(0, 5) == "exec ")) {
@@ -785,7 +754,7 @@ void cli_client::handle_command(const std::string &command) {
     } catch (...) {
       handler->output_message("Unknown exception");
     }
-  } else if (command.size() >= 8 && command.substr(0, 8) == "settings") {
+  } else if (is_verb(command, "settings")) {
     namespace pf = nscapi::protobuf::functions;
 
     pf::settings_query q(handler->get_plugin_id());

@@ -1,6 +1,6 @@
 ---
 title: "Discovery: two more admin-only probes list the volumes and the scheduled tasks"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Informational"
 modules: [CheckDisk, CheckTaskSched, WEBServer]
 action: none

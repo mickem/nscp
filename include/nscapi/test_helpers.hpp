@@ -46,6 +46,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <nscapi/nscapi_core_wrapper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -130,6 +131,7 @@ class stub_core {
     storage_.clear();
     storage_fails_ = false;
     settings_query_hook_ = nullptr;
+    set_failures_handler(nullptr);
   }
 
   // Have the store refuse every request from here on, as a core that could
@@ -175,6 +177,23 @@ class stub_core {
   // gets. Set it before the load starts and clear it once that has returned.
   typedef std::function<void(const std::string &path)> settings_query_hook;
   void set_settings_query_hook(settings_query_hook hook) { settings_query_hook_ = std::move(hook); }
+
+  // ----- the failed-check log ----------------------------------------------
+
+  // What core_wrapper::get_failures(), get_failure_context() and
+  // clear_failures() are answered with. The handler is given the serialised
+  // PB::Failures::FailuresRequestMessage and fills in a serialised
+  // FailuresResponseMessage; returning false fails the call. Bytes on both
+  // sides, so that this header does not pull the failures messages into every
+  // module test. Without a handler the core has no such call at all, which is
+  // what a core that predates it looks like to a module. It may be called
+  // from a thread of the module's (a notifier), so it is kept under a lock
+  // and called outside it.
+  typedef std::function<bool(const std::string &request, std::string &response)> failures_handler;
+  void set_failures_handler(failures_handler handler) {
+    std::lock_guard<std::mutex> lock(failures_mutex_);
+    failures_handler_ = std::move(handler);
+  }
 
   // ----- what the module logged --------------------------------------------
 
@@ -518,6 +537,22 @@ class stub_core {
   // a put is answered with an OK and a get with what that plugin put. Empty
   // until the module under test stores something, so one that only reads to
   // restore its state finds none.
+  static NSCAPI::errorReturn failures_query(const char *request, const unsigned int request_len, char **response, unsigned int *response_len) {
+    failures_handler handler;
+    {
+      std::lock_guard<std::mutex> lock(instance().failures_mutex_);
+      handler = instance().failures_handler_;
+    }
+    std::string reply;
+    if (!handler || !handler(std::string(request, request_len), reply)) {
+      *response = nullptr;
+      *response_len = 0;
+      return NSCAPI::api_return_codes::hasFailed;
+    }
+    write_response(reply, response, response_len);
+    return NSCAPI::api_return_codes::isSuccess;
+  }
+
   static NSCAPI::errorReturn storage_query(const char *request, const unsigned int request_len, char **response, unsigned int *response_len) {
     stub_core &self = instance();
     if (self.storage_fails_) return NSCAPI::api_return_codes::hasFailed;
@@ -583,6 +618,7 @@ class stub_core {
     const std::string n(name == nullptr ? "" : name);
     if (n == "NSAPISettingsQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&settings_query);
     if (n == "NSAPIRegistryQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&registry_query);
+    if (n == "NSAPIFailuresQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&failures_query);
     if (n == "NSAPIStorageQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&storage_query);
     if (n == "NSAPIExpandPath") return reinterpret_cast<nscapi::core_api::FUNPTR>(&expand_path);
     if (n == "NSAPIGetApplicationVersionStr") return reinterpret_cast<nscapi::core_api::FUNPTR>(&application_version);
@@ -607,6 +643,8 @@ class stub_core {
   std::map<std::string, PB::Commands::QueryResponseMessage> query_answers_;
   query_handler query_handler_;
   settings_query_hook settings_query_hook_;
+  std::mutex failures_mutex_;
+  failures_handler failures_handler_;
   std::map<std::string, std::string> paths_;
   std::vector<registered_key> updated_settings_;
   std::vector<std::string> registered_paths_;
