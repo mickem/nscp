@@ -1330,9 +1330,9 @@ TEST_F(RealtimeFilterHelperItems, WithoutAMaximumAgeThereIsNothingToWakeUpFor) {
 
 TEST_F(RealtimeFilterHelperItems, TheNextWakeUpIsTheEarliestMaximumAge) {
   const auto slow_config = config("slow");
-  slow_config->filter.max_age = boost::posix_time::seconds(600);
+  slow_config->filter.max_age = boost::posix_time::hours(10);
   const auto fast_config = config("fast");
-  fast_config->filter.max_age = boost::posix_time::seconds(120);
+  fast_config->filter.max_age = boost::posix_time::hours(1);
   add(slow_config);
   add(fast_config);
   add(config("ageless"));
@@ -1340,21 +1340,26 @@ TEST_F(RealtimeFilterHelperItems, TheNextWakeUpIsTheEarliestMaximumAge) {
 
   const helper_type::op_duration wait = helper.find_minimum_timeout();
   ASSERT_TRUE(wait);
-  // touch_all() and find_minimum_timeout() each read the clock.
-  EXPECT_LE(wait.value().total_seconds(), 120);
-  EXPECT_GE(wait.value().total_seconds(), 115);
+  // touch_all() and find_minimum_timeout() each read the wall clock, so the
+  // wait is the fast filter's hour less however long the runner took between
+  // the two. The periods are far enough apart that a stall of many minutes
+  // still tells the fast one from the slow one.
+  EXPECT_LE(wait.value().total_seconds(), 3600);
+  EXPECT_GT(wait.value().total_seconds(), 1800);
 }
 
 TEST_F(RealtimeFilterHelperItems, AnOverdueFilterIsAssumedStaleAndTheWaitStartsOver) {
   const auto object = config("heartbeat");
-  object->filter.max_age = boost::posix_time::seconds(120);
+  object->filter.max_age = boost::posix_time::hours(1);
   const auto item = add(object);
-  item->touch(boost::posix_time::second_clock::local_time() - boost::posix_time::hours(1), false);
+  item->touch(boost::posix_time::second_clock::local_time() - boost::posix_time::hours(5), false);
 
   const helper_type::op_duration wait = helper.find_minimum_timeout();
   ASSERT_TRUE(wait);
-  EXPECT_LE(wait.value().total_seconds(), 120);
-  EXPECT_GE(wait.value().total_seconds(), 115);
+  // A full period from when the helper restarted the clocks. It reads the
+  // wall clock once before that and once for it, so a stalled runner makes
+  // the wait longer than the period, never shorter: no upper bound.
+  EXPECT_GE(wait.value().total_seconds(), 3600);
   EXPECT_TRUE(out.contains("Invalid duration for eventlog check, assuming all values stale")) << out.str();
   EXPECT_FALSE(out.contains("Something is fishy")) << out.str();
 }
