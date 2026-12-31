@@ -941,7 +941,9 @@ TEST(settings_ini, a_writable_file_reports_that_it_can_be_saved) {
 
   const settings::settings_interface::save_status status = s.get_save_status();
   EXPECT_TRUE(status.writable);
-  EXPECT_EQ(file.string(), s.get_store_file());
+  // Compared as paths: the store keeps the name its context gave it, which
+  // on Windows is written with forward slashes.
+  EXPECT_EQ(file.generic_string(), boost::filesystem::path(s.get_store_file()).generic_string());
   // Asking is not a write: a client polls this.
   EXPECT_EQ("[/foo]\nbar=baz\n", settings_test::read_file(file));
 }

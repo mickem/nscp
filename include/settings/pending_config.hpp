@@ -95,7 +95,14 @@ inline std::string errno_text(const int error) { return std::string(std::strerro
 inline probe_result probe_writable(const std::string &file) {
   probe_result result;
 #ifdef WIN32
-  if (_waccess(utf8::cvt<std::wstring>(file).c_str(), 2) == 0 || errno == ENOENT) return result;
+  // Only a file that is there and carries the attribute is called
+  // read-only. Anything that cannot be told - a file not made yet, a name
+  // the lookup trips on - is left for the save to report: saying "no" here
+  // would stop a client saving a configuration it can save.
+  boost::system::error_code ec;
+  const boost::filesystem::file_status status = boost::filesystem::status(fs_path(file), ec);
+  if (ec || !boost::filesystem::is_regular_file(status)) return result;
+  if ((status.permissions() & boost::filesystem::owner_write) != 0) return result;
   result.writable = false;
   result.reason = "the file is read-only";
 #else
