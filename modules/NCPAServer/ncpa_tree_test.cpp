@@ -34,6 +34,10 @@ std::shared_ptr<leaf_node> leaf(const std::string &name, const values_type &vals
 
 std::string walk(const node_ptr &node, const walk_context &ctx = walk_context()) { return json::serialize(node->walk(ctx)); }
 
+// `text` as the Boost in use writes it: 1.5 is "1.5E0" up to Boost 1.92 and
+// "1.5e+00" since. Everything else, the order of the keys included, is kept.
+std::string golden(const char *text) { return json::serialize(json::parse(text)); }
+
 // --------------------------------------------------------------------------
 // path resolution
 // --------------------------------------------------------------------------
@@ -98,7 +102,7 @@ TEST(ncpa_walk, a_scalar_leaf_is_value_then_unit) {
 
 TEST(ncpa_walk, a_per_core_leaf_wraps_its_values_in_an_array) {
   const values_type cores{value::from_double(1.5), value::from_double(2.5)};
-  EXPECT_EQ(walk(leaf("percent", cores, "%", false)), R"({"percent":[[1.5E0,2.5E0],"%"]})");
+  EXPECT_EQ(walk(leaf("percent", cores, "%", false)), golden(R"({"percent":[[1.5E0,2.5E0],"%"]})"));
 }
 
 TEST(ncpa_walk, a_single_value_that_is_natively_a_list_stays_a_list) {
@@ -128,14 +132,14 @@ TEST(ncpa_walk, the_unit_override_replaces_the_nodes_own) {
 TEST(ncpa_walk, units_scale_a_byte_leaf_in_the_walk_too) {
   walk_context ctx;
   ctx.opts.units = "Ki";
-  EXPECT_EQ(walk(leaf("total", values_type{value::from_int(2048)}, "B"), ctx), R"({"total":[2E0,"KiB"]})");
+  EXPECT_EQ(walk(leaf("total", values_type{value::from_int(2048)}, "B"), ctx), golden(R"({"total":[2E0,"KiB"]})"));
 }
 
 TEST(ncpa_walk, aggregate_collapses_a_list_but_keeps_it_a_list) {
   walk_context ctx;
   ctx.opts.aggregate = "max";
   const values_type cores{value::from_double(1), value::from_double(9)};
-  EXPECT_EQ(walk(leaf("percent", cores, "%", false), ctx), R"({"percent":[[9E0],"%"]})");
+  EXPECT_EQ(walk(leaf("percent", cores, "%", false), ctx), golden(R"({"percent":[[9E0],"%"]})"));
 }
 
 TEST(ncpa_walk, delta_on_a_rate_leaf_only_renames_the_unit) {
@@ -145,7 +149,7 @@ TEST(ncpa_walk, delta_on_a_rate_leaf_only_renames_the_unit) {
   node->set_rate(true);
   walk_context ctx;
   ctx.opts.delta = true;
-  EXPECT_EQ(walk(node, ctx), R"({"bytes_sent":[2.048E3,"B/s"]})");
+  EXPECT_EQ(walk(node, ctx), golden(R"({"bytes_sent":[2.048E3,"B/s"]})"));
 }
 
 TEST(ncpa_walk, delta_without_a_store_reports_zero_rather_than_a_raw_counter) {

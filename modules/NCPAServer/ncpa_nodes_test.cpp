@@ -154,6 +154,10 @@ walk_context gi() {
 
 std::string walk(const node_ptr &node, const walk_context &ctx = walk_context()) { return json::serialize(node->walk(ctx)); }
 
+// `text` as the Boost in use writes it: 1.5 is "1.5E0" up to Boost 1.92 and
+// "1.5e+00" since. Everything else, the order of the keys included, is kept.
+std::string golden(const char *text) { return json::serialize(json::parse(text)); }
+
 node_ptr at(const node_ptr &root, const std::vector<std::string> &path) {
   std::string failed;
   const node_ptr out = ncpa::resolve(root, path, failed);
@@ -430,7 +434,8 @@ TEST(ncpa_cpu, lists_the_cores_in_order) {
   // golden cpu.json: {"cpu": {"count": [[4], "cores"], "idle": [[...], ...], "percent": ..., "system": ..., "user": ...}}
   EXPECT_EQ(
       walk(cpu),
-      R"({"cpu":{"count":[[3],"cores"],"idle":[[9.7E1,6E1,9E1],"%"],"percent":[[3E0,4E1,1E1],"%"],"system":[[2E0,1E1,5E0],"%"],"user":[[1E0,3E1,5E0],"%"]}})");
+      golden(
+          R"({"cpu":{"count":[[3],"cores"],"idle":[[9.7E1,6E1,9E1],"%"],"percent":[[3E0,4E1,1E1],"%"],"system":[[2E0,1E1,5E0],"%"],"user":[[1E0,3E1,5E0],"%"]}})"));
   EXPECT_TRUE(error.empty());
 }
 
@@ -537,8 +542,8 @@ TEST(ncpa_memory, walks_like_the_real_agent) {
   const node_ptr memory = ncpa::build_section("memory", agent.sources(), nullptr, status, error);
   // golden memory.json, with `default_units = Gi` as a stock agent has it.
   EXPECT_EQ(walk(memory, gi()),
-            R"({"memory":{"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[2E0,"GiB"],"used":[4E0,"GiB"]},)"
-            R"("swap":{"used":[1E0,"GiB"],"total":[4E0,"GiB"],"percent":[2.5E1,"%"],"free":[3E0,"GiB"]}}})");
+            golden(R"({"memory":{"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[2E0,"GiB"],"used":[4E0,"GiB"]},)"
+                   R"("swap":{"used":[1E0,"GiB"],"total":[4E0,"GiB"],"percent":[2.5E1,"%"],"free":[3E0,"GiB"]}}})"));
   // Without units the values are whole bytes.
   EXPECT_EQ(walk(at(memory, {"virtual", "total"})), R"({"total":[17179869184,"B"]})");
   // Off Windows both rows are asked for in one query.
@@ -612,8 +617,8 @@ TEST(ncpa_system, walks_like_the_real_agent) {
   // golden system.json, less what no source holds: the kernel build string
   // (`version` off Windows) and the time zone.
   EXPECT_EQ(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error)),
-            R"({"system":{"node":"vm","machine":"x86_64","uptime":[1.325E3,"s"],"time":1.7977511145E9,"release":"6.18.44",)"
-            R"("agent_version":"0.30.0","system":"Linux","processor":"x86_64"}})");
+            golden(R"({"system":{"node":"vm","machine":"x86_64","uptime":[1.325E3,"s"],"time":1.7977511145E9,"release":"6.18.44",)"
+                   R"("agent_version":"0.30.0","system":"Linux","processor":"x86_64"}})"));
 }
 
 TEST(ncpa_system, windows_reports_its_build_as_the_version) {
@@ -651,7 +656,7 @@ TEST(ncpa_system, without_os_facts_only_what_the_agent_knows_is_reported) {
   int status = 0;
   std::string error;
   EXPECT_EQ(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error)),
-            R"({"system":{"node":"vm","uptime":[1.325E3,"s"],"time":1.7977511145E9,"agent_version":"0.30.0"}})");
+            golden(R"({"system":{"node":"vm","uptime":[1.325E3,"s"],"time":1.7977511145E9,"agent_version":"0.30.0"}})"));
 }
 
 TEST(ncpa_system, uptime_checks_like_the_real_agent) {
@@ -807,9 +812,9 @@ TEST(ncpa_disk, walks_like_the_real_agent) {
   EXPECT_TRUE(body.contains("mount"));
   EXPECT_TRUE(body.contains("physical"));
   EXPECT_EQ(walk(at(disk, {"logical", "|"})),
-            R"({"|":{"used_percent":[1.38E1,"%"],"used":[1150050304,"B"],"inodes_used":[60000,"inodes"],"free":[6770000000,"B"],)"
-            R"("device_name":["/dev/sda1"],"inodes_free":[464288,"inodes"],"inodes":[524288,"inodes"],"fstype":"ext4","total":[8350298112,"B"],)"
-            R"("inodes_used_percent":[12,"%"]}})");
+            golden(R"({"|":{"used_percent":[1.38E1,"%"],"used":[1150050304,"B"],"inodes_used":[60000,"inodes"],"free":[6770000000,"B"],)"
+                   R"("device_name":["/dev/sda1"],"inodes_free":[464288,"inodes"],"inodes":[524288,"inodes"],"fstype":"ext4","total":[8350298112,"B"],)"
+                   R"("inodes_used_percent":[12,"%"]}})"));
   EXPECT_TRUE(logical.contains("|boot|efi"));
   // The list query asks check_drivesize for every mount, in bytes, less the
   // types NCPA leaves out, which check_drivesize then never looks into.
@@ -860,7 +865,7 @@ TEST(ncpa_disk, inode_counts_that_make_no_sense_are_left_out) {
   std::string error;
   const node_ptr disk = ncpa::build_section("disk", agent.sources(), nullptr, status, error);
   EXPECT_EQ(walk(at(disk, {"logical", "|mnt|c"})),
-            R"({"|mnt|c":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["C:\\"],"fstype":"9p","total":[1000,"B"]}})");
+            golden(R"({"|mnt|c":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["C:\\"],"fstype":"9p","total":[1000,"B"]}})"));
   // A size that is not a number is not a disk this can read: it is left out,
   // and the others are listed.
   agent.messages["check_drivesize"] =
@@ -1079,10 +1084,10 @@ TEST(ncpa_processes, walks_like_the_real_agent) {
   std::string error;
   const node_ptr processes = ncpa::build_section("processes", agent.sources(), nullptr, status, error);
   EXPECT_EQ(walk(processes, gi()),
-            R"({"processes":[{"username":"root","mem_percent":[2.1E-1,"%"],"exe":"/usr/sbin/sshd","name":"sshd","cpu_percent":[5E-1,"%"],)"
-            R"("mem_vms":[1.6E1,"GiB"],"cmd":"/usr/sbin/sshd -D","pid":110,"mem_rss":[5E-1,"GiB"]},)"
-            R"({"username":"root","mem_percent":[1E-1,"%"],"exe":"/usr/lib/systemd/systemd-journald","name":"systemd-journal","cpu_percent":[0E0,"%"],)"
-            R"("mem_vms":[2E0,"GiB"],"cmd":"/usr/lib/systemd/systemd-journald","pid":46,"mem_rss":[1E0,"GiB"]}]})");
+            golden(R"({"processes":[{"username":"root","mem_percent":[2.1E-1,"%"],"exe":"/usr/sbin/sshd","name":"sshd","cpu_percent":[5E-1,"%"],)"
+                   R"("mem_vms":[1.6E1,"GiB"],"cmd":"/usr/sbin/sshd -D","pid":110,"mem_rss":[5E-1,"GiB"]},)"
+                   R"({"username":"root","mem_percent":[1E-1,"%"],"exe":"/usr/lib/systemd/systemd-journald","name":"systemd-journal","cpu_percent":[0E0,"%"],)"
+                   R"("mem_vms":[2E0,"GiB"],"cmd":"/usr/lib/systemd/systemd-journald","pid":46,"mem_rss":[1E0,"GiB"]}]})"));
 }
 
 TEST(ncpa_processes, a_walk_in_bytes_has_whole_numbers) {
@@ -1091,8 +1096,8 @@ TEST(ncpa_processes, a_walk_in_bytes_has_whole_numbers) {
   int status = 0;
   std::string error;
   EXPECT_EQ(walk(ncpa::build_section("processes", agent.sources(), nullptr, status, error)),
-            R"({"processes":[{"username":"root","mem_percent":[1E-1,"%"],"exe":"/usr/sbin/sshd","name":"sshd","cpu_percent":[0E0,"%"],)"
-            R"("mem_vms":[2147483648,"B"],"cmd":"/usr/sbin/sshd -D","pid":110,"mem_rss":[1073741824,"B"]}]})");
+            golden(R"({"processes":[{"username":"root","mem_percent":[1E-1,"%"],"exe":"/usr/sbin/sshd","name":"sshd","cpu_percent":[0E0,"%"],)"
+                   R"("mem_vms":[2147483648,"B"],"cmd":"/usr/sbin/sshd -D","pid":110,"mem_rss":[1073741824,"B"]}]})"));
 }
 
 // The text and perfdata of ncpa's run_check, two processes and their totals.
@@ -1307,7 +1312,7 @@ TEST(ncpa_memory, windows_free_memory_is_both_free_and_available) {
   std::string error;
   const node_ptr memory = ncpa::build_section("memory", agent.sources(), nullptr, status, error);
   EXPECT_EQ(walk(at(memory, {"virtual"}), gi()),
-            R"({"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[1.2E1,"GiB"],"used":[4E0,"GiB"]}})");
+            golden(R"({"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[1.2E1,"GiB"],"used":[4E0,"GiB"]}})"));
   ASSERT_FALSE(agent.seen.empty());
   EXPECT_EQ(agent.seen[0].arguments.front(), "type=physical");
 }
@@ -1321,8 +1326,9 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
     EXPECT_EQ(error, "");
     return walk(out);
   };
-  EXPECT_EQ(section("disk"), R"({"disk":{"mount":{},"logical":{"C:|":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["C:\\"],)"
-                             R"("fstype":"NTFS","total":[1000,"B"]}},"physical":{}}})");
+  EXPECT_EQ(section("disk"),
+            golden(R"({"disk":{"mount":{},"logical":{"C:|":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["C:\\"],)"
+                   R"("fstype":"NTFS","total":[1000,"B"]}},"physical":{}}})"));
   EXPECT_EQ(section("interface"), R"({"interface":{"Ethernet":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],)"
                                   R"("errin":[3,"errors"],"bytes_sent":[61440,"B"],"errout":[0,"errors"],"status":0},)"
                                   R"("vEthernet":{"packets_sent":[0,"packets"],"bytes_recv":[0,"B"],"packets_recv":[0,"packets"],)"
@@ -1332,8 +1338,9 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
   EXPECT_EQ(section("services"), R"({"services":{"Dnscache":"running","Spooler":"stopped"}})");
   // The command line of a protected process cannot be read: Unknown, as NCPA
   // has it.
-  EXPECT_EQ(section("processes"), R"({"processes":[{"username":"NT AUTHORITY\\SYSTEM","mem_percent":[1E-1,"%"],"exe":"C:\\nscp\\nscp.exe",)"
-                                  R"("name":"nscp.exe","cpu_percent":[1.5E0,"%"],"mem_vms":[2048,"B"],"cmd":"Unknown","pid":110,"mem_rss":[1024,"B"]}]})");
+  EXPECT_EQ(section("processes"),
+            golden(R"({"processes":[{"username":"NT AUTHORITY\\SYSTEM","mem_percent":[1E-1,"%"],"exe":"C:\\nscp\\nscp.exe",)"
+                   R"("name":"nscp.exe","cpu_percent":[1.5E0,"%"],"mem_vms":[2048,"B"],"cmd":"Unknown","pid":110,"mem_rss":[1024,"B"]}]})"));
   EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
   EXPECT_NE(arg(last_query(agent), "detail-syntax=").find("%(pagefile)"), std::string::npos);
   EXPECT_EQ(arg(last_query(agent), "detail-syntax=").find("%(virtual)"), std::string::npos);
