@@ -45,7 +45,13 @@ if [ -n "$svc_group" ]; then
     chmod 0750 @NSCP_PKGSYSCONFDIR@
     if [ -f @NSCP_PKGSYSCONFDIR@/nsclient.ini ]; then
         chown "root:$svc_group" @NSCP_PKGSYSCONFDIR@/nsclient.ini
-        chmod 0640 @NSCP_PKGSYSCONFDIR@/nsclient.ini
+        # 0660 instead when the administrator let the service account save its
+        # own configuration (`nscp settings --service-writable on`, which leaves
+        # the marker read here). The mode alone would not carry the choice across
+        # an upgrade: a replaced file comes back with the packaged one.
+        conf_mode=0640
+        if [ -e @NSCP_PKGSYSCONFDIR@/.service-writable ]; then conf_mode=0660; fi
+        chmod "$conf_mode" @NSCP_PKGSYSCONFDIR@/nsclient.ini
     fi
 else
     # No such account: the unit runs as User=nsclient, so the service could not

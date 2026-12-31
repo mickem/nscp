@@ -312,6 +312,12 @@ export interface SettingsStatus {
   has_changed: boolean;
   // Absent from an agent that does not count its reloads.
   reload?: ReloadStatus;
+  // Whether `save` can work. False on a host where the agent may read its
+  // configuration file and not write it (a packaged Linux or macOS install),
+  // with the file and the reason in `read_only`. Absent from an older agent,
+  // which is to be read as writable.
+  writable?: boolean;
+  read_only?: { file: string; reason: string; enable_command: string };
 }
 
 export interface Settings {

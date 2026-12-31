@@ -595,6 +595,16 @@ void settings_controller::status(Mongoose::Request &request, boost::smatch &what
   node["context"] = status.context();
   node["type"] = status.type();
   node["has_changed"] = status.has_changed();
+  // Whether `save` can work: false on a host where the agent may read its
+  // configuration and not write it, with the file and the reason.
+  node["writable"] = !status.read_only();
+  if (status.read_only()) {
+    json::object read_only;
+    read_only["file"] = status.read_only_file();
+    read_only["reason"] = status.read_only_reason();
+    read_only["enable_command"] = "nscp settings --service-writable on";
+    node["read_only"] = read_only;
+  }
   // What a client that asked for a reload polls: `generation` counts the
   // reloads that have finished, and the rest is how the last one went.
   json::object reload;

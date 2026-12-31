@@ -438,7 +438,7 @@ TEST_F(SettingsControllerTest, StatusReportsTheStoreAndTheLastReload) {
   status->add_reload_raced_modules("Scheduler");
   answer_with(payload);
   EXPECT_EQ(parse(*send(controller, "GET", "/api/v2/settings/status")), json::parse(R"({
-    "context":"ini://nsclient.ini","type":"ini","has_changed":true,
+    "context":"ini://nsclient.ini","type":"ini","has_changed":true,"writable":true,
     "reload":{"generation":2,"requested":3,"finished":1234,"scope":"service","success":false,"failed":["NRPEServer"],"raced":["Scheduler"]}})"));
 }
 

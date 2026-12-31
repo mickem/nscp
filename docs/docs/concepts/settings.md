@@ -470,6 +470,20 @@ Keys marked *advanced* in the reference (TLS ciphers, certificate paths,
 payload sizes and the like) are not written: they keep working at their
 default without appearing in the file. Set one explicitly when you need it.
 
+## When the agent may not write its configuration
+
+On Linux and macOS the packages install `nsclient.ini` so that the service
+account can read it and not write it. The commands above are run as root and
+are not affected; a save from the web UI or the REST API is, and fails unless
+the agent has been allowed to write the file:
+
+| Command | What it does |
+|---------|--------------|
+| `nscp settings --service-writable on` | Lets the service account write `nsclient.ini` from now on, across package upgrades. `off` takes it away again. |
+
+See [Saving configuration from the web UI](../setup/installing.md#saving-configuration-from-the-web-ui)
+for what each means for who controls the agent.
+
 ## Checking the configuration
 
 Every section name is an absolute path: `[/settings/external scripts]`, never

@@ -745,3 +745,15 @@ TEST_F(SettingsQueryTest, validate_of_a_registered_configuration_is_empty) {
   EXPECT_EQ(response.payload(0).validate().findings_size(), 0);
   EXPECT_EQ(response.payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
 }
+
+// Whether a save can work is part of the status, so a client knows before
+// its user has filled in a page.
+TEST_F(SettingsQueryTest, status_says_a_writable_store_can_be_saved) {
+  PB::Settings::SettingsRequestMessage request;
+  new_request(request)->mutable_status();
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_FALSE(response.payload(0).status().read_only());
+  EXPECT_TRUE(response.payload(0).status().read_only_file().empty());
+}

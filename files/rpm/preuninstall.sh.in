@@ -20,4 +20,9 @@ if [ "$1" -eq 0 ]; then
 
     # Remove log directory
     rm -rf @NSCP_LOGDIR@
+
+    # The record of `nscp settings --service-writable on`: a later install
+    # would find it and make nsclient.ini writable by the service account
+    # unasked.
+    rm -f @NSCP_PKGSYSCONFDIR@/.service-writable
 fi

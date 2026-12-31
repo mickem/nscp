@@ -17,7 +17,13 @@ export default function SettingsChangedWidget() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
+  const [hideReadOnly, setHideReadOnly] = useState(false);
+
   const hasChanged = status?.has_changed || false;
+  // An agent that may read its configuration file and not write it: a
+  // packaged Linux or macOS install, unless an administrator allowed it. An
+  // older agent does not say, and is taken to be able to.
+  const readOnly = status?.writable === false;
 
   const saveSettings = async () => {
     setBusy(true);
@@ -59,7 +65,18 @@ export default function SettingsChangedWidget() {
               </Stack>
             }
           >
-            You have unsaved configuration
+            {readOnly
+              ? `You have unsaved configuration, and this agent may not write its configuration file (${status?.read_only?.file}). Saving will fail until an administrator runs "${status?.read_only?.enable_command}" on the host.`
+              : "You have unsaved configuration"}
+          </Alert>
+        </Box>
+      )}
+      {readOnly && !hasChanged && !hideReadOnly && (
+        <Box sx={{ paddingBottom: 3 }}>
+          <Alert severity="info" onClose={() => setHideReadOnly(true)}>
+            This agent may not write its configuration file ({status?.read_only?.file}), so changes made here cannot
+            be saved. To let it save, run <code>{status?.read_only?.enable_command}</code> as
+            an administrator on the host.
           </Alert>
         </Box>
       )}

@@ -18,5 +18,9 @@ if [ "$1" = "purge" ]; then
     # default one - so dpkg does not know them and would leave a private key
     # behind. A purge removes the configuration, and they are part of it.
     rm -rf @NSCP_PKGSYSCONFDIR@/security
+    # The record of `nscp settings --service-writable on`. Left behind it
+    # would keep the folder, and a later install would find it and make the
+    # new nsclient.ini writable by the service account unasked.
+    rm -f @NSCP_PKGSYSCONFDIR@/.service-writable
     rmdir @NSCP_PKGSYSCONFDIR@ 2>/dev/null || true
 fi

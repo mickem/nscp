@@ -49,6 +49,10 @@ class settings_client {
   int list(std::string path);
   int validate();
   int sort();
+  // Let the service account write the configuration file ("on"), or take
+  // that away again ("off"). Unix only; the choice is recorded beside the
+  // file so that a package upgrade keeps it.
+  int service_writable(const std::string& mode);
   void error_msg(const char* file, const int line, std::string msg);
   void debug_msg(const char* file, const int line, std::string msg);
 
