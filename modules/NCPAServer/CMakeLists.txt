@@ -98,10 +98,15 @@ NSCP_CREATE_TEST(
 # stub core (include/nscapi/test_helpers.hpp) stands in for the daemon, and no
 # test binds the port: every load that would start the listener is refused
 # before it does.
+#
+# ncpa_controller_test.cpp drives the controller the listener would register
+# through handleRequest(), over the same stub core: the token check and its
+# rate limit, the plugins/ node and the answers for a node that is not there.
 NSCP_CREATE_TEST(
     ncpa_module_test
     SOURCES
         ncpa_module_test.cpp
+        ncpa_controller_test.cpp
         "${TARGET}.cpp"
         ncpa_check.cpp
         ncpa_controller.cpp

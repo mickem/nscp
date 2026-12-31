@@ -1184,3 +1184,131 @@ TEST(WhereKeywords, WordOperatorsStillWork) {
   EXPECT_EQ(variables_of("x like'y'"), (names{"x"}));
 }
 
+// ======================================================================
+// parser — a node that throws
+// ======================================================================
+//
+// Every step the parser runs over its tree (type inference, binding, static
+// evaluation, performance-data discovery, evaluation) is a virtual call into
+// node code - operators, converters, a check's own functions. None of them
+// may take the filter engine down: the parser turns what escapes into an
+// error on the context and a failed step, and an evaluation into a value the
+// caller cannot mistake for a clean `false`.
+
+namespace {
+// A tree whose every step throws: 's' a std::exception, anything else an int.
+struct throwing_node final : any_node {
+  char kind;
+  explicit throwing_node(const char kind) : kind(kind) {}
+
+  [[noreturn]] void raise() const {
+    if (kind == 's') throw std::runtime_error("node exploded");
+    throw 42;
+  }
+
+  value_type infer_type(object_converter) override { raise(); }
+  value_type infer_type(object_converter, value_type) override { raise(); }
+  std::string to_string() const override { return "<throwing node>"; }
+  std::string to_string(evaluation_context) const override { return "<throwing node in context>"; }
+  value_container get_value(evaluation_context, value_type) const override { raise(); }
+  std::list<node_type> get_list_value(evaluation_context) const override { raise(); }
+  bool can_evaluate() const override { return true; }
+  node_type evaluate(evaluation_context) const override { raise(); }
+  bool static_evaluate(evaluation_context) const override { raise(); }
+  bool require_object(evaluation_context) const override { return true; }
+  bool bind(object_converter) override { raise(); }
+  bool find_performance_data(evaluation_context, performance_collector &) override { raise(); }
+};
+
+parser throwing_parser(const char kind) {
+  parser p;
+  p.resulting_tree = std::make_shared<throwing_node>(kind);
+  return p;
+}
+}  // namespace
+
+TEST(WhereParserFailures, DeriveTypesReportsWhatEscaped) {
+  for (const char kind : {'s', 'x'}) {
+    parser p = throwing_parser(kind);
+    const auto converter = std::make_shared<mock_object_converter>();
+    EXPECT_FALSE(p.derive_types(converter)) << kind;
+    // Whatever was thrown, the error names the tree it was thrown from.
+    EXPECT_EQ(converter->get_error(), "Unhandled exception resolving types: <throwing node>") << kind;
+  }
+}
+
+TEST(WhereParserFailures, BindReportsWhatEscaped) {
+  parser std_failure = throwing_parser('s');
+  const auto converter = std::make_shared<mock_object_converter>();
+  EXPECT_FALSE(std_failure.bind(converter));
+  EXPECT_EQ(converter->get_error(), "Bind exception: node exploded");
+
+  parser other_failure = throwing_parser('x');
+  const auto other = std::make_shared<mock_object_converter>();
+  EXPECT_FALSE(other_failure.bind(other));
+  EXPECT_EQ(other->get_error(), "Bind exception: <throwing node>");
+}
+
+TEST(WhereParserFailures, StaticEvalReportsWhatEscaped) {
+  parser std_failure = throwing_parser('s');
+  const auto context = std::make_shared<mock_evaluation_context>();
+  EXPECT_FALSE(std_failure.static_eval(context));
+  EXPECT_EQ(context->get_error(), "Unhandled exception static eval: node exploded");
+
+  parser other_failure = throwing_parser('x');
+  const auto other = std::make_shared<mock_evaluation_context>();
+  EXPECT_FALSE(other_failure.static_eval(other));
+  EXPECT_EQ(other->get_error(), "Unhandled exception static eval: <throwing node>");
+}
+
+TEST(WhereParserFailures, CollectPerfkeysReportsWhatEscaped) {
+  for (const char kind : {'s', 'x'}) {
+    parser p = throwing_parser(kind);
+    const auto context = std::make_shared<mock_evaluation_context>();
+    performance_collector collector;
+    EXPECT_FALSE(p.collect_perfkeys(context, collector)) << kind;
+    EXPECT_EQ(context->get_error(), "Unhandled exception collecting performance data eval: <throwing node>") << kind;
+    EXPECT_FALSE(collector.has_candidates()) << kind;
+  }
+}
+
+TEST(WhereParserFailures, AFailedEvaluationIsUnsureNotACleanFalse) {
+  // A thrown subterm must not collapse the expression to a sure `false`: that
+  // reads as "did not match", and a warn/crit expression that could not be
+  // evaluated would report OK. Unsure is what lets the caller answer UNKNOWN.
+  parser std_failure = throwing_parser('s');
+  const auto context = std::make_shared<mock_evaluation_context>();
+  const value_container value = std_failure.evaluate(context);
+  EXPECT_TRUE(value.is_unsure);
+  EXPECT_FALSE(value.is_true());
+  EXPECT_EQ(context->get_error(), "Evaluate exception: node exploded");
+
+  parser other_failure = throwing_parser('x');
+  const auto other = std::make_shared<mock_evaluation_context>();
+  const value_container other_value = other_failure.evaluate(other);
+  EXPECT_TRUE(other_value.is_unsure);
+  EXPECT_FALSE(other_value.is_true());
+  EXPECT_EQ(other->get_error(), "Evaluate exception: <throwing node>");
+}
+
+TEST(WhereParserFailures, ACleanEvaluationIsSure) {
+  // The other half of the contract above: the unsure flag is the failure's
+  // alone.
+  parser p;
+  ASSERT_TRUE(p.parse(make_factory(), "1 = 1"));
+  const auto context = std::make_shared<mock_evaluation_context>();
+  ASSERT_TRUE(p.derive_types(make_converter()));
+  ASSERT_TRUE(p.bind(make_converter()));
+  ASSERT_TRUE(p.static_eval(context));
+  const value_container value = p.evaluate(context);
+  EXPECT_FALSE(value.is_unsure);
+  EXPECT_TRUE(value.is_true());
+  EXPECT_FALSE(context->has_error()) << context->get_error();
+}
+
+TEST(WhereParserFailures, TreeRenderingAndRequireObjectPassThrough) {
+  const parser p = throwing_parser('s');
+  EXPECT_EQ(p.result_as_tree(), "<throwing node>");
+  EXPECT_EQ(p.result_as_tree(make_context()), "<throwing node in context>");
+  EXPECT_TRUE(p.require_object(make_context()));
+}

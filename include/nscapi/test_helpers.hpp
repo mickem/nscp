@@ -120,6 +120,7 @@ class stub_core {
     registered_keys_.clear();
     registered_paths_.clear();
     registrations_.clear();
+    inventory_.clear();
     updated_settings_.clear();
     submissions_.clear();
     events_.clear();
@@ -130,6 +131,8 @@ class stub_core {
     paths_.clear();
     storage_.clear();
     storage_fails_ = false;
+    submissions_fail_ = false;
+    events_fail_ = false;
     settings_query_hook_ = nullptr;
     set_failures_handler(nullptr);
   }
@@ -138,6 +141,12 @@ class stub_core {
   // not serve one does: what a module does when its state cannot be read or
   // written is otherwise untestable.
   void fail_storage(bool fail = true) { storage_fails_ = fail; }
+  // Have every submission to a channel (and, separately, every emitted
+  // event) fail from here on, as it does when nothing has registered the
+  // channel - a destination module that is not loaded, or not loaded yet.
+  // The attempt is still recorded, so a test can count the retries.
+  void fail_submissions(bool fail = true) { submissions_fail_ = fail; }
+  void fail_events(bool fail = true) { events_fail_ = fail; }
 
   // What a ${...} path token expands to (core expand_path, which is also how
   // a module finds ${base-path}). Tokens nothing was configured for are left
@@ -259,6 +268,26 @@ class stub_core {
   // What the core reports as the running version. Left unset the query fails,
   // which is what a module sees from a core that cannot answer.
   void set_application_version(const std::string &version) { version_ = version; }
+
+  // ----- what the registry lists ------------------------------------------
+
+  // One item the registry answers an inventory request with (how a module
+  // finds out which queries and modules exist: NSAPIRegistryQuery with an
+  // `inventory` payload). `plugin` is the id of the module that registered
+  // the item, `id` the item's own id - which, for a MODULE item, is what a
+  // query's `plugin` refers to. Nothing is listed unless a test adds it, so a
+  // module that asks finds an empty registry.
+  void add_inventory(const PB::Registry::ItemType type, const std::string &name, const std::string &plugin = "", const std::string &id = "") {
+    PB::Registry::RegistryResponseMessage::Response::Inventory item;
+    item.set_type(type);
+    item.set_name(name);
+    item.set_id(id);
+    if (!plugin.empty()) {
+      item.add_plugin(plugin);
+      item.mutable_info()->add_plugin(plugin);
+    }
+    inventory_.push_back(item);
+  }
 
   // ----- what the module registered ----------------------------------------
 
@@ -385,6 +414,11 @@ class stub_core {
     message.ParseFromString(std::string(request, request_len));
     if (message.channel().empty() && channel != nullptr) message.set_channel(channel);
     instance().submissions_.push_back(message);
+    if (instance().submissions_fail_) {
+      *response = nullptr;
+      *response_len = 0;
+      return NSCAPI::api_return_codes::hasFailed;
+    }
     PB::Commands::SubmitResponseMessage reply;
     PB::Commands::SubmitResponseMessage::Response *r = reply.add_payload();
     r->set_command(message.payload_size() > 0 ? message.payload(0).command() : "");
@@ -429,6 +463,7 @@ class stub_core {
     PB::Commands::EventMessage message;
     message.ParseFromString(std::string(request, static_cast<std::size_t>(request_len)));
     instance().events_.push_back(message);
+    if (instance().events_fail_) return NSCAPI::api_return_codes::hasFailed;
     return NSCAPI::api_return_codes::isSuccess;
   }
 
@@ -510,6 +545,19 @@ class stub_core {
     for (int i = 0; i < req.payload_size(); ++i) {
       PB::Registry::RegistryResponseMessage::Response *out = resp.add_payload();
       out->mutable_result()->set_code(PB::Common::Result::STATUS_OK);
+      if (req.payload(i).has_inventory()) {
+        // The items of the types asked for (every type when none is named),
+        // narrowed to one name when the request carries it.
+        const PB::Registry::RegistryRequestMessage::Request::Inventory &wanted = req.payload(i).inventory();
+        for (const PB::Registry::RegistryResponseMessage::Response::Inventory &item : self.inventory_) {
+          bool type_matches = wanted.type_size() == 0;
+          for (int t = 0; t < wanted.type_size(); ++t) type_matches = type_matches || wanted.type(t) == item.type();
+          if (!type_matches) continue;
+          if (!wanted.name().empty() && wanted.name() != item.name()) continue;
+          *out->add_inventory() = item;
+        }
+        continue;
+      }
       if (!req.payload(i).has_registration()) continue;
       const PB::Registry::RegistryRequestMessage::Request::Registration &reg = req.payload(i).registration();
       if (reg.unregister()) {
@@ -637,6 +685,8 @@ class stub_core {
   std::map<std::string, std::vector<std::string> > sections_;
   std::vector<registered_key> registered_keys_;
   std::vector<PB::Commands::SubmitRequestMessage> submissions_;
+  bool submissions_fail_ = false;
+  bool events_fail_ = false;
   std::vector<PB::Commands::EventMessage> events_;
   std::vector<log_entry> log_;
   std::vector<PB::Commands::QueryRequestMessage> queries_;
@@ -650,6 +700,7 @@ class stub_core {
   std::vector<std::string> registered_paths_;
   // (PB::Registry::ItemType, name) in registration order.
   std::vector<std::pair<int, std::string> > registrations_;
+  std::vector<PB::Registry::RegistryResponseMessage::Response::Inventory> inventory_;
   // (plugin id, context) -> key -> value.
   typedef std::map<std::pair<int, std::string>, std::map<std::string, std::string> > storage_type;
   storage_type storage_;

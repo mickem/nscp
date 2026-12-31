@@ -27,16 +27,41 @@ struct stub_filter_type {
   // start_match/match_post/summary, but the process_item tests below do —
   // those members are added here as no-op call counters so a test can assert
   // they were hit.
+  //
+  // The three build steps succeed unless a test says otherwise. add_item()
+  // builds the filter of a container it has just created, so there is no
+  // instance to configure beforehand: the switches are static, and reset by
+  // the fixture that uses them.
+  static bool fail_syntax;
+  static bool fail_engines;
+  static std::string fail_validate;
   bool build_syntax(bool, const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, const std::string &) {
-    return true;
+    return !fail_syntax;
   }
-  bool build_engines(bool, const char *, const std::string &, const std::string &, const std::string &) { return true; }
-  bool validate(std::string &) { return true; }
+  bool build_engines(bool, const char *, const std::string &, const std::string &, const std::string &) { return !fail_engines; }
+  bool validate(std::string &message) {
+    message = fail_validate;
+    return fail_validate.empty();
+  }
 
   struct summary_stub {
     int returnCode = 0;
+    std::string list_separator = ", ";
   };
   summary_stub summary;
+
+  // What build_filters() hands the number format to.
+  struct context_stub {
+    bool number_format_set = false;
+    str::number_format number_format;
+    void set_number_format(const str::number_format &fmt) {
+      number_format_set = true;
+      number_format = fmt;
+    }
+  };
+  std::shared_ptr<context_stub> context = std::make_shared<context_stub>();
+  bool human_number_format = false;
+  void set_human_number_format(const bool v) { human_number_format = v; }
 
   int start_match_calls = 0;
   int match_post_calls = 0;
@@ -65,10 +90,22 @@ struct stub_filter_type {
   std::string get_evaluation_failure() const { return "Filter evaluation failed: " + evaluation_failure; }
   std::string with_evaluation_failure(const std::string &m) const { return m + " (" + get_evaluation_failure() + ")"; }
 };
+bool stub_filter_type::fail_syntax = false;
+bool stub_filter_type::fail_engines = false;
+std::string stub_filter_type::fail_validate;
+
+// The batch handed to process_items(): a pointer in the modules, and only
+// ever dereferenced by the helper to name it in a trace line. Built from an
+// int so the tests can keep passing `0` for "some data".
+struct stub_transient_data {
+  stub_transient_data(int = 0) {}
+  const stub_transient_data *operator->() const { return this; }
+  std::string to_string() const { return "stub data"; }
+};
 
 struct stub_runtime_data {
   typedef stub_filter_type filter_type;
-  typedef int transient_data_type;
+  typedef stub_transient_data transient_data_type;
 
   bool booted = false;
   boost::posix_time::ptime last_touch;
@@ -76,10 +113,29 @@ struct stub_runtime_data {
   // matched / unmatched branch they want.
   modern_filter::match_result next_result{true, false};
 
+  // Whether the data handed to process_items() concerns this filter at all.
+  bool changed = true;
+  // What has_changed() / process_item() throw, to drive the catch blocks:
+  // 's' a std::exception, 'n' an nsclient_exception, 'x' something else.
+  char throw_on_changed = 0;
+  char throw_on_process = 0;
+
+  static void raise(const char what) {
+    if (what == 's') throw std::runtime_error("boom");
+    if (what == 'n') throw nsclient::nsclient_exception("boom");
+    if (what == 'x') throw 42;
+  }
+
   void boot() { booted = true; }
   void touch(boost::posix_time::ptime now) { last_touch = now; }
-  bool has_changed(transient_data_type) const { return true; }
-  modern_filter::match_result process_item(filter_type &, transient_data_type) { return next_result; }
+  bool has_changed(transient_data_type) const {
+    raise(throw_on_changed);
+    return changed;
+  }
+  modern_filter::match_result process_item(filter_type &, transient_data_type) {
+    raise(throw_on_process);
+    return next_result;
+  }
 };
 
 struct stub_config_object {
@@ -762,4 +818,557 @@ TEST(RealtimeFilterHelperProcessItem, AStatusFilterThatMatchedOnlyOkIsUnknownBes
   EXPECT_FALSE(helper.process_item(item, 0, false));
   ASSERT_EQ(1u, stub().submissions().size());
   EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, stub().submissions().front().payload(0).result());
+}
+
+// ============================================================================
+// The helper around the items: add_item, the startup priming, a batch of data
+// through every filter, and the `maximum age` timeouts
+// ============================================================================
+//
+// Everything above drives one container, or process_item() on one. The
+// modules do not: they hand their configured filters to add_item() and then
+// call process_startup(), process_items() and process_no_items() from their
+// real-time thread, and read get_counts() for the metrics.
+
+namespace {
+class RealtimeFilterHelperItems : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    stub().reset();
+    stub_filter_type::fail_syntax = false;
+    stub_filter_type::fail_engines = false;
+    stub_filter_type::fail_validate.clear();
+  }
+  void TearDown() override { SetUp(); }
+
+  // A filter that submits a status to NSCA, as most real-time filters do.
+  static std::shared_ptr<stub_config_object> config(const std::string &alias) {
+    auto object = std::make_shared<stub_config_object>(alias);
+    object->filter.timeout_msg = alias + " is quiet";
+    return object;
+  }
+  // Add `object` and hand back the container it became, with a match waiting.
+  std::shared_ptr<container_type> add(const std::shared_ptr<stub_config_object> &object, const stub_runtime_data &rd = stub_runtime_data()) {
+    EXPECT_TRUE(helper.add_item(object, rd, "event-name"));
+    const std::shared_ptr<container_type> item = helper.items.back();
+    item->filter.message = object->get_alias() + ": matched";
+    item->filter.records_.push_back({{"key", "value"}});
+    return item;
+  }
+  static const PB::Commands::QueryResponseMessage::Response &sent(const std::size_t index) { return stub().submissions().at(index).payload(0); }
+
+  // NSC_LOG_ERROR goes to stdout in a unit-test build.
+  nscapi::test_helpers::stdout_capture out;
+  helper_type helper{nscapi::plugin_singleton->get_core(), 7};
+};
+}  // namespace
+
+// ----- add_item --------------------------------------------------------------
+
+TEST_F(RealtimeFilterHelperItems, AddItemCopiesTheConfigurationOntoTheContainer) {
+  const auto object = config("disk");
+  object->filter.target = "NRDP";
+  object->filter.target_id = "central";
+  object->filter.source_id = "this-host";
+  object->filter.command = "disk_watch";
+  object->filter.severity = NSCAPI::query_return_codes::returnWARN;
+  object->filter.max_age = boost::posix_time::seconds(90);
+  object->filter.silent_period = boost::posix_time::seconds(30);
+  object->filter.debug = true;
+  object->filter.escape_html = true;
+  object->filter.run_on_startup = true;
+
+  ASSERT_TRUE(helper.add_item(object, stub_runtime_data(), "disk-event"));
+  ASSERT_EQ(1u, helper.items.size());
+  const container_type &item = *helper.items.front();
+  EXPECT_EQ("disk", item.get_alias());
+  EXPECT_EQ("disk-event", item.get_event_name());
+  EXPECT_EQ("NRDP", item.get_target());
+  EXPECT_EQ("central", item.get_target_id());
+  EXPECT_EQ("this-host", item.get_source_id());
+  EXPECT_EQ("disk_watch", item.command);
+  EXPECT_EQ("disk is quiet", item.timeout_msg);
+  EXPECT_EQ(NSCAPI::query_return_codes::returnWARN, item.severity);
+  EXPECT_EQ(boost::posix_time::seconds(90), item.max_age.value());
+  EXPECT_EQ(boost::posix_time::seconds(30), item.silent_period.value());
+  EXPECT_TRUE(item.debug);
+  EXPECT_TRUE(item.escape_html);
+  EXPECT_TRUE(item.startup_pending);
+  EXPECT_FALSE(item.broken);
+  // Only a filter that was built gets its data source started.
+  EXPECT_TRUE(item.data.booted);
+  EXPECT_EQ(0, item.error_count.load());
+}
+
+TEST_F(RealtimeFilterHelperItems, AFilterWithoutACommandReportsUnderItsAlias) {
+  const auto item = add(config("disk"));
+  EXPECT_EQ("disk", item->command);
+  EXPECT_FALSE(item->startup_pending);
+}
+
+TEST_F(RealtimeFilterHelperItems, AnUnsetRenderingOptionKeepsTheFiltersDefault) {
+  // Unset means "inherit": the summary keeps its own separator and the
+  // number format is not touched at all.
+  const auto item = add(config("disk"));
+  EXPECT_EQ(", ", item->filter.summary.list_separator);
+  EXPECT_FALSE(item->filter.context->number_format_set);
+  EXPECT_FALSE(item->filter.human_number_format);
+}
+
+TEST_F(RealtimeFilterHelperItems, TheListSeparatorIsUnescaped) {
+  const auto object = config("disk");
+  object->filter.list_separator = "\\n";
+  EXPECT_EQ("\n", add(object)->filter.summary.list_separator);
+}
+
+TEST_F(RealtimeFilterHelperItems, AConfiguredNumberFormatReachesTheFilter) {
+  const auto object = config("disk");
+  object->filter.decimals = 1;
+  object->filter.byte_unit = "GB";
+  object->filter.thousands_separator = " ";
+  const auto item = add(object);
+  ASSERT_TRUE(item->filter.context->number_format_set);
+  EXPECT_TRUE(item->filter.human_number_format);
+  EXPECT_EQ(1, item->filter.context->number_format.decimals);
+  EXPECT_EQ("GB", item->filter.context->number_format.byte_unit);
+  EXPECT_EQ(" ", item->filter.context->number_format.thousands_separator);
+}
+
+TEST_F(RealtimeFilterHelperItems, AnUnknownByteUnitIsLoggedButDoesNotStopTheFilter) {
+  // A one-shot query is rejected for this; persistent monitoring is not taken
+  // down by a formatting typo.
+  const auto object = config("disk");
+  object->filter.byte_unit = "furlongs";
+  const auto item = add(object);
+  EXPECT_FALSE(item->broken);
+  EXPECT_TRUE(out.contains("Invalid byte unit: furlongs")) << out.str();
+  EXPECT_TRUE(out.contains("in real-time filter 'disk'; falling back to auto-scaling")) << out.str();
+}
+
+TEST_F(RealtimeFilterHelperItems, AFilterThatDoesNotBuildIsKeptAsBroken) {
+  struct failure {
+    const char *step;
+    const char *logged;
+  };
+  for (const failure &f : {failure{"syntax", "Failed to build strings bad"}, failure{"engines", "Failed to build filters: bad"},
+                           failure{"validate", "Failed to validate filter for bad: no such keyword"}}) {
+    SetUp();
+    out.clear();
+    helper_type h(nscapi::plugin_singleton->get_core(), 7);
+    stub_filter_type::fail_syntax = std::string(f.step) == "syntax";
+    stub_filter_type::fail_engines = std::string(f.step) == "engines";
+    if (std::string(f.step) == "validate") stub_filter_type::fail_validate = "no such keyword";
+
+    const auto object = config("bad");
+    object->filter.run_on_startup = true;
+    object->filter.max_age = boost::posix_time::seconds(1);
+    EXPECT_FALSE(h.add_item(object, stub_runtime_data(), "e")) << f.step;
+    EXPECT_TRUE(out.contains(f.logged)) << f.step << ": " << out.str();
+
+    // Kept, so the metrics show a filter that never came up...
+    ASSERT_EQ(1u, h.items.size()) << f.step;
+    const std::shared_ptr<container_type> item = h.items.front();
+    EXPECT_TRUE(item->broken) << f.step;
+    EXPECT_FALSE(item->data.booted) << f.step;
+    const std::map<std::string, long long> counts = h.get_counts();
+    EXPECT_EQ(1, counts.at("bad.errors")) << f.step;
+    EXPECT_EQ(0, counts.at("bad.fired")) << f.step;
+
+    // ...and inert: no half-built filter ever runs, primes or times out.
+    EXPECT_FALSE(h.has_pending_startup()) << f.step;
+    EXPECT_TRUE(h.process_startup()) << f.step;
+    h.process_items(0);
+    h.do_process_no_items(boost::posix_time::second_clock::local_time() + boost::posix_time::hours(1));
+    h.touch_all();
+    h.bump_all_errors();
+    EXPECT_FALSE(h.find_minimum_timeout()) << f.step;
+    EXPECT_TRUE(stub().submissions().empty()) << f.step;
+    EXPECT_EQ(0, item->filter.start_match_calls) << f.step;
+    EXPECT_TRUE(item->data.last_touch.is_not_a_date_time()) << f.step;
+    // The build failure stays the one error counted.
+    EXPECT_EQ(1, item->error_count.load()) << f.step;
+  }
+}
+
+// ----- run on startup ----------------------------------------------------------
+
+TEST_F(RealtimeFilterHelperItems, StartupPrimesOnlyTheFiltersThatAskedForIt) {
+  const auto primed_config = config("primed");
+  primed_config->filter.run_on_startup = true;
+  primed_config->filter.command = "primed_cmd";
+  primed_config->filter.target_id = "central";
+  const auto primed = add(primed_config);
+  const auto plain = add(config("plain"));
+  ASSERT_TRUE(helper.has_pending_startup());
+
+  EXPECT_TRUE(helper.process_startup());
+  EXPECT_FALSE(helper.has_pending_startup());
+  // The message the `maximum age` timeout would send, as OK.
+  ASSERT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ("NSCA", stub().submissions().front().channel());
+  EXPECT_EQ("central", stub().submissions().front().header().recipient_id());
+  EXPECT_EQ("primed_cmd", sent(0).command());
+  EXPECT_EQ(PB::Common::ResultCode::OK, sent(0).result());
+  EXPECT_EQ("primed is quiet", sent(0).lines(0).message());
+  // Delivering counts as hearing from the filter; the other one is untouched.
+  EXPECT_FALSE(primed->data.last_touch.is_not_a_date_time());
+  EXPECT_TRUE(plain->data.last_touch.is_not_a_date_time());
+  EXPECT_EQ(0, helper.startup_attempts);
+
+  // Once delivered it is not sent again.
+  EXPECT_TRUE(helper.process_startup());
+  EXPECT_EQ(1u, stub().submissions().size());
+}
+
+TEST_F(RealtimeFilterHelperItems, AStartupMessageThatCannotBeDeliveredYetIsRetried) {
+  // The destination module has not registered its channel yet.
+  const auto object = config("primed");
+  object->filter.run_on_startup = true;
+  const auto item = add(object);
+  stub().fail_submissions();
+
+  EXPECT_FALSE(helper.process_startup());
+  EXPECT_FALSE(helper.process_startup());
+  EXPECT_EQ(2, helper.startup_attempts);
+  EXPECT_TRUE(helper.has_pending_startup());
+  // Not an error yet, and not logged as one.
+  EXPECT_EQ(0, item->error_count.load());
+  EXPECT_FALSE(out.contains("giving up")) << out.str();
+  EXPECT_TRUE(stub().has_logged("Startup message for 'primed' could not be delivered yet, will retry"));
+  EXPECT_TRUE(item->data.last_touch.is_not_a_date_time());
+
+  stub().fail_submissions(false);
+  EXPECT_TRUE(helper.process_startup());
+  EXPECT_FALSE(helper.has_pending_startup());
+  EXPECT_EQ(3u, stub().submissions().size());
+  EXPECT_EQ(0, item->error_count.load());
+}
+
+TEST_F(RealtimeFilterHelperItems, AStartupMessageIsAbandonedAfterTheLastAttempt) {
+  const auto object = config("primed");
+  object->filter.run_on_startup = true;
+  const auto item = add(object);
+  stub().fail_submissions();
+
+  for (int round = 1; round < helper_type::max_startup_attempts; ++round) {
+    EXPECT_FALSE(helper.process_startup()) << round;
+  }
+  EXPECT_EQ(0, item->error_count.load());
+  // The last round gives up: nothing is pending any more, and now it is an error.
+  EXPECT_TRUE(helper.process_startup());
+  EXPECT_FALSE(helper.has_pending_startup());
+  EXPECT_EQ(1, item->error_count.load());
+  EXPECT_TRUE(out.contains("Failed to submit startup message for 'primed', giving up: ")) << out.str();
+  EXPECT_EQ(static_cast<std::size_t>(helper_type::max_startup_attempts), stub().submissions().size());
+
+  // And stays abandoned.
+  EXPECT_TRUE(helper.process_startup());
+  EXPECT_EQ(static_cast<std::size_t>(helper_type::max_startup_attempts), stub().submissions().size());
+  EXPECT_EQ(1, item->error_count.load());
+}
+
+// ----- process_items -----------------------------------------------------------
+
+TEST_F(RealtimeFilterHelperItems, AMatchIsSubmittedWithTheFiltersSeverityAndCounted) {
+  const auto object = config("disk");
+  object->filter.severity = NSCAPI::query_return_codes::returnCRIT;
+  object->filter.source_id = "this-host";
+  const auto item = add(object);
+
+  helper.process_items(0);
+  ASSERT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ("NSCA", stub().submissions().front().channel());
+  EXPECT_EQ("this-host", stub().submissions().front().header().sender_id());
+  EXPECT_EQ("disk", sent(0).command());
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, sent(0).result());
+  EXPECT_EQ("disk: matched", sent(0).lines(0).message());
+  EXPECT_FALSE(item->data.last_touch.is_not_a_date_time());
+  const std::map<std::string, long long> counts = helper.get_counts();
+  EXPECT_EQ(1, counts.at("disk.fired"));
+  EXPECT_EQ(0, counts.at("disk.errors"));
+}
+
+TEST_F(RealtimeFilterHelperItems, AMatchWithNothingToRenderSaysSo) {
+  const auto item = add(config("disk"));
+  item->filter.message.clear();
+  helper.process_items(0);
+  ASSERT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ("Nothing matched", sent(0).lines(0).message());
+}
+
+TEST_F(RealtimeFilterHelperItems, SeverityMinusOneLeavesTheVerdictToTheFilter) {
+  const auto object = config("disk");
+  object->filter.severity = -1;
+  const auto item = add(object);
+  // start_match() of the real filter resets the summary; the stub keeps what
+  // the "engines" reached.
+  item->filter.summary.returnCode = NSCAPI::query_return_codes::returnWARN;
+  helper.process_items(0);
+  ASSERT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ(PB::Common::ResultCode::WARNING, sent(0).result());
+}
+
+TEST_F(RealtimeFilterHelperItems, AnAlertStartsTheSilentPeriod) {
+  const auto object = config("disk");
+  object->filter.silent_period = boost::posix_time::minutes(10);
+  const auto item = add(object);
+  // As every module does once its filters are added: the periods are counted
+  // from here.
+  helper.touch_all();
+
+  helper.process_items(0);
+  helper.process_items(0);
+  helper.process_items(0);
+  // The first match went out; the next two are evaluated and counted, and
+  // kept to themselves.
+  EXPECT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ(3, item->filter.start_match_calls);
+  EXPECT_EQ(3, helper.get_counts().at("disk.fired"));
+}
+
+TEST_F(RealtimeFilterHelperItems, DataThatDoesNotConcernAFilterIsNotEvaluated) {
+  stub_runtime_data unconcerned;
+  unconcerned.changed = false;
+  const auto skipped = add(config("other"), unconcerned);
+  const auto item = add(config("disk"));
+
+  helper.process_items(0);
+  EXPECT_EQ(0, skipped->filter.start_match_calls);
+  EXPECT_TRUE(skipped->data.last_touch.is_not_a_date_time());
+  EXPECT_EQ(1, item->filter.start_match_calls);
+  ASSERT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ("disk", sent(0).command());
+}
+
+TEST_F(RealtimeFilterHelperItems, AFilterThatDoesNotMatchSubmitsNothingAndIsNotTouched) {
+  stub_runtime_data quiet;
+  quiet.next_result = modern_filter::match_result(false, false);
+  const auto item = add(config("disk"), quiet);
+  helper.process_items(0);
+  EXPECT_TRUE(stub().submissions().empty());
+  EXPECT_TRUE(item->data.last_touch.is_not_a_date_time());
+  EXPECT_EQ(0, helper.get_counts().at("disk.fired"));
+}
+
+TEST_F(RealtimeFilterHelperItems, EachEventRecordIsEmittedOnItsOwnAndABatchAsOne) {
+  const auto single_config = config("single");
+  single_config->filter.target = "event";
+  const auto single = add(single_config);
+  single->filter.records_.push_back({{"key", "second"}});
+  const auto batch_config = config("batch");
+  batch_config->filter.target = "events";
+  const auto batch = add(batch_config);
+  batch->filter.records_.push_back({{"key", "second"}});
+
+  helper.process_items(0);
+  EXPECT_TRUE(stub().submissions().empty());
+  // `event`: one message per record. `events`: one message carrying both.
+  ASSERT_EQ(3u, stub().events().size());
+  EXPECT_EQ(1, stub().events().at(0).payload_size());
+  EXPECT_EQ(1, stub().events().at(1).payload_size());
+  EXPECT_EQ(2, stub().events().at(2).payload_size());
+  EXPECT_EQ("event-name:single", stub().events().at(0).payload(0).event());
+  EXPECT_EQ("event-name:batch", stub().events().at(2).payload(0).event());
+  // Both asked the filter to keep the records.
+  EXPECT_EQ(1, single->filter.fetch_hash_calls);
+  EXPECT_EQ(1, batch->filter.fetch_hash_calls);
+}
+
+TEST_F(RealtimeFilterHelperItems, ADeliveryFailureIsCountedAgainstTheFilter) {
+  // Still an alert as far as the silent period goes: the records matched.
+  for (const std::string target : {"NSCA", "event", "events"}) {
+    SetUp();
+    out.clear();
+    helper_type h(nscapi::plugin_singleton->get_core(), 7);
+    const auto object = config("disk");
+    object->filter.target = target;
+    ASSERT_TRUE(h.add_item(object, stub_runtime_data(), "e"));
+    const std::shared_ptr<container_type> item = h.items.back();
+    item->filter.message = "disk: matched";
+    item->filter.records_.push_back({{"key", "value"}});
+    stub().fail_submissions();
+    stub().fail_events();
+
+    EXPECT_TRUE(h.process_item(item, 0, false)) << target;
+    EXPECT_EQ(1, item->error_count.load()) << target;
+    EXPECT_EQ(1, item->match_count.load()) << target;
+    EXPECT_TRUE(out.contains("Failed to submit '")) << target << ": " << out.str();
+  }
+}
+
+TEST_F(RealtimeFilterHelperItems, AnExceptionWhileEvaluatingIsCountedAgainstThatFilterOnly) {
+  for (const char kind : {'s', 'n', 'x'}) {
+    SetUp();
+    helper_type h(nscapi::plugin_singleton->get_core(), 7);
+    stub_runtime_data throwing;
+    throwing.throw_on_process = kind;
+    ASSERT_TRUE(h.add_item(config("bad"), throwing, "e"));
+    ASSERT_TRUE(h.add_item(config("good"), stub_runtime_data(), "e"));
+    h.items.back()->filter.message = "good: matched";
+
+    h.process_items(0);
+    const std::map<std::string, long long> counts = h.get_counts();
+    EXPECT_EQ(1, counts.at("bad.errors")) << kind;
+    EXPECT_EQ(0, counts.at("bad.fired")) << kind;
+    EXPECT_EQ(0, counts.at("good.errors")) << kind;
+    EXPECT_EQ(1, counts.at("good.fired")) << kind;
+    // The filter after the failing one still ran and reported.
+    ASSERT_EQ(1u, stub().submissions().size()) << kind;
+    EXPECT_EQ("good", sent(0).command()) << kind;
+    EXPECT_TRUE(stub().has_logged("Realtime filter 'bad' failed")) << kind;
+  }
+}
+
+TEST_F(RealtimeFilterHelperItems, AnExceptionOutsideAnyFilterIsChargedToAllOfThem) {
+  // has_changed() runs before a filter is picked, so its failure belongs to
+  // the cycle: every filter that is running gets it, a broken one does not.
+  for (const char kind : {'s', 'n', 'x'}) {
+    SetUp();
+    helper_type h(nscapi::plugin_singleton->get_core(), 7);
+    ASSERT_TRUE(h.add_item(config("first"), stub_runtime_data(), "e"));
+    stub_runtime_data throwing;
+    throwing.throw_on_changed = kind;
+    ASSERT_TRUE(h.add_item(config("second"), throwing, "e"));
+    ASSERT_TRUE(h.add_item(config("third"), stub_runtime_data(), "e"));
+    stub_filter_type::fail_syntax = true;
+    ASSERT_FALSE(h.add_item(config("broken"), stub_runtime_data(), "e"));
+
+    h.process_items(0);
+    const std::map<std::string, long long> counts = h.get_counts();
+    EXPECT_EQ(1, counts.at("first.errors")) << kind;
+    EXPECT_EQ(1, counts.at("second.errors")) << kind;
+    EXPECT_EQ(1, counts.at("third.errors")) << kind;
+    EXPECT_EQ(1, counts.at("broken.errors")) << kind;
+    // The cycle stopped where it threw.
+    EXPECT_EQ(1, counts.at("first.fired")) << kind;
+    EXPECT_EQ(0, counts.at("third.fired")) << kind;
+    EXPECT_TRUE(stub().has_logged("Realtime processing faillure")) << kind;
+  }
+}
+
+// ----- maximum age -------------------------------------------------------------
+
+TEST_F(RealtimeFilterHelperItems, AFilterNotHeardFromForItsMaximumAgeReportsItsTimeoutMessage) {
+  const auto object = config("heartbeat");
+  object->filter.max_age = boost::posix_time::seconds(60);
+  object->filter.command = "heartbeat_cmd";
+  object->filter.target_id = "central";
+  const auto item = add(object);
+  const auto ageless = add(config("ageless"));
+  const boost::posix_time::ptime start = make_time(12, 0, 0);
+  item->touch(start, false);
+  ageless->touch(start, false);
+
+  helper.do_process_no_items(start + boost::posix_time::seconds(59));
+  EXPECT_TRUE(stub().submissions().empty());
+
+  helper.do_process_no_items(start + boost::posix_time::seconds(60));
+  ASSERT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ("NSCA", stub().submissions().front().channel());
+  EXPECT_EQ("central", stub().submissions().front().header().recipient_id());
+  EXPECT_EQ("heartbeat_cmd", sent(0).command());
+  EXPECT_EQ(PB::Common::ResultCode::OK, sent(0).result());
+  EXPECT_EQ("heartbeat is quiet", sent(0).lines(0).message());
+
+  // Reporting restarts the clock: the next one is a full period later.
+  helper.do_process_no_items(start + boost::posix_time::seconds(119));
+  EXPECT_EQ(1u, stub().submissions().size());
+  helper.do_process_no_items(start + boost::posix_time::seconds(120));
+  EXPECT_EQ(2u, stub().submissions().size());
+  EXPECT_EQ(0, item->error_count.load());
+  EXPECT_EQ(0, item->match_count.load());
+}
+
+TEST_F(RealtimeFilterHelperItems, ATimeoutThatCannotBeDeliveredIsCounted) {
+  const auto object = config("heartbeat");
+  object->filter.max_age = boost::posix_time::seconds(60);
+  const auto item = add(object);
+  item->touch(make_time(12, 0, 0), false);
+  stub().fail_submissions();
+
+  helper.do_process_no_items(make_time(12, 1, 0));
+  EXPECT_EQ(1, item->error_count.load());
+  EXPECT_TRUE(out.contains("Failed to submit result: ")) << out.str();
+  // Still re-armed, so a destination that stays away is not hammered.
+  helper.do_process_no_items(make_time(12, 1, 30));
+  EXPECT_EQ(1, item->error_count.load());
+}
+
+TEST_F(RealtimeFilterHelperItems, ProcessNoItemsReportsWhatIsOverdueNow) {
+  const auto object = config("heartbeat");
+  object->filter.max_age = boost::posix_time::seconds(60);
+  const auto item = add(object);
+  item->touch(boost::posix_time::second_clock::local_time() - boost::posix_time::hours(1), false);
+  helper.process_no_items();
+  ASSERT_EQ(1u, stub().submissions().size());
+  EXPECT_EQ("heartbeat is quiet", sent(0).lines(0).message());
+  // process_items() ends with the same sweep.
+  item->touch(boost::posix_time::second_clock::local_time() - boost::posix_time::hours(1), false);
+  item->data.next_result = modern_filter::match_result(false, false);
+  helper.process_items(0);
+  EXPECT_EQ(2u, stub().submissions().size());
+}
+
+TEST_F(RealtimeFilterHelperItems, TouchAllRestartsEveryFiltersClock) {
+  const auto object = config("heartbeat");
+  object->filter.max_age = boost::posix_time::seconds(60);
+  const auto item = add(object);
+  item->touch(boost::posix_time::second_clock::local_time() - boost::posix_time::hours(1), false);
+  helper.touch_all();
+  helper.process_no_items();
+  EXPECT_TRUE(stub().submissions().empty());
+}
+
+// ----- how long the real-time thread may sleep -----------------------------------
+
+TEST_F(RealtimeFilterHelperItems, WithoutAMaximumAgeThereIsNothingToWakeUpFor) {
+  add(config("ageless"));
+  EXPECT_FALSE(helper.find_minimum_timeout());
+  helper_type empty(nscapi::plugin_singleton->get_core(), 7);
+  EXPECT_FALSE(empty.find_minimum_timeout());
+}
+
+TEST_F(RealtimeFilterHelperItems, TheNextWakeUpIsTheEarliestMaximumAge) {
+  const auto slow_config = config("slow");
+  slow_config->filter.max_age = boost::posix_time::seconds(600);
+  const auto fast_config = config("fast");
+  fast_config->filter.max_age = boost::posix_time::seconds(120);
+  add(slow_config);
+  add(fast_config);
+  add(config("ageless"));
+  helper.touch_all();
+
+  const helper_type::op_duration wait = helper.find_minimum_timeout();
+  ASSERT_TRUE(wait);
+  // touch_all() and find_minimum_timeout() each read the clock.
+  EXPECT_LE(wait.value().total_seconds(), 120);
+  EXPECT_GE(wait.value().total_seconds(), 115);
+}
+
+TEST_F(RealtimeFilterHelperItems, AnOverdueFilterIsAssumedStaleAndTheWaitStartsOver) {
+  const auto object = config("heartbeat");
+  object->filter.max_age = boost::posix_time::seconds(120);
+  const auto item = add(object);
+  item->touch(boost::posix_time::second_clock::local_time() - boost::posix_time::hours(1), false);
+
+  const helper_type::op_duration wait = helper.find_minimum_timeout();
+  ASSERT_TRUE(wait);
+  EXPECT_LE(wait.value().total_seconds(), 120);
+  EXPECT_GE(wait.value().total_seconds(), 115);
+  EXPECT_TRUE(out.contains("Invalid duration for eventlog check, assuming all values stale")) << out.str();
+  EXPECT_FALSE(out.contains("Something is fishy")) << out.str();
+}
+
+TEST_F(RealtimeFilterHelperItems, AMaximumAgeThatCanNeverBeMetFallsBackToThirtySeconds) {
+  // A zero period is overdue the moment it is touched; without the fallback
+  // the real-time thread would spin.
+  const auto object = config("heartbeat");
+  object->filter.max_age = boost::posix_time::seconds(0);
+  add(object);
+  helper.touch_all();
+
+  const helper_type::op_duration wait = helper.find_minimum_timeout();
+  ASSERT_TRUE(wait);
+  EXPECT_EQ(30, wait.value().total_seconds());
+  EXPECT_TRUE(out.contains("Something is fishy with your periods, returning 30 seconds...")) << out.str();
 }
