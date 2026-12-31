@@ -367,6 +367,75 @@ int nsclient_core::settings_client::sort() {
   return 1;
 }
 
+int nsclient_core::settings_client::apply_pending(const bool force, const bool dry_run) {
+  try {
+    const std::string target = get_core()->get()->get_store_file();
+    if (target.empty()) {
+      std::cerr << "The active settings store (" << get_core()->get()->get_context() << ") is not a file, so there is nothing to install a staged configuration as."
+                << std::endl;
+      return 1;
+    }
+    const std::string staged = get_core()->expand_path(settings::pending::default_location());
+    boost::system::error_code ec;
+    if (!boost::filesystem::exists(settings::pending::fs_path(staged), ec)) {
+      std::cout << "Nothing is staged: " << staged << " does not exist." << std::endl;
+      return 0;
+    }
+    const settings::pending::apply_result result = settings::pending::apply(staged, target, force, dry_run);
+    // Names only. The values are what the file's permissions keep to root and
+    // the service account, and a terminal is neither.
+    for (const settings::pending::key_change &change : result.changes) {
+      const char *sign = change.what == settings::pending::key_change::kind::added ? "+" : change.what == settings::pending::key_change::kind::removed ? "-" : "~";
+      std::cout << "  " << sign << " [" << change.path << "] " << change.key << std::endl;
+    }
+    if (!result.ok) {
+      std::cerr << result.error << std::endl;
+      return 1;
+    }
+    if (result.changes.empty()) std::cout << "The staged configuration changes no key." << std::endl;
+    if (dry_run) {
+      std::cout << "Nothing was changed (--dry-run). " << staged << " would replace " << target << "." << std::endl;
+      return 0;
+    }
+    std::cout << "Installed " << staged << " as " << target << "." << std::endl;
+    std::cout << "Restart the service for it to take effect";
+#if defined(__linux__)
+    std::cout << ": systemctl restart nsclient";
+#endif
+    std::cout << std::endl;
+    return 0;
+  } catch (const std::exception &e) {
+    error_msg(__FILE__, __LINE__, "Failed to apply the staged configuration: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    error_msg(__FILE__, __LINE__, "FATAL ERROR IN SETTINGS SUBSYSTEM");
+  }
+  return 1;
+}
+
+int nsclient_core::settings_client::discard_pending() {
+  try {
+    const std::string staged = get_core()->expand_path(settings::pending::default_location());
+    boost::system::error_code ec;
+    // symlink_status: a link is removed as the link it is, not followed.
+    if (!boost::filesystem::exists(boost::filesystem::symlink_status(settings::pending::fs_path(staged), ec))) {
+      std::cout << "Nothing is staged: " << staged << " does not exist." << std::endl;
+      return 0;
+    }
+    boost::filesystem::remove(settings::pending::fs_path(staged), ec);
+    if (ec) {
+      std::cerr << "Cannot remove " << staged << ": " << utf8::utf8_from_native(ec.message()) << std::endl;
+      return 1;
+    }
+    std::cout << "Removed " << staged << ". A running agent still holds the changes it staged, unsaved, until it is restarted." << std::endl;
+    return 0;
+  } catch (const std::exception &e) {
+    error_msg(__FILE__, __LINE__, "Failed to discard the staged configuration: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    error_msg(__FILE__, __LINE__, "FATAL ERROR IN SETTINGS SUBSYSTEM");
+  }
+  return 1;
+}
+
 int nsclient_core::settings_client::service_writable(const std::string &mode) {
   if (mode != "on" && mode != "off") {
     std::cerr << "Use --service-writable on or --service-writable off." << std::endl;
@@ -400,8 +469,8 @@ int nsclient_core::settings_client::service_writable(const std::string &mode) {
         std::cerr << "Cannot remove " << marker << ": " << settings::pending::errno_text(errno) << std::endl;
         return 1;
       }
-      std::cout << file << " can no longer be written by the service account, so changes made in the web UI or over the REST API can no longer "
-                   "be saved."
+      std::cout << file << " can no longer be written by the service account. Saving from the web UI now stages the configuration for 'nscp settings "
+                   "--apply-pending' instead."
                 << std::endl;
       return 0;
     }

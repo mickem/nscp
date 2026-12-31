@@ -12,7 +12,7 @@
 // error, it is asked again; only running out of time is reported.
 import { useCallback } from "react";
 import { useAppDispatch } from "../store/store.ts";
-import { nsclientApi, SettingsStatus, useSettingsCommandMutation } from "./api.ts";
+import { nsclientApi, SettingsReadOnly, SettingsStatus, useSettingsCommandMutation } from "./api.ts";
 
 export interface ReloadResult {
   // The agent said it finished the reload. False when it never did within
@@ -157,8 +157,21 @@ export function apiErrorText(e: unknown): string {
     if (typeof data === "string" && data) return data;
     const inner = (data as { error?: unknown } | null | undefined)?.error;
     if (typeof inner === "string" && inner) return inner;
+    const message = (data as { message?: unknown } | null | undefined)?.message;
+    if (typeof message === "string" && message) return message;
     const error = (e as { error?: unknown }).error;
     if (typeof error === "string" && error) return error;
   }
   return JSON.stringify(e);
+}
+
+// The answer to a `save` the agent refused because it may not write its
+// configuration file, or null for any other failure.
+export function readOnlyRefusal(e: unknown): SettingsReadOnly | null {
+  if (!e || typeof e !== "object") return null;
+  const data = (e as { data?: unknown }).data;
+  if (data && typeof data === "object" && (data as { status?: unknown }).status === "read-only") {
+    return data as SettingsReadOnly;
+  }
+  return null;
 }

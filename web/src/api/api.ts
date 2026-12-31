@@ -318,6 +318,21 @@ export interface SettingsStatus {
   // which is to be read as writable.
   writable?: boolean;
   read_only?: { file: string; reason: string; enable_command: string };
+  // A configuration an earlier save staged, waiting for an administrator.
+  pending?: { file: string; apply_command: string };
+}
+
+// What `save` answers (409) on an agent that may not write its
+// configuration: nothing was saved, and - with `pending_file` - the
+// configuration was staged there for an administrator to install.
+export interface SettingsReadOnly {
+  status: "read-only";
+  message: string;
+  file: string;
+  reason: string;
+  pending_file?: string;
+  apply_command?: string;
+  enable_command: string;
 }
 
 export interface Settings {

@@ -12,6 +12,8 @@
 #include <cerrno>
 #include <cwctype>
 #include <error/error.hpp>
+#include <fstream>
+#include <sstream>
 #include <file_helpers.hpp>
 #include <settings/pending_config.hpp>
 #include <settings/settings_core.hpp>
@@ -35,6 +37,21 @@ class INISettings : public settings_interface_impl {
   bool is_loaded_;
   std::string filename_;
   bool use_credentials_;
+  // save_pending_to() has staged this process's changes at least once.
+  bool staged_here_ = false;
+  std::string staged_file_;
+
+  // What this process staged is overtaken: its changes were saved after all,
+  // or thrown away. Only what this process staged - a file from another one
+  // may hold changes nobody here knows of, and is its administrator's to
+  // install or discard.
+  void drop_own_staged_file() {
+    if (!staged_here_) return;
+    boost::system::error_code ec;
+    boost::filesystem::remove(pending::fs_path(staged_file_), ec);
+    staged_here_ = false;
+    staged_file_.clear();
+  }
 
  public:
   INISettings(settings_core *core, std::string alias, std::string context)
@@ -241,6 +258,16 @@ class INISettings : public settings_interface_impl {
 
     const SI_Error rc = ini.SaveFile(get_file_name().string().c_str());
     if (rc < 0) throw_SI_error(rc, "Failed to save file");
+    drop_own_staged_file();
+  }
+
+  //////////////////////////////////////////////////////////////////////////
+  /// Throw the unsaved changes away - and with them the configuration this
+  /// process staged from them, which nobody should install any more.
+  void load() override {
+    settings_interface_impl::load();
+    MUTEX_GUARD();
+    drop_own_staged_file();
   }
 
   //////////////////////////////////////////////////////////////////////////
@@ -265,6 +292,83 @@ class INISettings : public settings_interface_impl {
     status.file = file.string();
     status.reason = probe.reason;
     return status;
+  }
+
+  //////////////////////////////////////////////////////////////////////////
+  /// Write the file save() would have written to `target`, private to this
+  /// account, and change nothing else.
+  ///
+  /// The pending changes are applied to the parsed file for long enough to
+  /// render it and the file as it is on disk is then parsed back in, so the
+  /// store still reports them as unsaved - which they are.
+  bool save_pending_to(const std::string &target) override {
+    MUTEX_GUARD();
+    load_data();
+    std::string on_disk;
+    if (ini.Save(on_disk) < 0) throw settings_exception(__FILE__, __LINE__, "Failed to render the settings");
+    // The file as it is on disk now; what the staged file says it was built on.
+    std::string current;
+    // Onto the file as it is now, not as it was when the agent read it: the
+    // staged file replaces the whole configuration, and built on the old
+    // image it would quietly take back whatever was changed by hand since
+    // the agent started. A file that cannot be read any more leaves the
+    // image, which is the next best thing.
+    //
+    // And onto what is already staged, when that was built on this file:
+    // a configuration staged before the agent was restarted holds changes
+    // this process never heard of, and replacing it would lose them without
+    // a word. One the file has overtaken is stale - installing it is refused
+    // - so that one is replaced.
+    {
+      const boost::filesystem::path file = get_file_name();
+      boost::system::error_code ec;
+      if (boost::filesystem::is_regular_file(file, ec)) {
+        std::ifstream in(file.c_str(), std::ios::binary);
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        if (in) current = buffer.str();
+        // What this process staged itself is in its own pending changes -
+        // and building on it would keep a change that was since taken back.
+        std::string earlier, earlier_built_on;
+        bool build_on_staged = false;
+        if (!staged_here_ && pending::read_staged_file(target, earlier).empty()) {
+          earlier = pending::without_built_on(earlier, earlier_built_on);
+          if (!earlier_built_on.empty()) {
+            build_on_staged = earlier_built_on == pending::fingerprint(current);
+          } else {
+            // Staged before the file said what it was built on.
+            const std::time_t file_time = boost::filesystem::last_write_time(file, ec);
+            const std::time_t staged_time = ec ? 0 : boost::filesystem::last_write_time(pending::fs_path(target), ec);
+            build_on_staged = !ec && staged_time >= file_time;
+          }
+        }
+        ini.Reset();
+        ini.SetUnicode();
+        if (ini.LoadData(build_on_staged ? earlier : current) < 0) {
+          ini.Reset();
+          ini.SetUnicode();
+          if (ini.LoadData(on_disk) < 0) throw settings_exception(__FILE__, __LINE__, "Failed to render the settings");
+        }
+      }
+    }
+    flush_pending_unsafe();
+    std::string staged;
+    const SI_Error rc = ini.Save(staged, true);
+    ini.Reset();
+    ini.SetUnicode();
+    if (ini.LoadData(on_disk) < 0) {
+      // Not expected - it is what this parser wrote a moment ago - but the
+      // file itself is still the truth, so read that.
+      ini.Reset();
+      is_loaded_ = false;
+      load_data();
+    }
+    if (rc < 0) throw settings_exception(__FILE__, __LINE__, "Failed to render the settings");
+    const std::string error = pending::write_private_file(target, pending::with_built_on(staged, pending::fingerprint(current)));
+    if (!error.empty()) throw settings_exception(__FILE__, __LINE__, "Failed to write " + target + ": " + error);
+    staged_here_ = true;
+    staged_file_ = target;
+    return true;
   }
 
   //////////////////////////////////////////////////////////////////////////

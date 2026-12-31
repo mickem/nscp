@@ -129,6 +129,7 @@ export default function SaveBar({
         {problem && <NscpAlert severity="warning" text={problem} />}
         {pageError && <NscpAlert severity="error" text={pageError} />}
         {error && <NscpAlert severity="error" text={error} />}
+        {agent.staged && <NscpAlert severity="info" text={agent.staged} />}
         {agent.error && (
           <NscpAlert
             severity="error"

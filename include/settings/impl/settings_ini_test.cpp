@@ -972,3 +972,239 @@ TEST(settings_ini, a_read_only_file_reports_that_it_cannot_be_saved) {
   EXPECT_NE(std::string::npos, status.reason.find("errno=13")) << status.reason;
 }
 #endif
+
+TEST(settings_ini, staging_writes_the_file_a_save_would_have_and_changes_nothing_else) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  const std::string original = "[/foo]\nbar=baz\ngone=soon\n";
+  write_file(file, original);
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  s.set_string("/foo", "bar", "changed");
+  s.set_string("/new", "key", "value");
+  s.remove_key("/foo", "gone");
+
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+
+  // The staged file is the configuration with the changes in it...
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("changed", would_be.get_string("/foo", "bar").value());
+  EXPECT_EQ("value", would_be.get_string("/new", "key").value());
+  EXPECT_FALSE(would_be.get_string("/foo", "gone").is_initialized());
+  // ...the store on disk is as it was...
+  EXPECT_EQ(original, settings_test::read_file(file));
+  // ...and the store still knows the changes are not saved: the old value is
+  // what it reads from disk, and the edits are still pending.
+  EXPECT_EQ("baz", s.get_real_string({"/foo", "bar"}).value());
+  std::size_t pending_keys = 0;
+  for (const settings::settings_interface::change_entry &change : s.get_changes()) {
+    if (!change.key.empty()) ++pending_keys;
+  }
+  EXPECT_EQ(3u, pending_keys);
+  EXPECT_EQ("changed", s.get_string("/foo", "bar").value());
+
+  // A save that does work afterwards writes them.
+  s.save(false);
+  EXPECT_NE(std::string::npos, settings_test::read_file(file).find("changed"));
+  EXPECT_TRUE(s.get_changes().empty());
+}
+
+#ifndef WIN32
+TEST(settings_ini, the_staged_file_is_private_and_never_written_through_a_link) {
+  // It holds the credentials nsclient.ini does, and its name is one the
+  // service account - or whoever runs code as it - could have pointed
+  // elsewhere beforehand.
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  auto victim = dir.file("victim");
+  write_file(file, "[/foo]\nbar=baz\n");
+  write_file(victim, "untouched");
+  ASSERT_EQ(0, ::symlink(victim.string().c_str(), staged.string().c_str()));
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  s.set_string("/foo", "bar", "secret");
+
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+
+  EXPECT_EQ("untouched", settings_test::read_file(victim));
+  struct stat info {};
+  ASSERT_EQ(0, ::lstat(staged.string().c_str(), &info));
+  EXPECT_TRUE(S_ISREG(info.st_mode));
+  EXPECT_EQ(static_cast<mode_t>(0600), info.st_mode & 0777);
+}
+#endif
+
+// The staged file replaces the whole configuration, so it has to be built on
+// the file as it is now: built on what the agent read at start, installing
+// it would take back an edit made by hand in between.
+TEST(settings_ini, staging_keeps_an_edit_made_to_the_file_after_it_was_loaded) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\nhand=old\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  s.set_string("/foo", "bar", "changed");
+  write_file(file, "[/foo]\nbar=baz\nhand=edited\n[/added]\nby=hand\n");
+
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("changed", would_be.get_string("/foo", "bar").value());
+  EXPECT_EQ("edited", would_be.get_string("/foo", "hand").value());
+  EXPECT_EQ("hand", would_be.get_string("/added", "by").value());
+  // The running agent still reads what it read at start.
+  EXPECT_EQ("old", s.get_real_string({"/foo", "hand"}).value());
+}
+
+// Staged, agent restarted, staged again: the first change is in no process's
+// memory any more, only in the staged file.
+TEST(settings_ini, staging_builds_on_what_an_earlier_process_staged) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  {
+    settings::INISettings first(&core, "first", ini_context(file));
+    first.set_string("/foo", "first", "one");
+    ASSERT_TRUE(first.save_pending_to(staged.string()));
+  }
+  settings::INISettings second(&core, "second", ini_context(file));
+  second.set_string("/foo", "second", "two");
+  ASSERT_TRUE(second.save_pending_to(staged.string()));
+
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("one", would_be.get_string("/foo", "first").value());
+  EXPECT_EQ("two", would_be.get_string("/foo", "second").value());
+}
+
+// A change staged and then taken back in the same process is not staged the
+// second time: its own pending changes are the whole story.
+TEST(settings_ini, staging_again_in_the_same_process_drops_a_change_that_was_taken_back) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  s.set_string("/foo", "bar", "changed");
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+  s.set_string("/foo", "bar", "baz");
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("baz", would_be.get_string("/foo", "bar").value());
+}
+
+// A staged file the configuration has overtaken is stale - installing it is
+// refused - so it is replaced, not built on.
+TEST(settings_ini, staging_replaces_a_staged_file_older_than_the_configuration) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(staged, "[/foo]\nstale=yes\n");
+  write_file(file, "[/foo]\nbar=baz\n");
+  boost::filesystem::last_write_time(staged, std::time(nullptr) - 3600);
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  s.set_string("/foo", "bar", "changed");
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("changed", would_be.get_string("/foo", "bar").value());
+  EXPECT_FALSE(would_be.get_string("/foo", "stale").is_initialized());
+  EXPECT_FALSE(boost::filesystem::exists(dir.file("a.ini.pending.partial")));
+}
+
+// A change to a key an include defines is kept in the include, so it is in
+// no staged file: the include is saved where it is.
+TEST(settings_ini, the_includes_with_changes_are_saved_on_their_own) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto include = dir.file("child.ini");
+  write_file(include, "[/child]\nkey=old\n");
+  write_file(file, "[/includes]\nchild=" + ini_context(include) + "\n[/foo]\nbar=baz\n");
+  ini_child_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  ASSERT_EQ("old", s.get_string("/child", "key").value());
+  s.set_string("/child", "key", "new");
+  s.set_string("/foo", "bar", "changed");
+
+  EXPECT_TRUE(s.save_changed_includes().empty());
+
+  EXPECT_NE(std::string::npos, settings_test::read_file(include).find("new"));
+  // This store's own change is not part of it.
+  EXPECT_EQ(std::string::npos, settings_test::read_file(file).find("changed"));
+}
+
+// What tells a staged file that is still current from a stale one is what
+// the file says it was built on, not the clock: a replacement that keeps an
+// older modification time is a change all the same.
+TEST(settings_ini, staging_does_not_build_on_a_staged_file_built_on_another_configuration) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  {
+    settings::INISettings first(&core, "first", ini_context(file));
+    first.set_string("/foo", "first", "one");
+    ASSERT_TRUE(first.save_pending_to(staged.string()));
+  }
+  // Replaced, with a time that says it is older than the staged file.
+  write_file(file, "[/foo]\nbar=replaced\n");
+  boost::filesystem::last_write_time(file, std::time(nullptr) - 3600);
+
+  settings::INISettings second(&core, "second", ini_context(file));
+  second.set_string("/foo", "second", "two");
+  ASSERT_TRUE(second.save_pending_to(staged.string()));
+
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("replaced", would_be.get_string("/foo", "bar").value());
+  EXPECT_EQ("two", would_be.get_string("/foo", "second").value());
+  EXPECT_FALSE(would_be.get_string("/foo", "first").is_initialized());
+}
+
+// Throwing the unsaved changes away throws away what was staged from them,
+// and so does saving them after all. A file another process staged is left.
+TEST(settings_ini, load_and_save_remove_what_this_process_staged_and_nothing_else) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+
+  s.set_string("/foo", "bar", "changed");
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+  s.load();
+  EXPECT_FALSE(boost::filesystem::exists(staged));
+
+  s.set_string("/foo", "bar", "changed");
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+  s.save(false);
+  EXPECT_FALSE(boost::filesystem::exists(staged));
+
+  write_file(staged, "[/foo]\nfrom=elsewhere\n");
+  s.set_string("/foo", "bar", "again");
+  s.save(false);
+  EXPECT_TRUE(boost::filesystem::exists(staged)) << "not this process's to remove";
+}
+
+TEST(settings_ini, only_this_stores_own_changes_count_as_its_own) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto include = dir.file("child.ini");
+  write_file(include, "[/child]\nkey=old\n");
+  write_file(file, "[/includes]\nchild=" + ini_context(include) + "\n[/foo]\nbar=baz\n");
+  ini_child_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  EXPECT_FALSE(s.has_own_changes());
+  s.set_string("/child", "key", "new");
+  EXPECT_FALSE(s.has_own_changes()) << "that one is the include's";
+  s.set_string("/foo", "bar", "changed");
+  EXPECT_TRUE(s.has_own_changes());
+}
