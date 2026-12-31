@@ -321,6 +321,21 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(new Set(perfKeys).size).toBe(perfKeys.length);
   });
 
+  it("check_disk_io has the counters since boot beside the rates", async () => {
+    // `_Total` is there on a machine without a disk of its own too.
+    const args = {
+      filter: "name = '_Total'",
+      warning: "none",
+      critical: "read_bytes_total < 0 or writes_total < 0",
+      "top-syntax": "${list}",
+      "detail-syntax":
+        "${read_bytes_total}/${write_bytes_total}/${reads_total}/${writes_total}/${read_time_total}/${write_time_total}/${busy_time_total}",
+    };
+    const q = await pollQuery(key, "check_disk_io", args, (r) => r.result === OK);
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/^\d+(\/\d+){5}\/unknown$/);
+  });
+
   it("check_disk_io formats byte rates through format_bytes", async () => {
     // The filter language has no arithmetic, so without these functions a
     // template can only print the raw byte count.

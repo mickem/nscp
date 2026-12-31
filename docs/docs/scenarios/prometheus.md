@@ -229,7 +229,9 @@ Available on **both platforms** from `CheckSystem`:
 | `system_process_history_*` | `times_seen` / `currently_running`, labelled by `exe` (opt-in, below)            |
 
 Add `CheckDisk` (either platform) and you also get `disk_io_*` (throughput,
-IOPS, queue length, busy time) labelled by `disk`, and `disk_free_*`
+IOPS, queue length, busy time, and the counters `disk_io_read_bytes_total`,
+`disk_io_reads_total`, `disk_io_read_time_milliseconds_total` and their write
+counterparts) labelled by `disk`, and `disk_free_*`
 (total/free/used and percentages) labelled by `drive`.
 
 `CheckProxmox` (experimental) adds `proxmox_*` for a Proxmox VE cluster: quorum

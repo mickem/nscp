@@ -3,7 +3,7 @@ physical block device (Linux, macOS), plus a `_Total` row aggregating all disks.
 data comes from a background collector that samples every 10 seconds (the
 `collection interval` setting), so each check reads the most recent interval.
 
-The keywords fall into two groups:
+The keywords fall into three groups:
 
 * **Load** — `reads_per_sec`, `writes_per_sec`, `iops`, `read_bytes_per_sec`,
   `write_bytes_per_sec`, `total_bytes_per_sec`, `split_io_per_sec`: how much
@@ -13,6 +13,26 @@ The keywords fall into two groups:
 * **Saturation** — `percent_disk_time`, `percent_idle_time`, `queue_length`,
   and the latency keywords (`read_latency`, `write_latency`, `total_latency`,
   in milliseconds): whether the storage is keeping up.
+* **Counters since boot** — `read_bytes_total`, `write_bytes_total`,
+  `reads_total`, `writes_total`, and in milliseconds `read_time_total`,
+  `write_time_total` and on Linux `busy_time_total`: what the rates are taken
+  from, for a graph or a report of how much a disk has written.
+
+#### Counters since boot
+
+The counters only grow, so a threshold on one stays exceeded until the machine
+is restarted. On `_Total` they are added up over the disks there are, so that
+sum falls when a disk is removed.
+
+A counter that is not known is `unknown`, and no threshold matches it:
+`busy_time_total` outside Linux and on `_Total`, and all of them on Windows
+when the raw performance counters cannot be read.
+
+The Linux kernel keeps the three times as 32-bit milliseconds, so they start
+over after some 49 days of accrued time. The bytes and operations do not.
+
+Windows counts operations in 32 bits. The agent goes on counting when that starts
+over, but cannot know how often it did so before the agent was started.
 
 #### Latency keywords
 

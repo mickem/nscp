@@ -2837,6 +2837,11 @@ unix:
         warning: percent_disk_time > 80
       fields:
       - generic: false
+        long_description: Milliseconds the disk had anything outstanding since boot (Linux; unknown elsewhere
+          and on _Total)
+        name: busy_time_total
+        short_description: ''
+      - generic: false
         long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
           Useful in thresholds.
 
@@ -2887,12 +2892,24 @@ unix:
         name: read_bytes_per_sec
         short_description: ''
       - generic: false
+        long_description: Bytes read since boot
+        name: read_bytes_total
+        short_description: ''
+      - generic: false
         long_description: Average read latency in milliseconds (over the collection interval)
         name: read_latency
         short_description: ''
       - generic: false
+        long_description: Milliseconds spent on reads since boot, added up over reads served side by side
+        name: read_time_total
+        short_description: ''
+      - generic: false
         long_description: Read IOPS
         name: reads_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Read operations since boot
+        name: reads_total
         short_description: ''
       - generic: false
         long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
@@ -2919,12 +2936,25 @@ unix:
         name: write_bytes_per_sec
         short_description: ''
       - generic: false
+        long_description: Bytes written since boot
+        name: write_bytes_total
+        short_description: ''
+      - generic: false
         long_description: Average write latency in milliseconds (over the collection interval)
         name: write_latency
         short_description: ''
       - generic: false
+        long_description: Milliseconds spent on writes since boot, added up over writes served side by
+          side
+        name: write_time_total
+        short_description: ''
+      - generic: false
         long_description: Write IOPS
         name: writes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Write operations since boot
+        name: writes_total
         short_description: ''
       info:
         description: Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
@@ -3457,6 +3487,11 @@ windows:
         warning: percent_disk_time > 80
       fields:
       - generic: false
+        long_description: Milliseconds the disk had anything outstanding since boot (Linux; unknown elsewhere
+          and on _Total)
+        name: busy_time_total
+        short_description: ''
+      - generic: false
         long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
           Useful in thresholds.
 
@@ -3507,12 +3542,24 @@ windows:
         name: read_bytes_per_sec
         short_description: ''
       - generic: false
+        long_description: Bytes read since boot
+        name: read_bytes_total
+        short_description: ''
+      - generic: false
         long_description: Average read latency in milliseconds (over the collection interval)
         name: read_latency
         short_description: ''
       - generic: false
+        long_description: Milliseconds spent on reads since boot, added up over reads served side by side
+        name: read_time_total
+        short_description: ''
+      - generic: false
         long_description: Read IOPS
         name: reads_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Read operations since boot
+        name: reads_total
         short_description: ''
       - generic: false
         long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
@@ -3539,12 +3586,25 @@ windows:
         name: write_bytes_per_sec
         short_description: ''
       - generic: false
+        long_description: Bytes written since boot
+        name: write_bytes_total
+        short_description: ''
+      - generic: false
         long_description: Average write latency in milliseconds (over the collection interval)
         name: write_latency
         short_description: ''
       - generic: false
+        long_description: Milliseconds spent on writes since boot, added up over writes served side by
+          side
+        name: write_time_total
+        short_description: ''
+      - generic: false
         long_description: Write IOPS
         name: writes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Write operations since boot
+        name: writes_total
         short_description: ''
       info:
         description: Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
