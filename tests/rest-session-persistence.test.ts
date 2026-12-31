@@ -114,23 +114,27 @@ describe("REST session persistence", () => {
   }
 
   /**
-   * Poll until the server answers a request at all. A settings reload tears
-   * the listener down and brings it back, and a request that lands in
-   * between is refused rather than answered; that is the reload, not the
-   * session.
+   * Wait until the agent has applied reload `generation`. Refused connections
+   * while the listener is down are part of a reload, and so is any answer
+   * before the status says the reload has finished.
    */
-  async function waitForAnswer(probe: () => Promise<number>, timeoutMs: number): Promise<number> {
-    const deadline = Date.now() + timeoutMs;
-    let lastError: unknown;
+  async function waitForReload(generation: number, key: string): Promise<void> {
+    const deadline = Date.now() + 60_000;
+    let last = "no answer";
     while (Date.now() < deadline) {
       try {
-        return await probe();
+        const response = await request(REST_URL)
+          .get("/api/v2/settings/status")
+          .set("Authorization", `Bearer ${key}`)
+          .trustLocalhost(true);
+        last = `${response.status} ${JSON.stringify(response.body.reload)}`;
+        if (response.status === 200 && (response.body.reload?.generation as number) >= generation) return;
       } catch (error) {
-        lastError = error;
-        await new Promise((r) => setTimeout(r, 250));
+        last = String(error);
       }
+      await new Promise((r) => setTimeout(r, 250));
     }
-    throw new Error(`server did not answer within ${timeoutMs} ms: ${String(lastError)}`);
+    throw new Error(`reload ${generation} was not applied within 60 s: ${last}`);
   }
 
   /** Start the agent again on the same work dir and wait for the listener. */
@@ -199,17 +203,20 @@ describe("REST session persistence", () => {
 
   it("keeps keys valid across a settings reload", async () => {
     secondKey = await login("persistent", "persistent-password");
-    await request(REST_URL)
+    const asked = await request(REST_URL)
       .post("/api/v2/settings/command")
       .set("Authorization", `Bearer ${secondKey}`)
       .send({ command: "reload" })
       .trustLocalhost(true)
       .expect(200);
-    // The reload is scheduled, not immediate, and it recreates the listener:
-    // give it a couple of seconds, tolerate the refused connections while the
-    // socket is down, and assert the key is still valid once it is back.
-    await new Promise((r) => setTimeout(r, 2_000));
-    expect(await waitForAnswer(() => statusFor(secondKey), 30_000)).toEqual(200);
+    // The reload is queued, not run, and it recreates the listener. The
+    // answer names the reload to wait for: until the agent reports it as
+    // applied, a 200 can still come from the old listener, and the next
+    // case would then meet the socket while it is down.
+    const generation = asked.body.reload_generation as number;
+    expect(typeof generation).toBe("number");
+    await waitForReload(generation, secondKey);
+    expect(await statusFor(secondKey)).toEqual(200);
     expect(await statusFor(survivingKey)).toEqual(200);
   });
 
