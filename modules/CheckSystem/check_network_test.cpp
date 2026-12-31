@@ -253,6 +253,14 @@ TEST(NetworkInterface, ATotalAddsUpInterfaces) {
   nic.PacketsOutboundErrors = 1;
   nic.PacketsReceivedDiscarded = 4;
   nic.PacketsOutboundDiscarded = 3;
+  nic.totals.bytes_received = 6000000000LL;
+  nic.totals.bytes_sent = 7;
+  nic.totals.packets_received = 8;
+  nic.totals.packets_sent = 9;
+  nic.totals.errors_received = 10;
+  nic.totals.errors_sent = 11;
+  nic.totals.discards_received = 12;
+  nic.totals.discards_sent = 13;
   EXPECT_EQ(0, nic.get_is_total());
 
   total.add(network_check::network_interface());  // an interface that carries nothing
@@ -268,6 +276,14 @@ TEST(NetworkInterface, ATotalAddsUpInterfaces) {
   EXPECT_EQ(2, total.getPacketsOutboundErrors());
   EXPECT_EQ(8, total.getPacketsReceivedDiscarded());
   EXPECT_EQ(6, total.getPacketsOutboundDiscarded());
+  EXPECT_EQ(12000000000LL, total.getReceivedTotal());
+  EXPECT_EQ(14, total.getSentTotal());
+  EXPECT_EQ(16, total.getReceivedPacketsTotal());
+  EXPECT_EQ(18, total.getSentPacketsTotal());
+  EXPECT_EQ(20, total.getRxErrors());
+  EXPECT_EQ(22, total.getTxErrors());
+  EXPECT_EQ(24, total.getRxDropped());
+  EXPECT_EQ(26, total.getTxDropped());
   // A sum has no link speed: usage reads 0, as for any interface whose speed
   // is unknown.
   EXPECT_EQ(0, total.getSpeedBps());
@@ -406,4 +422,110 @@ TEST(NetworkMetrics, AnAdapterStillPublishesItsStringsThenItsRates) {
   EXPECT_EQ("Intel.Speed", section.value(4).key());
   EXPECT_EQ("Intel.BytesReceivedPersec", section.value(5).key());
   EXPECT_EQ("Intel.PacketsOutboundDiscarded", section.value(13).key());
+}
+
+// ============================================================================
+// Counters since boot, and the rates taken from them
+// ============================================================================
+
+namespace {
+network_check::network_counters reading(const long long base) {
+  network_check::network_counters c;
+  c.bytes_received = base * 100;
+  c.bytes_sent = base * 50;
+  c.bytes_total = base * 150;
+  c.packets_received = base * 10;
+  c.packets_sent = base * 5;
+  c.errors_received = base * 4;
+  c.errors_sent = base * 3;
+  c.discards_received = base * 2;
+  c.discards_sent = base;
+  return c;
+}
+}  // namespace
+
+// Everything since boot is not one interval's traffic.
+TEST(NetworkCounters, TheFirstReadingHasTotalsAndNoRates) {
+  network_check::network_interface n;
+  n.update_counters(reading(1000), 1);
+  EXPECT_EQ(0, n.getBytesReceivedPersec());
+  EXPECT_EQ(0, n.getPacketsReceivedDiscarded());
+  EXPECT_EQ(100000, n.getReceivedTotal());
+  EXPECT_EQ(50000, n.getSentTotal());
+  EXPECT_EQ(10000, n.getReceivedPacketsTotal());
+  EXPECT_EQ(5000, n.getSentPacketsTotal());
+  EXPECT_EQ(4000, n.getRxErrors());
+  EXPECT_EQ(3000, n.getTxErrors());
+  EXPECT_EQ(2000, n.getRxDropped());
+  EXPECT_EQ(1000, n.getTxDropped());
+}
+
+TEST(NetworkCounters, RatesAreTheGrowthPerSecond) {
+  network_check::network_interface n;
+  n.update_counters(reading(1000), 1);
+  n.update_counters(reading(1020), 10);
+  EXPECT_EQ(200, n.getBytesReceivedPersec());
+  EXPECT_EQ(100, n.getBytesSentPersec());
+  EXPECT_EQ(300, n.getBytesTotalPersec());
+  EXPECT_EQ(20, n.getPacketsReceivedPersec());
+  EXPECT_EQ(10, n.getPacketsSentPersec());
+  EXPECT_EQ(8, n.getPacketsReceivedErrors());
+  EXPECT_EQ(6, n.getPacketsOutboundErrors());
+  EXPECT_EQ(4, n.getPacketsReceivedDiscarded());
+  EXPECT_EQ(2, n.getPacketsOutboundDiscarded());
+  EXPECT_EQ(102000, n.getReceivedTotal());
+}
+
+// Samples are some twelve seconds apart, and one error is an error.
+TEST(NetworkCounters, ASingleErrorOrDiscardIsNotRoundedAway) {
+  network_check::network_interface n;
+  network_check::network_counters c = reading(1000);
+  n.update_counters(c, 1);
+  ++c.packets_received;
+  ++c.errors_received;
+  ++c.errors_sent;
+  ++c.discards_received;
+  ++c.discards_sent;
+  n.update_counters(c, 12);
+  EXPECT_EQ(0, n.getPacketsReceivedPersec());
+  EXPECT_EQ(1, n.getPacketsReceivedErrors());
+  EXPECT_EQ(1, n.getPacketsOutboundErrors());
+  EXPECT_EQ(1, n.getPacketsReceivedDiscarded());
+  EXPECT_EQ(1, n.getPacketsOutboundDiscarded());
+  n.update_counters(c, 12);
+  EXPECT_EQ(0, n.getPacketsReceivedErrors());
+}
+
+TEST(NetworkCounters, NoTimeOrACounterThatWentBackwardsIsNoTraffic) {
+  network_check::network_interface n;
+  n.update_counters(reading(1000), 1);
+  n.update_counters(reading(1020), 0);
+  EXPECT_EQ(0, n.getBytesReceivedPersec());
+  EXPECT_EQ(102000, n.getReceivedTotal());
+  n.update_counters(reading(3), 10);
+  EXPECT_EQ(0, n.getBytesReceivedPersec());
+  EXPECT_EQ(300, n.getReceivedTotal());
+}
+
+TEST(NetworkCounters, AnAdapterPublishesThemAsCountersAndATotalDoesNot) {
+  network_check::network_interface n = adapter_with("Intel", "interface", true, 100);
+  n.update_counters(reading(1000), 1);
+  PB::Metrics::MetricsBundle section;
+  n.build_metrics(&section);
+  ASSERT_EQ(22, section.value_size());
+  const PB::Metrics::Metric *sent = find_metric(section, "Intel.sent_bytes");
+  ASSERT_NE(nullptr, sent);
+  ASSERT_TRUE(sent->has_counter_value());
+  EXPECT_DOUBLE_EQ(50000, sent->counter_value().value());
+  EXPECT_EQ("bytes", sent->unit());
+  const PB::Metrics::Metric *dropped = find_metric(section, "Intel.rx_dropped");
+  ASSERT_NE(nullptr, dropped);
+  EXPECT_DOUBLE_EQ(2000, dropped->counter_value().value());
+  EXPECT_TRUE(dropped->unit().empty());
+
+  network_check::network_interface total = network_check::make_total();
+  total.add(n);
+  PB::Metrics::MetricsBundle sum;
+  total.build_rate_metrics(&sum);
+  for (const PB::Metrics::Metric &m : sum.value()) EXPECT_FALSE(m.has_counter_value()) << m.key();
 }
