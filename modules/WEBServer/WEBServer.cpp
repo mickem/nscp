@@ -1676,9 +1676,7 @@ void WEBServer::ensure_user(const nscapi::settings_helper::settings_registry &se
   // sessions of this first run would never match the hash every later boot
   // reads from the INI, and the first restart would log admin out.
   session->add_user(user, role, stored);
-  // Registered without a default: a default is shown unmasked to anyone who
-  // may read the key descriptions, and this one would be the hash itself.
-  settings.register_key_password(the_path, "password", "Password for " + reason, "Password name for" + reason, "");
+  settings.register_key_password(the_path, "password", "Password for " + reason, "Password name for" + reason, stored);
   settings.set_static_key(the_path, "password", stored);
   settings.register_key_string(the_path, "role", "Role for " + reason, "Role name for" + reason, role);
   settings.set_static_key(the_path, "role", role);

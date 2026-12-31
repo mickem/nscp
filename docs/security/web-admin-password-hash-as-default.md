@@ -29,8 +29,8 @@ password hashing the default was the password itself. An agent whose
 configuration already holds the `admin` section, which is what
 `nscp web install` writes, did not register the hash.
 
-The key is now registered without a default, and the descriptions leave out the
-default of every key whose value they mask, whatever a module registered.
+The descriptions now leave out the default of every key whose value they mask,
+whatever a module registered.
 
 **What to do:** nothing on an agent where `admin` is the only web user, or
 where every other user's role lacks `settings.get`. If a user who is not an
