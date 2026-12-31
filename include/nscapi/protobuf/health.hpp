@@ -22,6 +22,7 @@
 #include <protobuf/health.pb.h>
 #endif
 
+#include <nscapi/protobuf/command.hpp>
 #include <string>
 
 // System health (PB::Health): the current state of every check the agent sees
@@ -47,6 +48,22 @@ namespace health {
 constexpr const char *const check_name_key = "nscp.check_name";
 constexpr const char *const counted_key = "nscp.check_counted";
 constexpr const char *const nested_key = "nscp.check_nested";
+
+// Say on a serialised submission which check it is the result of, and whether
+// the core has already counted that result. Appended rather than parsed back
+// and rebuilt: two serialised messages after each other read as one, with the
+// header's metadata of both.
+inline void name_submission(std::string &request, const std::string &name, const bool counted) {
+  PB::Commands::SubmitRequestMessage extra;
+  const auto add = [&extra](const char *key, const std::string &value) {
+    PB::Common::KeyValue *kv = extra.mutable_header()->add_metadata();
+    kv->set_key(key);
+    kv->set_value(value);
+  };
+  add(check_name_key, name);
+  if (counted) add(counted_key, "1");
+  request += extra.SerializeAsString();
+}
 
 // A request, serialised, ready for NSAPIHealthQuery.
 inline std::string make_request(const bool include_ok = false) {

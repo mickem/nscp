@@ -395,6 +395,31 @@ TEST_F(CheckHelpersModule, CheckAndForwardDefaultsToNscaAndHonoursTheLegacyTarge
   EXPECT_EQ(core().submissions()[1].channel(), "NRDP");
 }
 
+// One check, one entry in the system health: the wrapped command's result is
+// counted under the alias when it runs, and the submission of that same result
+// says it has been.
+TEST_F(CheckHelpersModule, CheckAndForwardHasItsResultCountedOnceUnderTheAlias) {
+  core().set_query_result("check_cpu", PB::Common::ResultCode::CRITICAL, "CPU on fire");
+  ASSERT_TRUE(load());
+
+  run(&CheckHelpers::check_and_forward, "check_and_forward", {"command=check_cpu", "alias=cpu"});
+  const auto value_of = [](const PB::Common::Header &header, const std::string &key) {
+    for (const PB::Common::KeyValue &m : header.metadata()) {
+      if (m.key() == key) return m.value();
+    }
+    return std::string();
+  };
+  ASSERT_EQ(core().queries().size(), 1u);
+  EXPECT_EQ(value_of(core().queries()[0].header(), nscapi::health::check_name_key), "cpu");
+  ASSERT_EQ(core().submissions().size(), 1u);
+  EXPECT_EQ(value_of(core().submissions()[0].header(), nscapi::health::check_name_key), "cpu");
+  EXPECT_EQ(value_of(core().submissions()[0].header(), nscapi::health::counted_key), "1");
+  // The channel still gets the whole result.
+  ASSERT_EQ(core().submissions()[0].payload_size(), 1);
+  EXPECT_EQ(core().submissions()[0].payload(0).alias(), "cpu");
+  EXPECT_EQ(core().submissions()[0].channel(), "NSCA");
+}
+
 TEST_F(CheckHelpersModule, CheckAndForwardNeedsACommand) {
   ASSERT_TRUE(load());
   EXPECT_NE(message_of(run(&CheckHelpers::check_and_forward, "check_and_forward", {"channel=NSCA"})).find("Missing command"), std::string::npos);

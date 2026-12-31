@@ -240,6 +240,26 @@ describe("REST system health", () => {
       expect(h.checks.filter((c) => c.message.includes("inner")).map((c) => c.name)).toEqual(["check_multi"]);
     });
 
+    it("counts a forwarded check under its alias, whatever source it is sent as", async () => {
+      // The result is counted when the wrapped command runs, so a `source`
+      // that is not this host does not make it look relayed. What
+      // check_and_forward answers itself is whether the forwarding worked.
+      expect(
+        await run(key, "check_and_forward", {
+          command: "check_critical",
+          arguments: "message=forwarded",
+          alias: "fwd",
+          channel: "noop",
+          source: "some-other-host",
+        }),
+      ).toEqual(0);
+      const h = await health(key, true);
+      expect(h.checks.filter((c) => c.message.includes("forwarded")).map((c) => [c.name, c.result])).toEqual([
+        ["fwd", "CRITICAL"],
+      ]);
+      expect(h.checks.filter((c) => c.name === "check_and_forward").map((c) => c.result)).toEqual(["OK"]);
+    });
+
     it("needs a grant of its own", async () => {
       const get = async (token?: string) => {
         const pending = request(REST_URL).get("/api/v2/health").trustLocalhost(true);

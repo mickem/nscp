@@ -397,16 +397,34 @@ TEST_F(CheckStateStore, uncollected_transitions_are_bounded) {
 // Configuration
 // ---------------------------------------------------------------------------
 
-TEST_F(CheckStateStore, disabling_forgets_everything_without_an_event) {
+TEST_F(CheckStateStore, disabling_forgets_everything_and_ends_a_degraded_state) {
   store_.record(result("cpu", status::critical), at(0));
   check_state_store::options o = store_.get_options();
   o.enabled = false;
   store_.configure(o, at(1));
   EXPECT_FALSE(store_.get_summary(at(1)).enabled);
   EXPECT_TRUE(list(true).empty());
-  EXPECT_TRUE(store_.take_transitions().empty());
+  // The change to CRITICAL nobody had collected yet, and the end of it: a
+  // subscriber told "degraded" must not be left there for good.
+  const std::vector<cs::transition> told = store_.take_transitions();
+  ASSERT_EQ(told.size(), 2u);
+  EXPECT_EQ(told[0].to, status::critical);
+  EXPECT_EQ(told[1].from, status::critical);
+  EXPECT_EQ(told[1].to, status::ok);
+  EXPECT_EQ(told[1].reason, "disabled");
+  EXPECT_EQ(cs::decide_event(told[1].from, told[1].to), cs::event::restored);
+  EXPECT_NE(cs::describe(told[1]).find("switched off"), std::string::npos);
   store_.record(result("cpu", status::critical), at(2));
   EXPECT_TRUE(list(true).empty());
+  EXPECT_TRUE(store_.take_transitions().empty());
+}
+
+TEST_F(CheckStateStore, disabling_a_healthy_system_says_nothing) {
+  store_.record(result("cpu", status::ok), at(0));
+  check_state_store::options o = store_.get_options();
+  o.enabled = false;
+  store_.configure(o, at(1));
+  EXPECT_TRUE(store_.take_transitions().empty());
 }
 
 TEST_F(CheckStateStore, a_reload_keeps_the_state) {

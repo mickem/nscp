@@ -196,25 +196,6 @@ Scheduler::forwarded_identity Scheduler::extract_identity(const PB::Commands::Qu
   return id;
 }
 
-namespace {
-// Say which check a submission is about, for the core's system health. With
-// `counted` it has already seen the result, as the answer to our query.
-//
-// Appended rather than parsed back and rebuilt: two serialised messages after
-// each other read as one, with the header's metadata of both.
-void name_submission(std::string &request, const std::string &alias, const bool counted) {
-  PB::Commands::SubmitRequestMessage extra;
-  const auto add = [&extra](const char *key, const std::string &value) {
-    PB::Common::KeyValue *kv = extra.mutable_header()->add_metadata();
-    kv->set_key(key);
-    kv->set_value(value);
-  };
-  add(nscapi::health::check_name_key, alias);
-  if (counted) add(nscapi::health::counted_key, "1");
-  request += extra.SerializeAsString();
-}
-}  // namespace
-
 bool Scheduler::run_schedule(const schedules::target_object &item, const forwarded_identity &id, std::string &error) {
   std::string response;
   nscapi::core_helper ch(get_core(), get_id());
@@ -233,7 +214,7 @@ bool Scheduler::run_schedule(const schedules::target_object &item, const forward
     }
     nscapi::protobuf::functions::create_simple_submit_request(item->channel, item->command, NSCAPI::query_return_codes::returnUNKNOWN, error, "", response);
     // The query produced nothing to count, so this is the check's result.
-    name_submission(response, item->get_alias(), false);
+    nscapi::health::name_submission(response, item->get_alias(), false);
     std::string result;
     get_core()->submit_message(item->channel, response, result);
     return false;
@@ -271,7 +252,7 @@ bool Scheduler::run_schedule(const schedules::target_object &item, const forward
     return false;
   }
   nscapi::protobuf::functions::make_submit_from_query(response, item->channel, item->get_alias(), item->target_id, item->source_id);
-  name_submission(response, item->get_alias(), true);
+  nscapi::health::name_submission(response, item->get_alias(), true);
   std::string result;
   if (!get_core()->submit_message(item->channel, response, result)) {
     error = "Failed to submit: " + item->get_alias();

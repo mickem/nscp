@@ -324,8 +324,9 @@ inline std::vector<observation> from_submission(const PB::Commands::SubmitReques
 struct transition {
   status from = status::ok;
   status to = status::ok;
-  // What changed it: "result" (a check reported), or "removed" (one stopped
-  // reporting, or was pushed out), and which check that was.
+  // What changed it: "result" (a check reported) or "removed" (one stopped
+  // reporting, or was pushed out), and which check that was; or "disabled"
+  // (tracking was switched off while a check was failing).
   std::string reason;
   std::string check;
   std::uint64_t revision = 0;
@@ -352,6 +353,7 @@ inline std::string describe(const transition &t) {
   if (t.to == status::ok) {
     std::string out = "System is restored: no check is failing";
     if (t.reason == "removed" && !t.check.empty()) out += " (" + t.check + " is no longer reporting)";
+    if (t.reason == "disabled") out += " (system health was switched off)";
     return out;
   }
   return "System is degraded: " + std::string(client::notify::status_name(t.to)) + ", " + str::xtos(t.tally.problems()) + " of " + str::xtos(t.tally.total()) +
@@ -445,8 +447,10 @@ class check_state_store {
       if (switched) ++revision_;
       entries_.clear();
       tally_ = check_state::counts();
-      pending_.clear();
-      overall_ = check_state::status::ok;
+      // Whoever was told the system is degraded is told that it is over: with
+      // nothing tracked, nothing will ever report the recovery. What is
+      // already queued stays queued for the same reason.
+      refresh_locked("disabled", std::string(), now);
       overall_since_ = now.point();
       return;
     }

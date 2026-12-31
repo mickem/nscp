@@ -454,7 +454,11 @@ void CheckHelpers::check_and_forward(const PB::Commands::QueryRequestMessage::Re
   // Convert vector to list - simple_query_on_behalf_of doesn't take
   // a vector overload and the conversion is cheap on this slow path.
   std::list<std::string> args_list(arguments.begin(), arguments.end());
-  if (!ch.simple_query_on_behalf_of(id.caller_plugin_id, id.principal, command, args_list, local_response)) {
+  // The core counts the wrapped command's result as the check `alias`, here
+  // rather than when it is submitted, as it does for a schedule: otherwise the
+  // one check would be tracked as this command and as the submission both.
+  // What this command answers itself is whether the forwarding worked.
+  if (!ch.simple_query_on_behalf_of(id.caller_plugin_id, id.principal, command, args_list, {{nscapi::health::check_name_key, alias}}, local_response)) {
     nscapi::protobuf::functions::set_response_bad(*response, "Failed to execute: " + command);
     return;
   }
@@ -484,6 +488,7 @@ void CheckHelpers::check_and_forward(const PB::Commands::QueryRequestMessage::Re
   // with no payloads at all - the check ran, the submission "succeeded" and
   // nothing whatsoever reached the monitoring server.
   nscapi::protobuf::functions::make_submit_from_query(local_response, channel, alias, destination, source);
+  nscapi::health::name_submission(local_response, alias, true);
 
   std::string submit_response;
   if (!get_core()->submit_message(channel, local_response, submit_response)) {

@@ -93,7 +93,7 @@ read at `/api/v2/events` and by any module or
 |-----|-------|
 | `status`, `previous_status` | `OK`, `WARNING`, `CRITICAL` or `UNKNOWN` |
 | `message` | One sentence: `System is degraded: CRITICAL, 1 of 12 checks failing: disk (CRITICAL)` |
-| `reason` | `result` when a check reported, `removed` when a silent one was dropped |
+| `reason` | `result` when a check reported, `removed` when a silent one was dropped, `disabled` when tracking was switched off while a check was failing |
 | `check` | The check that changed the status |
 | `failing` | The failing checks, worst first: `disk (CRITICAL), cpu (WARNING)`. At most 20 are named. |
 | `failing_count`, `total_count` | How many checks are failing, and tracked |
