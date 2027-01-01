@@ -21,7 +21,8 @@ action: conditional
 - **`in` and `not in` work on keywords with decimals**, such as
   `read_latency in (0, 1.5)`, which ended in UNKNOWN.
 - **Bytes, errors and discards per second** stay whole numbers, rounded to the
-  nearest. So are all rates the NCPA server shows.
+  nearest. So are all rates the NCPA server shows. A total is rounded once, so it
+  can differ a little from the sum of the rows shown.
 - **Windows: `packets_in`** and the metrics `received_packets` and
   `PacketsReceivedPersec` included the packets Windows discarded, so an adapter
   with many discards showed too much traffic. They now count the packets that
