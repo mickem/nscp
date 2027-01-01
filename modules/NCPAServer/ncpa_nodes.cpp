@@ -176,6 +176,14 @@ bool parse_number(std::string text, double &out, const char unit = '\0') {
   return true;
 }
 
+// A rate, which a check may give with decimals. It is shown as a whole number.
+bool parse_rate(const std::string &text, double &out) {
+  double rate = 0;
+  if (!str::no_locale::parse_double(boost::algorithm::trim_copy(text), rate) || rate < 0) return false;
+  out = std::round(rate);
+  return true;
+}
+
 std::vector<std::string> split(const std::string &text, const char *separator) {
   std::vector<std::string> out;
   boost::algorithm::split(out, text, boost::algorithm::is_any_of(separator));
@@ -855,7 +863,7 @@ bool parse_disk_io(const std::string &message, std::vector<disk_io_row> &rows) {
     r.name = f[0];
     counter *const counters[] = {&r.read_bytes, &r.write_bytes, &r.reads, &r.writes};
     bool ok = parse_number(f[5], r.read_ms) && parse_number(f[6], r.write_ms);
-    for (std::size_t i = 0; ok && i < 4; ++i) ok = parse_number(f[1 + i], counters[i]->total) && parse_number(f[8 + i], counters[i]->rate);
+    for (std::size_t i = 0; ok && i < 4; ++i) ok = parse_number(f[1 + i], counters[i]->total) && parse_rate(f[8 + i], counters[i]->rate);
     if (!ok) continue;
     if (!parse_number(f[7], r.busy_ms)) r.busy_ms = -1;
     rows.push_back(r);
@@ -940,7 +948,7 @@ bool parse_interfaces(const std::string &message, std::vector<interface_row> &ro
     r.name = disk_name(windows && !f[link + 1].empty() ? f[link + 1] : f[0]);
     counter *const members[] = {&r.sent, &r.received, &r.sent_packets, &r.received_packets, &r.rx_errors, &r.tx_errors, &r.rx_dropped, &r.tx_dropped};
     bool ok = true;
-    for (std::size_t i = 0; ok && i < counters; ++i) ok = parse_number(f[1 + i], members[i]->total) && parse_number(f[1 + counters + i], members[i]->rate);
+    for (std::size_t i = 0; ok && i < counters; ++i) ok = parse_number(f[1 + i], members[i]->total) && parse_rate(f[1 + counters + i], members[i]->rate);
     if (!ok) continue;
     r.link_status = f[link];
     rows.push_back(r);

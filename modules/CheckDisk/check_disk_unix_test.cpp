@@ -147,13 +147,13 @@ TEST(DiskIoRates, RatesAreTheDeltaOverTheWallTime) {
 }
 
 // Cut off instead, a disk doing 0.8 reads a second reads as idle.
-TEST(DiskIoRates, RatesAreRoundedToTheNearest) {
+TEST(DiskIoRates, OperationsHaveDecimalsAndBytesAreRounded) {
   sample before, now;
   before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
   now["disk0"] = make_counters(38, 4, 8, 39, 0, 0);
   const disk_io_check::disk_io d = row(disk_io_check::rates::from_counters(before, now, 10000), "disk0");
-  EXPECT_EQ(d.get_reads_per_sec(), 1);
-  EXPECT_EQ(d.get_writes_per_sec(), 4);
+  EXPECT_DOUBLE_EQ(d.get_reads_per_sec(), 0.8);
+  EXPECT_DOUBLE_EQ(d.get_writes_per_sec(), 3.9);
   EXPECT_EQ(d.get_read_bytes_per_sec(), 4);
   EXPECT_EQ(d.get_write_bytes_per_sec(), 0);
 }
@@ -168,10 +168,10 @@ TEST(DiskIoRates, TheTotalIsRoundedOnce) {
   }
   const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(before, now, 10000);
   const disk_io_check::disk_io total = row(disks, "_Total");
-  EXPECT_EQ(total.get_reads_per_sec(), 10);
-  EXPECT_EQ(total.get_writes_per_sec(), 8);
-  EXPECT_EQ(total.get_iops(), 18);
-  EXPECT_EQ(row(disks, "disk0").get_iops(), 1);
+  EXPECT_DOUBLE_EQ(total.get_reads_per_sec(), 10);
+  EXPECT_DOUBLE_EQ(total.get_writes_per_sec(), 8);
+  EXPECT_DOUBLE_EQ(total.get_iops(), 18);
+  EXPECT_DOUBLE_EQ(row(disks, "disk0").get_iops(), 0.9);
 }
 
 TEST(DiskIoRates, RequestsServedSideBySideCapTheBusyShare) {

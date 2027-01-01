@@ -19,6 +19,7 @@
 #include <parsers/where/format_functions.hpp>
 #include <parsers/where/node.hpp>
 #include <set>
+#include <str/no_locale.hpp>
 
 namespace disk_io_check {
 
@@ -83,12 +84,20 @@ typedef modern_filter::modern_filters<filter_obj, filter_obj_handler> filter_typ
 filter_obj_handler::filter_obj_handler() {
   registry_.add_string_var("name", &filter_obj::get_name, "Logical disk name (e.g. C:, D:, _Total)");
 
+  // Decimals, as a quiet disk does less than one operation a second. The text
+  // is given because a bare double is cut to six digits.
+  const auto value = [](double (filter_obj::*get)() const) {
+    return [get](const std::shared_ptr<filter_obj> &obj) { return boost::optional<double>(((*obj).*get)()); };
+  };
+  const auto text = [](double (filter_obj::*get)() const) {
+    return [get](const std::shared_ptr<filter_obj> &obj) { return str::no_locale::shortest(((*obj).*get)()); };
+  };
   registry_.add_int_var("read_bytes_per_sec", &filter_obj::get_read_bytes_per_sec, "Bytes read per second")
       .add_int_var("write_bytes_per_sec", &filter_obj::get_write_bytes_per_sec, "Bytes written per second")
       .add_int_var("total_bytes_per_sec", &filter_obj::get_total_bytes_per_sec, "Total bytes per second (read + write)")
-      .add_int_var("reads_per_sec", &filter_obj::get_reads_per_sec, "Read IOPS")
-      .add_int_var("writes_per_sec", &filter_obj::get_writes_per_sec, "Write IOPS")
-      .add_int_var("iops", &filter_obj::get_iops, "Total IOPS (reads + writes)")
+      .add_optional_float_var("reads_per_sec", value(&filter_obj::get_reads_per_sec), text(&filter_obj::get_reads_per_sec), "", "Read IOPS")
+      .add_optional_float_var("writes_per_sec", value(&filter_obj::get_writes_per_sec), text(&filter_obj::get_writes_per_sec), "", "Write IOPS")
+      .add_optional_float_var("iops", value(&filter_obj::get_iops), text(&filter_obj::get_iops), "", "Total IOPS (reads + writes)")
       .add_int_var("queue_length", &filter_obj::get_queue_length, "Current disk queue length")
       // Suffixed like the latencies below. percent_disk_time is this check's
       // primary metric and keeps the bare perf-syntax alias; every other

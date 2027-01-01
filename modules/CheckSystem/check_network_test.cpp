@@ -487,7 +487,7 @@ TEST(NetworkCounters, ASingleErrorOrDiscardIsNotRoundedAway) {
   ++c.discards_received;
   ++c.discards_sent;
   n.update_counters(c, 12);
-  EXPECT_EQ(0, n.getPacketsReceivedPersec());
+  EXPECT_DOUBLE_EQ(0.083, n.getPacketsReceivedPersec());
   EXPECT_EQ(1, n.getPacketsReceivedErrors());
   EXPECT_EQ(1, n.getPacketsOutboundErrors());
   EXPECT_EQ(1, n.getPacketsReceivedDiscarded());
@@ -496,7 +496,7 @@ TEST(NetworkCounters, ASingleErrorOrDiscardIsNotRoundedAway) {
   EXPECT_EQ(0, n.getPacketsReceivedErrors());
 }
 
-TEST(NetworkCounters, RatesAreRoundedToTheNearest) {
+TEST(NetworkCounters, PacketsHaveDecimalsAndBytesAreRounded) {
   network_check::network_interface n;
   network_check::network_counters c = reading(1000);
   n.update_counters(c, 1);
@@ -504,8 +504,8 @@ TEST(NetworkCounters, RatesAreRoundedToTheNearest) {
   c.packets_sent += 5;
   c.bytes_received += 47;
   n.update_counters(c, 12);
-  EXPECT_EQ(1, n.getPacketsReceivedPersec());
-  EXPECT_EQ(0, n.getPacketsSentPersec());
+  EXPECT_DOUBLE_EQ(0.833, n.getPacketsReceivedPersec());
+  EXPECT_DOUBLE_EQ(0.417, n.getPacketsSentPersec());
   EXPECT_EQ(4, n.getBytesReceivedPersec());
 }
 
@@ -514,11 +514,14 @@ TEST(NetworkCounters, ATotalIsRoundedOnce) {
   network_check::network_counters c = reading(1000);
   n.update_counters(c, 1);
   c.packets_received += 6;
+  c.bytes_received += 6;
   n.update_counters(c, 12);
-  EXPECT_EQ(1, n.getPacketsReceivedPersec());
+  EXPECT_DOUBLE_EQ(0.5, n.getPacketsReceivedPersec());
+  EXPECT_EQ(1, n.getBytesReceivedPersec());
   network_check::network_interface total = network_check::make_total();
   for (int i = 0; i < 4; ++i) total.add(n);
-  EXPECT_EQ(2, total.getPacketsReceivedPersec());
+  EXPECT_DOUBLE_EQ(2, total.getPacketsReceivedPersec());
+  EXPECT_EQ(2, total.getBytesReceivedPersec());
 }
 
 // One of two 32-bit counters starting over does not show in their sum.

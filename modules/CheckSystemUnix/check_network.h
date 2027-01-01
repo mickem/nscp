@@ -16,6 +16,10 @@ class pdh_thread;
 
 namespace network_check {
 
+// A rate to three decimals: enough for one event in some minutes, without the
+// digits a division leaves.
+inline double rounded_rate(const double rate) { return std::round(rate * 1000.0) / 1000.0; }
+
 // One network interface, mirroring the field set exposed by the Windows
 // check_network so queries are portable. Byte/packet rates are per-second values
 // computed by the collector from the cumulative /proc/net/dev counters; metadata
@@ -29,8 +33,9 @@ struct network_interface {
   // speed_bps > 0 before relying on the usage_* percentages.
   long long speed_bps;
 
-  // The rates as measured. They are reported as whole numbers, rounded by the
-  // accessors: a sum is rounded once, and not added up from rounded parts.
+  // The rates as measured. The accessors round them for the report - bytes to a
+  // whole number, packets to three decimals - so that a sum is rounded
+  // once, and not added up from rounded parts.
   double rx_bytes_per_sec;
   double tx_bytes_per_sec;
   double rx_packets_per_sec;
@@ -78,8 +83,8 @@ struct network_interface {
   long long get_received() const { return std::llround(rx_bytes_per_sec); }
   long long get_sent() const { return std::llround(tx_bytes_per_sec); }
   long long get_total() const { return std::llround(rx_bytes_per_sec + tx_bytes_per_sec); }
-  long long get_received_packets() const { return std::llround(rx_packets_per_sec); }
-  long long get_sent_packets() const { return std::llround(tx_packets_per_sec); }
+  double get_received_packets() const { return rounded_rate(rx_packets_per_sec); }
+  double get_sent_packets() const { return rounded_rate(tx_packets_per_sec); }
   long long get_rx_errors() const { return rx_errors; }
   long long get_tx_errors() const { return tx_errors; }
   long long get_rx_dropped() const { return rx_dropped; }

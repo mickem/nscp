@@ -93,6 +93,30 @@ TEST(CheckDiskIo, CoReferencedKeywordsGetDistinctLabels) {
   EXPECT_EQ(unique.size(), aliases.size());
 }
 
+// A quiet disk does less than one operation a second, and a busy one more than
+// the six digits a bare double is written with.
+TEST(CheckDiskIo, OperationsAreReportedWithDecimals) {
+  disk_io_check::disk_io quiet, busy;
+  quiet.name = "sda";
+  quiet.reads_per_sec = 0.8;
+  busy.name = "sdb";
+  busy.reads_per_sec = 1234567;
+  busy.writes_per_sec = 0.25;
+  PB::Commands::QueryRequestMessage::Request request;
+  request.set_command("check_disk_io");
+  for (const char *arg :
+       {"filter=none", "warning=reads_per_sec > 0.5", "critical=none", "top-syntax=%(list)", "detail-syntax=%(name) %(reads_per_sec) %(iops)"})
+    request.add_arguments(arg);
+  PB::Commands::QueryResponseMessage::Response response;
+  disk_io_check::check::check_disk_io(request, &response, {quiet, busy});
+  EXPECT_EQ(all_messages(response), "sda 0.8 0.8, sdb 1234567 1234567.25");
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::WARNING);
+  ASSERT_GT(response.lines_size(), 0);
+  ASSERT_GT(response.lines(0).perf_size(), 0);
+  EXPECT_EQ(response.lines(0).perf(0).alias(), "sda_reads_per_sec");
+  EXPECT_DOUBLE_EQ(response.lines(0).perf(0).float_value().value(), 0.8);
+}
+
 TEST(CheckDiskIo, PerfConfigOverridesTheLabel) {
   // Both halves of the name stay configurable per keyword.
   PB::Commands::QueryResponseMessage::Response response;

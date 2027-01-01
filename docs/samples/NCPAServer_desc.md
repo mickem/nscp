@@ -201,7 +201,7 @@ check's own message as UNKNOWN.
     `check_disk_io` measured over its last sample: a second for an interface (about twelve on Windows), ten for a
     disk (`collection interval` under `/settings/disk`). NCPA works out the average since the last request for the
     same value, so its first `-d` check after a start reports 0, and a burst between two polls that shows in its
-    average is not in the sample here.
+    average is not in the sample here. The rate is shown as a whole number, but a threshold is judged on the decimals.
 *   A disk's `used_percent` is used over total, the share
     `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
     reserved blocks it is a little higher.

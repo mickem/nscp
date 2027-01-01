@@ -20,6 +20,7 @@
 #include <parsers/where/node.hpp>
 #include <set>
 #include <str/format.hpp>
+#include <str/no_locale.hpp>
 #include <str/xtos.hpp>
 #include <utility>
 #include <vector>
@@ -509,10 +510,20 @@ filter_obj_handler::filter_obj_handler() {
   // Distinct perf suffixes so co-referenced counters each get their own series
   // ('<iface>_packets_in', ...) instead of collapsing onto the shared ${name}
   // perf alias.
-  registry_.add_int_var("packets_in", &filter_obj::getPacketsReceivedPersec, "Packets received per second")
-      .add_int_perf("", "", "_packets_in")
-      .add_int_var("packets_out", &filter_obj::getPacketsSentPersec, "Packets sent per second")
-      .add_int_perf("", "", "_packets_out")
+  // Decimals, as a quiet interface has less than one packet a second. The text
+  // is given because a bare double is cut to six digits.
+  const auto value = [](double (filter_obj::*get)() const) {
+    return [get](const std::shared_ptr<filter_obj> &obj) { return boost::optional<double>(((*obj).*get)()); };
+  };
+  const auto text = [](double (filter_obj::*get)() const) {
+    return [get](const std::shared_ptr<filter_obj> &obj) { return str::no_locale::shortest(((*obj).*get)()); };
+  };
+  registry_
+      .add_optional_float_var("packets_in", value(&filter_obj::getPacketsReceivedPersec), text(&filter_obj::getPacketsReceivedPersec), "",
+                              "Packets received per second")
+      .add_float_perf("", "", "_packets_in")
+      .add_optional_float_var("packets_out", value(&filter_obj::getPacketsSentPersec), text(&filter_obj::getPacketsSentPersec), "", "Packets sent per second")
+      .add_float_perf("", "", "_packets_out")
       .add_int_var("errors_in", &filter_obj::getPacketsReceivedErrors, "Inbound packet errors per second")
       .add_int_perf("", "", "_errors_in")
       .add_int_var("errors_out", &filter_obj::getPacketsOutboundErrors, "Outbound packet errors per second")

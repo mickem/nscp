@@ -44,6 +44,10 @@ struct network_counters {
   long long discards_sent = 0;
 };
 
+// A rate to three decimals: enough for one event in some minutes, without the
+// digits a division leaves.
+inline double rounded_rate(const double rate) { return std::round(rate * 1000.0) / 1000.0; }
+
 // Two counters added up into one that starts over as they do. Each of two
 // 32-bit counters starts over on its own, which would take 4294967296 off a
 // plain sum and leave a large number behind: neither more traffic nor a
@@ -95,8 +99,9 @@ struct network_interface {
   // says whether there is one.
   network_counters totals;
   bool has_totals = false;
-  // The rates as measured. They are reported as whole numbers, rounded by the
-  // accessors: a sum is rounded once, and not added up from rounded parts.
+  // The rates as measured. The accessors round them for the report - packets to
+  // three decimals, the others to a whole number - so that a sum is rounded
+  // once, and not added up from rounded parts.
   double BytesReceivedPersec;
   double BytesSentPersec;
   double BytesTotalPersec;
@@ -165,8 +170,8 @@ struct network_interface {
   long long getBytesSentPersec() const { return std::llround(BytesSentPersec); }
   long long getBytesTotalPersec() const { return std::llround(BytesTotalPersec); }
 
-  long long getPacketsReceivedPersec() const { return std::llround(PacketsReceivedPersec); }
-  long long getPacketsSentPersec() const { return std::llround(PacketsSentPersec); }
+  double getPacketsReceivedPersec() const { return rounded_rate(PacketsReceivedPersec); }
+  double getPacketsSentPersec() const { return rounded_rate(PacketsSentPersec); }
   long long getPacketsReceivedErrors() const { return std::llround(PacketsReceivedErrors); }
   long long getPacketsOutboundErrors() const { return std::llround(PacketsOutboundErrors); }
   long long getPacketsReceivedDiscarded() const { return std::llround(PacketsReceivedDiscarded); }

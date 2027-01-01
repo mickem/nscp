@@ -36,10 +36,15 @@ struct helper {
 };
 #endif
 
+// A rate to three decimals: enough for one event in some minutes, without the
+// digits a division leaves.
+inline double rounded_rate(const double rate) { return std::round(rate * 1000.0) / 1000.0; }
+
 struct disk_io {
   std::string name;
-  // The rates as measured. They are reported as whole numbers, rounded by the
-  // accessors: a sum is rounded once, and not added up from rounded parts.
+  // The rates as measured. The accessors round them for the report - bytes to a
+  // whole number, operations to three decimals - so that a sum is rounded
+  // once, and not added up from rounded parts.
   double read_bytes_per_sec;
   double write_bytes_per_sec;
   double reads_per_sec;
@@ -110,9 +115,9 @@ struct disk_io {
   long long get_read_bytes_per_sec() const { return std::llround(read_bytes_per_sec); }
   long long get_write_bytes_per_sec() const { return std::llround(write_bytes_per_sec); }
   long long get_total_bytes_per_sec() const { return std::llround(read_bytes_per_sec + write_bytes_per_sec); }
-  long long get_reads_per_sec() const { return std::llround(reads_per_sec); }
-  long long get_writes_per_sec() const { return std::llround(writes_per_sec); }
-  long long get_iops() const { return std::llround(reads_per_sec + writes_per_sec); }
+  double get_reads_per_sec() const { return rounded_rate(reads_per_sec); }
+  double get_writes_per_sec() const { return rounded_rate(writes_per_sec); }
+  double get_iops() const { return rounded_rate(reads_per_sec + writes_per_sec); }
   long long get_queue_length() const { return queue_length; }
   long long get_percent_disk_time() const { return percent_disk_time; }
   long long get_percent_idle_time() const { return percent_idle_time; }

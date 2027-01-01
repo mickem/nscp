@@ -336,6 +336,23 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(messageOf(q)).toMatch(/^\d+(\/\d+){5}\/unknown$/);
   });
 
+  it("check_disk_io reports operations as plain numbers", async () => {
+    const q = await pollQuery(
+      key,
+      "check_disk_io",
+      {
+        filter: "name = '_Total'",
+        warning: "iops < 0",
+        critical: "none",
+        "top-syntax": "%(list)",
+        "detail-syntax": "%(reads_per_sec)/%(writes_per_sec)/%(iops)",
+      },
+      (r) => r.result === OK && /\d/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/^\d+(\.\d{1,3})?(\/\d+(\.\d{1,3})?){2}$/);
+  });
+
   it("check_disk_io formats byte rates through format_bytes", async () => {
     // The filter language has no arithmetic, so without these functions a
     // template can only print the raw byte count.

@@ -166,26 +166,28 @@ TEST(collector_calc, a_single_error_or_drop_is_not_rounded_away) {
   EXPECT_EQ(quiet.front().rx_errors_per_sec, 0);
 }
 
-// 4 packets in a little over a second are 4 a second, not 3.
-TEST(collector_calc, rates_are_rounded_to_the_nearest) {
+// 4 packets in a little over a second are not 3 a second.
+TEST(collector_calc, packets_have_decimals_and_bytes_are_rounded) {
   std::map<std::string, collector_source::net_sample> before, after;
   before["en0"];
   after["en0"].rx_packets = 4;
   after["en0"].tx_bytes = 1000;
   const network_check::nics_type nics = collector_calc::calculate_network(before, after, 1.0002);
-  EXPECT_EQ(nics.front().get_received_packets(), 4);
+  EXPECT_DOUBLE_EQ(nics.front().get_received_packets(), 3.999);
   EXPECT_EQ(nics.front().get_sent(), 1000);
 }
 
 TEST(collector_calc, a_total_is_rounded_once) {
   std::map<std::string, collector_source::net_sample> before, after;
   before["en0"];
-  after["en0"].rx_packets = 1;
+  after["en0"].rx_packets = after["en0"].rx_bytes = 1;
   const network_check::network_interface nic = collector_calc::calculate_network(before, after, 2.0).front();
-  EXPECT_EQ(nic.get_received_packets(), 1);
+  EXPECT_DOUBLE_EQ(nic.get_received_packets(), 0.5);
   network_check::network_interface total = network_check::make_total();
   for (int i = 0; i < 4; ++i) total.add(nic);
-  EXPECT_EQ(total.get_received_packets(), 2);
+  EXPECT_EQ(nic.get_received(), 1);
+  EXPECT_EQ(total.get_received(), 2);
+  EXPECT_DOUBLE_EQ(total.get_received_packets(), 2);
 }
 
 TEST(collector_calc, the_first_sample_has_totals_and_no_rates) {

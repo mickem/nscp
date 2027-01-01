@@ -132,6 +132,10 @@ check_network "filter=name = 'Ethernet 1'" \
               "critical=discards_in > 10 or discards_out > 10"
 ```
 
+Packets per second have up to three decimals, so a quiet adapter does not read
+as an idle one (`received_packets` and `sent_packets` on Linux and macOS). The
+other rates are whole numbers.
+
 `packets_in` and `received_packets_total` count the packets that were handed on,
 unicast and non-unicast. Discarded and damaged ones are not among them, where
 the performance counter `Packets Received/sec` has the discarded ones in it.

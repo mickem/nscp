@@ -3,14 +3,19 @@ icon: "🎯"
 modules: [CheckSystem, CheckSystemUnix, CheckDisk, NCPAServer]
 action: conditional
 ---
-**Slow rates are rounded to the nearest, and Windows packet counts leave out discards.**
+**Slow disk and packet rates are no longer cut off, and Windows packet counts leave out discards.**
 
-- **Rates per second** of `check_network`, and on Linux and macOS of
-  `check_disk_io` and `check_disk_health`, were cut off to a whole number: a
-  disk doing 0.8 reads a second read as 0, and 4 a second often as 3. They are
-  now rounded to the nearest, in the metrics and the NCPA server too. Check
-  thresholds on very low rates, such as `reads_per_sec > 0`: they can trip where
-  they did not.
+- **Operations and packets per second have decimals.** `reads_per_sec`,
+  `writes_per_sec` and `iops` of `check_disk_io` and `check_disk_health`, and
+  `packets_in`, `packets_out` (Windows), `received_packets` and `sent_packets`
+  (Linux, macOS) of `check_network` were cut off to a whole number: a disk doing
+  0.8 reads a second read as 0, and 4 a second often as 3. They now have up to
+  three decimals, in the output, the performance data and the metrics. Check
+  thresholds on very low rates, such as `reads_per_sec > 0`, which can trip
+  where they did not, and scripts that expect whole numbers. Disk rates on
+  Windows are still whole, as Windows counts them so.
+- **Bytes, errors and discards per second** stay whole numbers, rounded to the
+  nearest. So are all rates the NCPA server shows.
 - **Windows: `packets_in`** and the metrics `received_packets` and
   `PacketsReceivedPersec` included the packets Windows discarded, so an adapter
   with many discards showed too much traffic. They now count the packets that
