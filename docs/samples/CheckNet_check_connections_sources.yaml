@@ -3,6 +3,11 @@ windows:
   provides: connection counts per protocol and TCP state
   privilege: none
   without: '"Failed to enumerate connections via iphlpapi"'
+macos:
+- source: '`sysctl` `net.inet.tcp.pcblist64` and `net.inet.udp.pcblist64` (the tables `netstat` reads)'
+  provides: connection counts per protocol and TCP state
+  privilege: none
+  without: '"Failed to read net.inet.tcp.pcblist64: ..." naming the reason.'
 linux:
 - source: '`/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`, `/proc/net/udp6`'
   provides: connection counts per protocol and TCP state

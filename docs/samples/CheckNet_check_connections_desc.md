@@ -27,6 +27,15 @@ Those states are what makes this more useful than a plain connection count:
   out 2MSL), but a large plateau can exhaust ephemeral ports on a host that
   makes many short-lived outbound connections.
 
+The counts come from `/proc/net` on Linux, the IP Helper API on Windows and
+the `pcblist` sysctls on macOS. Each system numbers and names its TCP states
+differently; the check reports one set of names (`ESTABLISHED`, `LISTEN`,
+`SYN_SENT`, `SYN_RECV`, `FIN_WAIT1`, `FIN_WAIT2`, `TIME_WAIT`, `CLOSE`,
+`CLOSE_WAIT`, `LAST_ACK`, `CLOSING`), so a filter on `state` means the same
+thing everywhere. A socket that listens on IPv4 and IPv6 at once counts under
+`tcp6` / `udp6`, which is where Linux lists it. No privilege is needed on any
+platform.
+
 Because a healthy count is entirely workload dependent, baseline the host before
 tightening the defaults, and prefer thresholding the specific state you care
 about over the total.
