@@ -37,11 +37,19 @@ struct raw_counter {
   // step of half the range or more between two samples is no traffic but the
   // counter beginning again from 0 (the device was reset), and is reported as
   // it stands, like a 64-bit counter that went down.
-  long long after(const long long previous) const {
-    if (!is_32bit) return first();
+  //
+  // A reset from above half the range looks like starting over, though, so a
+  // caller that can tell passes `reset`: see went_down().
+  long long after(const long long previous, const bool reset = false) const {
+    if (!is_32bit || reset) return first();
     const std::uint32_t step = static_cast<std::uint32_t>(value) - static_cast<std::uint32_t>(static_cast<unsigned long long>(previous));
     return step < 0x80000000u ? previous + static_cast<long long>(step) : first();
   }
+
+  // Whether this counter shows that the device was reset since `previous`. A
+  // 64-bit one does not start over, so it only goes down for that reason - and
+  // the 32-bit counters of the same device were then reset with it.
+  bool went_down(const long long previous) const { return !is_32bit && first() < previous; }
 };
 
 }  // namespace wmi_impl

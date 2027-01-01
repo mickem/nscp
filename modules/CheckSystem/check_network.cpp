@@ -101,10 +101,12 @@ long long network_interface::getUsageTotalPct() const { return compute_usage_pct
 
 void network_interface::read_prd(wmi_impl::row r, long long delta) {
   // Some of these are 32-bit, depending on the Windows version: the total goes
-  // on when one starts over.
-  const auto read = [&r, this](const char *column, const long long previous) {
+  // on when one starts over, unless the bytes say the adapter was reset.
+  const bool reset =
+      has_totals && (r.get_counter("BytesReceivedPersec").went_down(totals.bytes_received) || r.get_counter("BytesSentPersec").went_down(totals.bytes_sent));
+  const auto read = [&r, reset, this](const char *column, const long long previous) {
     const wmi_impl::raw_counter c = r.get_counter(column);
-    return has_totals ? c.after(previous) : c.first();
+    return has_totals ? c.after(previous, reset) : c.first();
   };
   network_counters now;
   now.bytes_received = read("BytesReceivedPersec", totals.bytes_received);
