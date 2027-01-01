@@ -31,8 +31,8 @@ when the raw performance counters cannot be read.
 The Linux kernel keeps the three times as 32-bit milliseconds, so they start
 over after some 49 days of accrued time. The bytes and operations do not.
 
-Windows counts operations in 32 bits. The agent goes on counting when that starts
-over, but cannot know how often it did so before the agent was started.
+Windows counts the operations in 32 bits, so there `reads_total` and
+`writes_total` start over at 4294967296. The bytes and times do not.
 
 #### Latency keywords
 

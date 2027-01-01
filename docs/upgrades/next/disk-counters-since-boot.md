@@ -12,5 +12,5 @@ what they are taken from.
 - **Metrics.** Each disk publishes them as counters
   (`disk_io_read_bytes_total`, ...), so Prometheus can use `rate()` over any
   period. That is seven more series per disk; the `metrics` settings leave
-  sections out. `_Total` has none, and `prune metrics = duplicates` now drops
-  it, rather than the disk, on a host with one disk.
+  sections out. `_Total` has none, and `prune metrics = duplicates` leaves them
+  out of a failure's snapshot.

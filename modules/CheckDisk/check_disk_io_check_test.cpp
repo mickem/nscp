@@ -12,7 +12,6 @@
 #include <set>
 #include <string>
 #include <vector>
-#include <win/wmi/raw_counter.hpp>
 
 #include "check_disk_io.hpp"
 
@@ -214,43 +213,4 @@ TEST(CheckDiskIoTotals, ReadUnknownWhereThereAreNone) {
   EXPECT_EQ(run_io_check({"warning=reads_total >= 0", "critical=busy_time_total >= 0", "detail-syntax=${reads_total}/${busy_time_total}"}, response),
             PB::Common::ResultCode::OK);
   EXPECT_EQ(all_messages(response), "OK: unknown/unknown");
-}
-
-// ============================================================================
-// 32-bit WMI counters
-// ============================================================================
-
-TEST(RawCounter, A32BitCounterGoesOnWhenItStartsOver) {
-  using wmi_impl::raw_counter;
-  // Past 2^31 it is still a positive number.
-  EXPECT_EQ(raw_counter::from_32bit(0x80000000u).first(), 2147483648LL);
-  long long total = raw_counter::from_32bit(4294967290u).first();
-  total = raw_counter::from_32bit(4u).after(total);
-  EXPECT_EQ(total, 4294967300LL);
-  EXPECT_EQ(raw_counter::from_32bit(4u).after(total), 4294967300LL);
-  // And around a second time, from the total alone.
-  total = raw_counter::from_32bit(2000000000u).after(total);
-  total = raw_counter::from_32bit(4000000000u).after(total);
-  EXPECT_EQ(raw_counter::from_32bit(10u).after(total), 2 * 4294967296LL + 10);
-}
-
-// From above half the range a reset cannot be told from starting over by the
-// counter alone; the 64-bit one beside it says which it was.
-TEST(RawCounter, AResetIsNotTakenForStartingOver) {
-  using wmi_impl::raw_counter;
-  const raw_counter reads = raw_counter::from_32bit(1000u);
-  const raw_counter bytes = raw_counter::from_64bit(4096);
-  EXPECT_TRUE(bytes.went_down(6000000000LL));
-  EXPECT_EQ(reads.after(3000000000LL, bytes.went_down(6000000000LL)), 1000);
-  EXPECT_FALSE(bytes.went_down(4096));
-  EXPECT_EQ(reads.after(3000000000LL, bytes.went_down(4096)), 4294968296LL);
-  // A 32-bit counter goes down by starting over, so it says nothing.
-  EXPECT_FALSE(reads.went_down(3000000000LL));
-}
-
-TEST(RawCounter, ACounterThatBeganAgainIsReportedAsItStands) {
-  using wmi_impl::raw_counter;
-  EXPECT_EQ(raw_counter::from_32bit(3u).after(1000), 3);
-  EXPECT_EQ(raw_counter::from_64bit(6000000000ull).after(1000), 6000000000LL);
-  EXPECT_EQ(raw_counter::from_64bit(3).after(6000000000LL), 3);
 }

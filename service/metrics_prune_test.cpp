@@ -133,41 +133,6 @@ TEST(MetricsPrune, DuplicatesKeepsTheFirstInstanceAndNamesTheRest) {
   EXPECT_EQ(3u + 3u + 2u, s.duplicates);
 }
 
-// A disk publishes its counters since boot and `_Total` does not.
-TEST(MetricsPrune, ATotalOfOneDiskCollapsesIntoTheDiskThatSaysMore) {
-  const auto pruned = [](const bool second_disk, json::object &out) {
-    PB::Metrics::MetricsMessage message;
-    PB::Metrics::MetricsBundle *section = message.add_payload()->add_bundles();
-    section->set_key("disk");
-    PB::Metrics::MetricsBundle *io = section->add_children();
-    io->set_key("io");
-    disk(io, "C:", 859, 98);
-    for_instance(io, "C:", "disk").metric("read_bytes").counter(6000000000.0);
-    if (second_disk) {
-      disk(io, "D:", 1, 99);
-      for_instance(io, "D:", "disk").metric("read_bytes").counter(5);
-    }
-    disk(io, "_Total", second_disk ? 860 : 859, 98);
-    metrics_prune::rules r;
-    r.duplicates = true;
-    const metrics_prune::summary s = metrics_prune::apply(message, r);
-    out = flat(message);
-    return s;
-  };
-  json::object out;
-  const metrics_prune::summary one = pruned(false, out);
-  ASSERT_EQ(1u, one.collapsed.size());
-  EXPECT_EQ("disk.io._Total", one.collapsed[0].first);
-  EXPECT_EQ("disk.io.C:", one.collapsed[0].second);
-  EXPECT_FALSE(out.contains("disk.io._Total.reads_per_sec"));
-  EXPECT_TRUE(out.contains("disk.io.C:.reads_per_sec"));
-  EXPECT_TRUE(out.contains("disk.io.C:.read_bytes"));
-
-  // The sum of two disks is neither of them.
-  EXPECT_TRUE(pruned(true, out).collapsed.empty());
-  EXPECT_TRUE(out.contains("disk.io._Total.reads_per_sec"));
-}
-
 TEST(MetricsPrune, DuplicatesDropTheMetricsThatRestateUsedAndTotal) {
   PB::Metrics::MetricsMessage message;
   PB::Metrics::MetricsMessage::Response *payload = message.add_payload();
@@ -208,6 +173,39 @@ TEST(MetricsPrune, DuplicatesDropTheMetricsThatRestateUsedAndTotal) {
   EXPECT_EQ(expected, keys);
   EXPECT_EQ(2u + 1u + 4u, s.duplicates);
   EXPECT_TRUE(s.collapsed.empty());
+}
+
+// What each disk has done since boot differs, and `_Total` has none of it;
+// neither keeps an idle disk, or the total of one, from being a duplicate.
+TEST(MetricsPrune, CountersSinceBootDoNotKeepDisksApart) {
+  PB::Metrics::MetricsMessage message;
+  PB::Metrics::MetricsBundle *section = message.add_payload()->add_bundles();
+  section->set_key("disk");
+  PB::Metrics::MetricsBundle *io = section->add_children();
+  io->set_key("io");
+  const auto counters = [io](const std::string &name, const double value) {
+    const instance_scope d = for_instance(io, name, "disk");
+    for (const char *key : {"read_bytes", "write_bytes", "reads", "writes", "read_time", "write_time", "busy_time"}) d.metric(key).counter(value);
+  };
+  disk(io, "C:", 859, 98);
+  counters("C:", 6000000000.0);
+  disk(io, "D:", 0, 99);
+  counters("D:", 17);
+  disk(io, "HarddiskVolume1", 0, 99);
+  counters("HarddiskVolume1", 4);
+  disk(io, "_Total", 859, 98);
+
+  metrics_prune::rules r;
+  r.duplicates = true;
+  const metrics_prune::summary s = metrics_prune::apply(message, r);
+  ASSERT_EQ(2u, s.collapsed.size());
+  EXPECT_EQ("disk.io.HarddiskVolume1", s.collapsed[0].first);
+  EXPECT_EQ("disk.io.D:", s.collapsed[0].second);
+  EXPECT_EQ("disk.io._Total", s.collapsed[1].first);
+  EXPECT_EQ("disk.io.C:", s.collapsed[1].second);
+  const json::object out = flat(message);
+  EXPECT_TRUE(out.contains("disk.io.C:.reads_per_sec"));
+  EXPECT_FALSE(out.contains("disk.io.C:.read_bytes"));
 }
 
 TEST(MetricsPrune, TheRedundantListIsOnlyAppliedByDuplicates) {

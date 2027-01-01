@@ -87,24 +87,13 @@ bool is_permanent(const wmi_impl::wmi_exception &e) { return e.get_code() == WBE
 
 // The totals since boot of one disk, or none when one of them has no value -
 // which is no reason to do without the latency, so it is not an error.
-boost::optional<disk_io::totals> read_totals(const wmi_impl::row &r, const boost::optional<disk_io::totals> &previous) {
+boost::optional<disk_io::totals> read_totals(const wmi_impl::row &r) {
   try {
-    const wmi_impl::raw_counter read_bytes = r.get_counter("DiskReadBytesPersec");
-    const wmi_impl::raw_counter write_bytes = r.get_counter("DiskWriteBytesPersec");
-    const wmi_impl::raw_counter reads = r.get_counter("DiskReadsPersec");
-    const wmi_impl::raw_counter writes = r.get_counter("DiskWritesPersec");
     disk_io::totals t;
-    t.read_bytes = read_bytes.first();
-    t.write_bytes = write_bytes.first();
-    t.reads = reads.first();
-    t.writes = writes.first();
-    if (previous) {
-      // A volume that was re-mounted under the same name counts from 0.
-      const disk_io::totals &p = previous.value();
-      const bool reset = read_bytes.went_down(p.read_bytes) || write_bytes.went_down(p.write_bytes);
-      t.reads = reads.after(p.reads, reset);
-      t.writes = writes.after(p.writes, reset);
-    }
+    t.read_bytes = r.get_counter("DiskReadBytesPersec");
+    t.write_bytes = r.get_counter("DiskWriteBytesPersec");
+    t.reads = r.get_counter("DiskReadsPersec");
+    t.writes = r.get_counter("DiskWritesPersec");
     t.read_ms = r.get_int("PercentDiskReadTime") / 10000;
     t.write_ms = r.get_int("PercentDiskWriteTime") / 10000;
     return t;
@@ -137,19 +126,13 @@ void disk_io_data::apply_raw(disks_type &disks, HANDLE abort_event) {
     s.queue_time = static_cast<unsigned long long>(r.get_int("AvgDiskQueueLength"));
     s.timestamp_100ns = static_cast<unsigned long long>(r.get_int("Timestamp_Sys100NS"));
     const auto frequency = static_cast<unsigned long long>(r.get_int("Frequency_PerfTime"));
-    const auto pit = prev_raw_.find(name);
-    boost::optional<disk_io::totals> previous;
-    if (pit != prev_raw_.end()) previous = pit->second.since_boot;
-    boost::optional<disk_io::totals> since_boot;
-    if (fetch_totals_) since_boot = read_totals(r, previous);
-    // A sample without them leaves the next one the last there were.
-    s.since_boot = since_boot ? since_boot : previous;
     current[name] = s;
 
     const auto dit = by_name.find(name);
     if (dit == by_name.end()) continue;
-    dit->second->since_boot = since_boot;
+    if (fetch_totals_) dit->second->since_boot = read_totals(r);
 
+    const auto pit = prev_raw_.find(name);
     if (pit == prev_raw_.end()) continue;
     const raw_latency_sample &p = pit->second;
     dit->second->read_latency = avg_latency_ms(s.read_ticks, p.read_ticks, s.read_ops, p.read_ops, frequency);

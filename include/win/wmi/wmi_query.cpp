@@ -6,6 +6,7 @@
 #include <Wbemidl.h>
 #include <atlsafe.h>
 
+#include <cstdint>
 #include <error/error_com.hpp>
 #include <utility>
 #include <win/wmi/wmi_query.hpp>
@@ -188,15 +189,14 @@ long long row::get_int(const std::string &col) const {
   return value.value();
 }
 
-raw_counter row::get_counter(const std::string &col) const {
+long long row::get_counter(const std::string &col) const {
   const CComBSTR bCol(utf8::cvt<std::wstring>(col).c_str());
   CComVariant vValue;
   const HRESULT hr = row_obj->Get(bCol, 0, &vValue, nullptr, nullptr);
   if (FAILED(hr)) throw wmi_exception(hr, "Failed to get value for " + col);
   // A uint32 comes as VT_I4 with its bits unchanged, a uint64 as a string.
-  if (vValue.vt == VT_I4) return raw_counter::from_32bit(static_cast<std::uint32_t>(vValue.lVal));
-  if (vValue.vt == VT_UI4) return raw_counter::from_32bit(static_cast<std::uint32_t>(vValue.ulVal));
-  return raw_counter::from_64bit(static_cast<unsigned long long>(get_int(col)));
+  if (vValue.vt == VT_I4) return static_cast<std::uint32_t>(vValue.lVal);
+  return get_int(col);
 }
 
 std::string row::get_string_or_empty(const std::string &col) const {

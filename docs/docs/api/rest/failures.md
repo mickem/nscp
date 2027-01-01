@@ -123,7 +123,7 @@ comma-separated list of rules, all off by default:
 |--------------|-------|
 | `zeros`      | Every numeric value (gauge, counter) that is exactly `0`, except the pressure metrics: everything under `system.pressure` (processor queue length, page faults, Linux pressure stall figures), a disk's `queue_length` and `avg_queue_length` under `disk.io`, the `memory_pages_sec` counter, and a volume's `used_change_1h` and `used_change_24h` under `disk.free`. For those, 0 is the reading that says nothing was waiting, or that the volume is not growing. |
 | `empty`      | Every string value that is empty. |
-| `duplicates` | Every metric that only restates others (see the list below), and every instance (a disk, an adapter, a core) whose values are all identical to an earlier instance in the same section. The first instance is kept. `_Total` also goes when a disk has all of its values and more: a disk has its counters since boot too, and is the one kept. |
+| `duplicates` | Every metric that only restates others (see the list below), and every instance (a disk, an adapter, a core) whose values are all identical to an earlier instance in the same section. The first instance is kept. |
 
 ```ini
 [/settings/core/failed checks]
@@ -141,6 +141,7 @@ and drops these:
 | `disk.free.*.free`, `disk.free.*.free_pct`, `disk.free.*.used_pct` | `total - used`, and the two shares of `total` |
 | `disk.free.*.user_free` | the same as `free` unless the volume has a quota |
 | `disk.io.*.percent_idle_time` | what `percent_disk_time` leaves of the interval |
+| `disk.io.*.read_bytes`, `write_bytes`, `reads`, `writes`, `read_time`, `write_time`, `busy_time` | counters since boot; the rates say what the disk was doing |
 | `system.cpu.*.idle` | `100 - total` |
 | `system.cpu_frequency.*.frequency_pct` | `current_mhz / max_mhz` |
 | `system.network.*.BytesTotalPersec`, `system.network.*.total` | sent + received |
@@ -151,7 +152,7 @@ run, so two instances only collapse when they really were identical. An
 instance is what a module publishes with a label (`disk`, `nic`, `core`, ...);
 a metric without one is never collapsed. What was taken out is returned with
 the snapshot as `pruned`, including which instance each collapsed one is
-identical to, so `disk.io._Total` is not lost when it matches `disk.io.C:`.
+identical to, so `disk.io.C:` is not lost when it matches `disk.io._Total`.
 To leave out what you already know is noise on your hosts, list it in
 `prune pattern`. Every metric whose key (as `/api/v2/metrics` shows it)
 contains one of the entries is dropped. The match ignores the case of A-Z, and
@@ -376,7 +377,7 @@ $ curl -k -s -u admin "https://localhost:8443/api/v2/failures/12/context" | pyth
         "patterns": ["harddiskvolume8", "hyper-v virtual", "virtualbox"],
         "excluded": 42,
         "collapsed": {
-            "disk.io._Total": "disk.io.C:",
+            "disk.io.C:": "disk.io._Total",
             "disk.io.HarddiskVolume1": "disk.io.D:",
             "system.network.WAN Miniport (IPv6)": "system.network.WAN Miniport (IP)"
         }
