@@ -686,7 +686,8 @@ TEST(Pinger, ResolveFailureThrowsWithDestinationInMessage) {
 }
 
 // ============================================================================
-// End-to-end loopback ping — needs a raw ICMP socket (CAP_NET_RAW / root)
+// End-to-end loopback ping — needs an ICMP socket: a raw one (CAP_NET_RAW /
+// root), or failing that the datagram one the pinger falls back to
 //
 // Everything past socket-open in pinger.hpp (start_send, handle_receive,
 // handle_timeout, the TTL socket option) only runs against a real raw socket:
@@ -704,7 +705,7 @@ TEST(Pinger, EndToEndLoopbackPing) {
     // ttl=64 also exercises the unicast::hops constructor branch.
     p = std::unique_ptr<pinger>(new pinger(io_service, result, "127.0.0.1", 2000, 0x4242, payload, net::address_family::ipv4, 64));
   } catch (const std::exception &e) {
-    GTEST_SKIP() << "raw ICMP socket unavailable (needs CAP_NET_RAW/root): " << e.what();
+    GTEST_SKIP() << "no ICMP socket available (needs CAP_NET_RAW/root, or a ping socket): " << e.what();
   }
 
   p->ping();
@@ -721,7 +722,130 @@ TEST(Pinger, EndToEndLoopbackPing) {
   if (result.num_replies_ == 1) {
     ASSERT_EQ(1u, result.rtts_.size());
     EXPECT_EQ(result.time_, result.rtts_.back());
-    EXPECT_GT(result.ttl_, 0);  // IPv4 reply carries the IP header TTL
+    // A raw IPv4 reply carries the IP header and so the TTL. Without the
+    // privilege the pinger falls back to a datagram socket, where Linux strips
+    // the header and the TTL is unknown.
+    if (p->is_datagram())
+      EXPECT_TRUE(result.ttl_ == -1 || result.ttl_ > 0) << result.ttl_;
+    else
+      EXPECT_GT(result.ttl_, 0);
     EXPECT_GE(result.length_, 8u + payload.size());
+  }
+}
+
+// ============================================================================
+// The unprivileged path: a datagram ICMP socket
+// ============================================================================
+
+TEST(IcmpSocketProtocol, DescribesTheSocketToOpen) {
+  const auto raw4 = net::icmp_socket_protocol::raw(false);
+  EXPECT_EQ(AF_INET, raw4.family());
+  EXPECT_EQ(SOCK_RAW, raw4.type());
+  EXPECT_EQ(IPPROTO_ICMP, raw4.protocol());
+  EXPECT_FALSE(raw4.is_datagram());
+
+  const auto dgram6 = net::icmp_socket_protocol::datagram(true);
+  EXPECT_EQ(AF_INET6, dgram6.family());
+  EXPECT_EQ(SOCK_DGRAM, dgram6.type());
+  EXPECT_EQ(IPPROTO_ICMPV6, dgram6.protocol());
+  EXPECT_TRUE(dgram6.is_datagram());
+
+  EXPECT_EQ(raw4, net::icmp_socket_protocol::raw(false));
+  EXPECT_NE(raw4, net::icmp_socket_protocol::datagram(false));
+  EXPECT_NE(raw4, net::icmp_socket_protocol::raw(true));
+}
+
+TEST(IcmpSocketProtocol, OnlyAPermissionErrorIsWorthAnotherSocketType) {
+  EXPECT_TRUE(net::is_permission_error(boost::asio::error::access_denied));
+  EXPECT_TRUE(net::is_permission_error(boost::asio::error::no_permission));
+  EXPECT_FALSE(net::is_permission_error(boost::asio::error::address_family_not_supported));
+  EXPECT_FALSE(net::is_permission_error(boost::system::error_code()));
+}
+
+TEST(Ipv4HeaderLength, FindsTheHeaderAMacDatagramSocketDelivers) {
+  // A 20 byte IPv4 header followed by an echo reply.
+  std::vector<unsigned char> packet(28, 0);
+  packet[0] = 0x45;
+  EXPECT_EQ(20u, net::ipv4_header_length(packet.data(), packet.size()));
+
+  // With 4 bytes of options.
+  std::vector<unsigned char> with_options(32, 0);
+  with_options[0] = 0x46;
+  EXPECT_EQ(24u, net::ipv4_header_length(with_options.data(), with_options.size()));
+}
+
+TEST(Ipv4HeaderLength, ABareEchoReplyHasNoHeader) {
+  // What a Linux ping socket delivers: the ICMP message, type 0 first.
+  const std::vector<unsigned char> reply = {0, 0, 0x12, 0x34, 0x42, 0x42, 0, 1, 'h', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd', '!', '!', '!'};
+  EXPECT_EQ(0u, net::ipv4_header_length(reply.data(), reply.size()));
+}
+
+TEST(Ipv4HeaderLength, RejectsWhatCannotBeAHeader) {
+  EXPECT_EQ(0u, net::ipv4_header_length(nullptr, 0));
+
+  std::vector<unsigned char> too_short(19, 0);
+  too_short[0] = 0x45;
+  EXPECT_EQ(0u, net::ipv4_header_length(too_short.data(), too_short.size()));
+
+  // A header length below the 20 byte minimum.
+  std::vector<unsigned char> bad_ihl(28, 0);
+  bad_ihl[0] = 0x44;
+  EXPECT_EQ(0u, net::ipv4_header_length(bad_ihl.data(), bad_ihl.size()));
+
+  // A header that claims to be longer than the packet.
+  std::vector<unsigned char> overlong(28, 0);
+  overlong[0] = 0x4F;
+  EXPECT_EQ(0u, net::ipv4_header_length(overlong.data(), overlong.size()));
+
+  // IPv6 version nibble.
+  std::vector<unsigned char> v6(48, 0);
+  v6[0] = 0x60;
+  EXPECT_EQ(0u, net::ipv4_header_length(v6.data(), v6.size()));
+}
+
+// The same loopback ping over the socket an unprivileged agent gets. macOS
+// opens one for anybody; Linux only for the groups in
+// net.ipv4.ping_group_range, which is closed by default on some distributions
+// and in most containers - so this skips where the socket is refused.
+//
+// Unlike a raw socket, a ping socket on Linux receives only its own replies,
+// so there the reply must arrive; on macOS the socket also sees the request
+// looping back, which the pinger now reads past.
+TEST(Pinger, EndToEndLoopbackPingOverADatagramSocket) {
+  boost::asio::io_context io_service;
+  result_container result;
+  const std::string payload = "nscp-pinger-test";
+  std::unique_ptr<pinger> p;
+  try {
+    p = std::unique_ptr<pinger>(
+        new pinger(io_service, result, "127.0.0.1", 2000, 0x4243, payload, net::address_family::ipv4, 64, pinger::socket_mode::datagram));
+  } catch (const std::exception &e) {
+    GTEST_SKIP() << "datagram ICMP socket unavailable (net.ipv4.ping_group_range on Linux): " << e.what();
+  }
+  EXPECT_TRUE(p->is_datagram());
+
+  p->ping();
+  io_service.run();
+
+  EXPECT_EQ(1u, result.num_send_);
+  EXPECT_EQ(1u, result.num_replies_);
+  EXPECT_EQ(0u, result.num_timeouts_);
+  ASSERT_EQ(1u, result.rtts_.size());
+  // The ICMP header plus the payload, whether or not an IP header came along.
+  EXPECT_EQ(8u + payload.size(), result.length_);
+  // The TTL is there exactly when the IP header was (macOS), and unknown
+  // otherwise (Linux) - never a made-up number.
+  EXPECT_TRUE(result.ttl_ == -1 || result.ttl_ > 0) << result.ttl_;
+}
+
+TEST(Pinger, RawModeDoesNotFallBack) {
+  boost::asio::io_context io_service;
+  result_container result;
+  try {
+    const pinger p(io_service, result, "127.0.0.1", 2000, 0x4244, "payload", net::address_family::ipv4, 0, pinger::socket_mode::raw);
+    EXPECT_FALSE(p.is_datagram());
+  } catch (const std::exception &) {
+    // No privilege for a raw socket: refusing is the point of the mode.
+    SUCCEED();
   }
 }
