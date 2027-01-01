@@ -223,4 +223,27 @@ TEST_F(CertSourceTest, TrustDependsOnTheCaBundle) {
   EXPECT_EQ(trusted[0]->get_trusted(), 1);
 }
 
+// The fallback for an OpenSSL whose compiled-in trust paths do not exist on
+// this machine (a bundled library built under another prefix).
+TEST(FallbackTrustBundle, NotNeededWhenADefaultPathExists) {
+  const auto exists = [](const std::string &p) { return p == "/etc/ssl/certs" || p == "/etc/ssl/cert.pem" || p == "/sys/bundle.pem"; };
+  EXPECT_EQ("", cert_source::fallback_trust_bundle("/etc/ssl/cert.pem", "/nowhere/certs", "/sys/bundle.pem", exists));
+  EXPECT_EQ("", cert_source::fallback_trust_bundle("/nowhere/cert.pem", "/etc/ssl/certs", "/sys/bundle.pem", exists));
+}
+
+TEST(FallbackTrustBundle, UsesTheConfiguredBundleWhenNeitherDefaultExists) {
+  const auto exists = [](const std::string &p) { return p == "/etc/ssl/cert.pem"; };
+  EXPECT_EQ("/etc/ssl/cert.pem",
+            cert_source::fallback_trust_bundle("/opt/homebrew/etc/openssl@3/cert.pem", "/opt/homebrew/etc/openssl@3/certs", "/etc/ssl/cert.pem", exists));
+  EXPECT_EQ("/etc/ssl/cert.pem", cert_source::fallback_trust_bundle("", "", "/etc/ssl/cert.pem", exists));
+}
+
+TEST(FallbackTrustBundle, NothingToFallBackToWhenTheConfiguredBundleIsMissing) {
+  const auto nothing = [](const std::string &) { return false; };
+  EXPECT_EQ("", cert_source::fallback_trust_bundle("/a/cert.pem", "/a/certs", "/etc/ssl/cert.pem", nothing));
+  EXPECT_EQ("", cert_source::fallback_trust_bundle("/a/cert.pem", "/a/certs", "", nothing));
+  // The Windows default is a placeholder the core expands, not a file.
+  EXPECT_EQ("", cert_source::fallback_trust_bundle("/a/cert.pem", "/a/certs", "${certificate-path}/windows-ca.pem", nothing));
+}
+
 }  // namespace

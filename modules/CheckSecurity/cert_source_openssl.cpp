@@ -8,9 +8,12 @@
 
 #include "cert_source.hpp"
 
+#include <cstdlib>
 #include <ctime>
 
 #include <boost/filesystem.hpp>
+
+#include <config.h>
 
 #include <openssl/bio.h>
 #include <openssl/evp.h>
@@ -22,6 +25,14 @@
 #include <openssl/x509v3.h>
 
 namespace cert_source {
+
+std::string fallback_trust_bundle(const std::string &openssl_file, const std::string &openssl_dir, const std::string &configured,
+                                  const std::function<bool(const std::string &)> &exists) {
+  if (!openssl_file.empty() && exists(openssl_file)) return "";
+  if (!openssl_dir.empty() && exists(openssl_dir)) return "";
+  if (configured.empty() || !exists(configured)) return "";
+  return configured;
+}
 
 // RAII wrappers for the OpenSSL C handles used below (same idiom as
 // include/net/socket/socket_helpers.cpp). from_x509() takes a *borrowed* X509*
@@ -146,6 +157,21 @@ cert_filter::filter_obj_ptr from_x509(X509 *x, const std::string &source, const 
   return obj;
 }
 
+// One of OpenSSL's default trust paths as the library will resolve it: the
+// environment variable when it is set, the compiled-in path otherwise.
+std::string effective_default(const char *env_name, const char *compiled_in) {
+  if (env_name != nullptr) {
+    const char *from_env = std::getenv(env_name);
+    if (from_env != nullptr && *from_env != '\0') return from_env;
+  }
+  return compiled_in == nullptr ? std::string() : std::string(compiled_in);
+}
+
+bool path_exists(const std::string &path) {
+  boost::system::error_code ec;
+  return boost::filesystem::exists(path, ec);
+}
+
 X509_STORE_ptr build_trust_store(const std::string &ca_file) {
   X509_STORE_ptr store(X509_STORE_new(), X509_STORE_free);
   if (!store) return store;
@@ -153,6 +179,10 @@ X509_STORE_ptr build_trust_store(const std::string &ca_file) {
     X509_STORE_load_locations(store.get(), ca_file.c_str(), nullptr);
   } else {
     X509_STORE_set_default_paths(store.get());
+    const std::string fallback =
+        fallback_trust_bundle(effective_default(X509_get_default_cert_file_env(), X509_get_default_cert_file()),
+                              effective_default(X509_get_default_cert_dir_env(), X509_get_default_cert_dir()), CA_PATH, path_exists);
+    if (!fallback.empty()) X509_STORE_load_locations(store.get(), fallback.c_str(), nullptr);
   }
   return store;
 }
