@@ -76,8 +76,13 @@ host_facts::time_zone make_timezone(const std::string &name, const zone_sample &
 
 host_facts::time_zone read_timezone() {
   const char *tz = std::getenv("TZ");
-  // Set but empty is UTC to the C library, not "ask the host".
-  const std::string name = zone_name(tz == nullptr ? "" : *tz == 0 ? "UTC" : tz, link_target("/etc/localtime"), first_word("/etc/timezone"));
+  // Set but empty is UTC to the C library, not "ask the host". Answered here,
+  // as glibc calls it "Universal" on a host without the zone database.
+  if (tz != nullptr && *tz == 0) {
+    const zone_sample utc{"UTC", 0};
+    return make_timezone("UTC", utc, utc);
+  }
+  const std::string name = zone_name(tz == nullptr ? "" : tz, link_target("/etc/localtime"), first_word("/etc/timezone"));
 
   // localtime_r() need not look at the zone again by itself.
   ::tzset();
