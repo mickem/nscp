@@ -206,8 +206,8 @@ Units are only declared where the value really is measured in something:
 `bytes`, `seconds`, `percent`, `celsius`, `milliseconds`, `mhz`. A per-second
 rate (`system.network.eth0.received`, `disk.io.sda.read_bytes_per_sec`)
 declares none — the sample is a rate, and a name ending in `_bytes` would say
-otherwise. The counters since boot beside them (`system.network.eth0.received_bytes`)
-do. A plain count declares none.
+otherwise. The counters since boot beside them (`system.network.eth0.received_bytes`,
+`disk.io.sda.read_bytes`) do. A plain count declares none.
 
 Because OpenMetrics requires the name of a family that declares a unit to end
 with that unit, declaring one can rename the family:

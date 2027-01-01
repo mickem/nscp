@@ -353,9 +353,10 @@ A metric is typed as a `counter` only where the value is monotonic for the
 lifetime of the agent — `workers_jobs`, `scheduler_jobs`, `scheduler_errors`,
 `system_process_history_<exe>_times_seen` and the real-time filter counts - or
 for as long as the machine is up: what an interface has carried
-(`system_network_received_bytes_total`), the CPU time spent
-(`system_cpu_user_seconds_total`) and the bytes swapped
-(`system_mem_swap_in_bytes_total`), the last two on Linux and macOS.
+(`system_network_received_bytes_total`), a disk has read and written
+(`disk_io_read_bytes_total`), the CPU time spent (`system_cpu_user_seconds_total`)
+and the bytes swapped (`system_mem_swap_in_bytes_total`), the last two on Linux
+and macOS.
 Those are the ones `rate()` and `increase()` are meaningful on, and their
 sample carries the `_total` suffix the spec reserves for them.
 
@@ -364,9 +365,9 @@ sample carries the `_total` suffix the spec reserves for them.
 rate(system_network_received_bytes_total{nic="eth0"}[5m])
 ```
 
-The counters are published per interface and core. The `total` row of the
-interfaces has none, as a sum drops when one is unplugged, which `rate()` takes
-for a restart: add them up in the query.
+The counters are published per interface, disk and core. The `total` and
+`_Total` rows have none for interfaces and disks, as a sum drops when one is
+unplugged, which `rate()` takes for a restart: add them up in the query.
 
 Everything else is a gauge, including names that read like counts:
 `system_network_<nic>_total` is a per-second rate, `system_os_updates_count` is
