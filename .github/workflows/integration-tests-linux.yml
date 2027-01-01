@@ -91,12 +91,22 @@ jobs:
         if: inputs.package-type == 'rpm'
         shell: sh
         run: |
+          # Rocky finds its packages through a mirror service. When that is down no
+          # repository works, however often we ask, so from the third attempt on the
+          # packages come from Rocky's own server. Its address is in the repo files,
+          # commented out. Packages are signed either way. The files name the service
+          # in mirrorlist=, or in metalink= once dnf update has replaced them.
+          use_rocky_server() {
+            echo "::warning::Two attempts failed; taking Rocky's packages from dl.rockylinux.org from here on" >&2
+            sed -i -E -e 's,^(mirrorlist|metalink)=,#&,' -e 's,^# *baseurl=https?://dl.rockylinux.org/,baseurl=https://dl.rockylinux.org/,' /etc/yum.repos.d/[Rr]ocky*.repo
+          }
           retry() {
             n=0
             until "$@"; do
               n=$((n+1))
-              if [ $n -ge 3 ]; then echo "::error::Failed after $n attempts: $*" >&2; return 1; fi
+              if [ $n -ge 4 ]; then echo "::error::Failed after $n attempts: $*" >&2; return 1; fi
               echo "::warning::Attempt $n failed; retrying in $((n*5))s..." >&2
+              if [ $n -eq 2 ]; then use_rocky_server; fi
               sleep $((n*5))
             done
           }
