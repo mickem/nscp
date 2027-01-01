@@ -86,6 +86,11 @@ struct row {
   // For mandatory fields: throws when the property is NULL (WMI returns NULL
   // for optional properties it has no sample for, e.g. Win32_Processor.LoadPercentage).
   long long get_int(const std::string& col) const;
+  // For a counter of a Win32_PerfRawData_* class: get_int, but a 32-bit
+  // property is read as the unsigned number it is. WMI hands those over as
+  // signed, so get_int turns negative at 2^31. Such a counter starts over at
+  // 2^32, which is left as it is: a reader takes it for an ordinary restart.
+  long long get_counter(const std::string& col) const;
   // For optional fields: boost::none when the property is NULL or unset; still
   // throws for a property that does not exist or a value that is not numeric.
   boost::optional<long long> get_int_opt(const std::string& col) const;

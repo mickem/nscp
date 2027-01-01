@@ -141,6 +141,7 @@ and drops these:
 | `disk.free.*.free`, `disk.free.*.free_pct`, `disk.free.*.used_pct` | `total - used`, and the two shares of `total` |
 | `disk.free.*.user_free` | the same as `free` unless the volume has a quota |
 | `disk.io.*.percent_idle_time` | what `percent_disk_time` leaves of the interval |
+| `disk.io.*.read_bytes`, `write_bytes`, `reads`, `writes`, `read_time`, `write_time`, `busy_time` | counters since boot; the rates say what the disk was doing |
 | `system.cpu.*.idle` | `100 - total` |
 | `system.cpu_frequency.*.frequency_pct` | `current_mhz / max_mhz` |
 | `system.network.*.BytesTotalPersec`, `system.network.*.total` | sent + received |

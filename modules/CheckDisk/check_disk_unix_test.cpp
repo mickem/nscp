@@ -101,6 +101,27 @@ TEST(DiskIoRates, TheFirstSampleIsIdleRowsAndATotal) {
   EXPECT_EQ(disks.front().percent_disk_time, 0);
   EXPECT_EQ(disks.front().percent_idle_time, 100);
   EXPECT_EQ(disks.back().percent_idle_time, 100);
+  // The counters themselves are there from the first sample.
+  ASSERT_TRUE(!!disks.front().since_boot);
+  EXPECT_EQ(disks.front().since_boot.value().read_bytes, 1000);
+  EXPECT_EQ(disks.front().since_boot.value().write_ms, 6);
+}
+
+TEST(DiskIoRates, TheTotalsAreTheCountersAndTheirSum) {
+  sample now;
+  now["disk0"] = make_counters(6000000000ull, 2000, 10, 20, 5, 6);
+  now["disk1"] = make_counters(1, 2, 3, 4, 5, 6);
+  const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(sample(), now, 1000);
+  const disk_io_check::disk_io total = row(disks, "_Total");
+  ASSERT_TRUE(!!total.since_boot);
+  const disk_io_check::disk_io::totals t = total.since_boot.value();
+  EXPECT_EQ(t.read_bytes, 6000000001ll);
+  EXPECT_EQ(t.write_bytes, 2002);
+  EXPECT_EQ(t.reads, 13);
+  EXPECT_EQ(t.writes, 24);
+  EXPECT_EQ(t.read_ms, 10);
+  EXPECT_EQ(t.write_ms, 12);
+  EXPECT_FALSE(!!total.get_busy_time_total());
 }
 
 TEST(DiskIoRates, RatesAreTheDeltaOverTheWallTime) {

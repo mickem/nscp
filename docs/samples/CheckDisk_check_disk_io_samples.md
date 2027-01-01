@@ -22,6 +22,13 @@ Latency is averaged over the collector's sampling interval (10 seconds by
 default) and reads `0` when no I/O of that kind occurred during the interval —
 including the very first interval after startup.
 
+**What a disk has read and written since boot:**
+
+```
+check_disk_io "filter=name = 'vda'" "warn=none" "crit=none" "detail-syntax=${name}: read %(format_bytes(read_bytes_total)) in ${reads_total} operations, written %(format_bytes(write_bytes_total)) in ${writes_total}"
+OK: vda: read 2.568GB in 143147 operations, written 11.248GB in 46240
+```
+
 **Alerting on a busy disk (default thresholds):**
 
 The default check goes WARNING above 80% disk time and CRITICAL above 95%:

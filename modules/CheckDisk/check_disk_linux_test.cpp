@@ -245,3 +245,19 @@ TEST(CheckDiskLinuxDiskIo, TheDefaultLoadThresholdsAreOnBusyTime) {
   EXPECT_EQ(load.warning, "percent_disk_time > 80");
   EXPECT_EQ(load.critical, "percent_disk_time > 95");
 }
+
+TEST(CheckDiskLinuxDiskIo, TheTotalsAreThereFromTheFirstSample) {
+  disk_io_check::disk_io_data data;
+  ASSERT_TRUE(data.fetch());
+  long long read_bytes = 0;
+  for (const disk_io_check::disk_io &d : data.get()) {
+    ASSERT_TRUE(!!d.since_boot) << d.name;
+    if (d.name == "_Total") {
+      EXPECT_EQ(d.since_boot.value().read_bytes, read_bytes);
+      EXPECT_FALSE(!!d.get_busy_time_total());
+    } else {
+      read_bytes += d.since_boot.value().read_bytes;
+      EXPECT_TRUE(!!d.get_busy_time_total()) << d.name;
+    }
+  }
+}

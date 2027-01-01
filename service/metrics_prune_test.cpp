@@ -175,6 +175,39 @@ TEST(MetricsPrune, DuplicatesDropTheMetricsThatRestateUsedAndTotal) {
   EXPECT_TRUE(s.collapsed.empty());
 }
 
+// What each disk has done since boot differs, and `_Total` has none of it;
+// neither keeps an idle disk, or the total of one, from being a duplicate.
+TEST(MetricsPrune, CountersSinceBootDoNotKeepDisksApart) {
+  PB::Metrics::MetricsMessage message;
+  PB::Metrics::MetricsBundle *section = message.add_payload()->add_bundles();
+  section->set_key("disk");
+  PB::Metrics::MetricsBundle *io = section->add_children();
+  io->set_key("io");
+  const auto counters = [io](const std::string &name, const double value) {
+    const instance_scope d = for_instance(io, name, "disk");
+    for (const char *key : {"read_bytes", "write_bytes", "reads", "writes", "read_time", "write_time", "busy_time"}) d.metric(key).counter(value);
+  };
+  disk(io, "C:", 859, 98);
+  counters("C:", 6000000000.0);
+  disk(io, "D:", 0, 99);
+  counters("D:", 17);
+  disk(io, "HarddiskVolume1", 0, 99);
+  counters("HarddiskVolume1", 4);
+  disk(io, "_Total", 859, 98);
+
+  metrics_prune::rules r;
+  r.duplicates = true;
+  const metrics_prune::summary s = metrics_prune::apply(message, r);
+  ASSERT_EQ(2u, s.collapsed.size());
+  EXPECT_EQ("disk.io.HarddiskVolume1", s.collapsed[0].first);
+  EXPECT_EQ("disk.io.D:", s.collapsed[0].second);
+  EXPECT_EQ("disk.io._Total", s.collapsed[1].first);
+  EXPECT_EQ("disk.io.C:", s.collapsed[1].second);
+  const json::object out = flat(message);
+  EXPECT_TRUE(out.contains("disk.io.C:.reads_per_sec"));
+  EXPECT_FALSE(out.contains("disk.io.C:.read_bytes"));
+}
+
 TEST(MetricsPrune, TheRedundantListIsOnlyAppliedByDuplicates) {
   PB::Metrics::MetricsMessage message;
   PB::Metrics::MetricsBundle *mem = message.add_payload()->add_bundles();

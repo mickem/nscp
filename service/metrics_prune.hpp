@@ -153,6 +153,15 @@ struct metrics_prune {
         "disk.free.*.used_pct",
         // Disk I/O: idle is what busy leaves of the interval.
         "disk.io.*.percent_idle_time",
+        // And what it has done since boot, which the rates are taken from. It
+        // is different for every disk, so idle ones would never be duplicates.
+        "disk.io.*.read_bytes",
+        "disk.io.*.write_bytes",
+        "disk.io.*.reads",
+        "disk.io.*.writes",
+        "disk.io.*.read_time",
+        "disk.io.*.write_time",
+        "disk.io.*.busy_time",
         // CPU: idle = 100 - total.
         "system.cpu.*.idle",
         // Clock speed: current_mhz / max_mhz.

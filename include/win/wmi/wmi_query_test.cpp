@@ -371,6 +371,27 @@ TEST_F(WmiQueryTest, NullValueIsNoneForGetIntOptAndThrowsForGetInt) {
   }
 }
 
+// A uint32 past 2^31, as a busy performance counter has it. The row is this
+// process's own copy, so the value can be put there.
+TEST_F(WmiQueryTest, CounterIsReadAsUnsigned) {
+  if (!com_initialized_) {
+    GTEST_SKIP() << "COM not initialized";
+  }
+
+  wmi_impl::query q("SELECT NumberOfProcesses FROM Win32_OperatingSystem", "root\\cimv2", "", "");
+  wmi_impl::row_enumerator rows = q.execute();
+  ASSERT_TRUE(rows.has_next());
+  const wmi_impl::row& r = rows.get_next();
+  EXPECT_EQ(r.get_int("NumberOfProcesses"), r.get_counter("NumberOfProcesses"));
+
+  CComVariant value(static_cast<long>(-1294967296));
+  const CComBSTR name(L"NumberOfProcesses");
+  CComPtr<IWbemClassObject> object = r.row_obj;
+  ASSERT_TRUE(SUCCEEDED(object->Put(name, 0, &value, 0)));
+  EXPECT_EQ(r.get_int("NumberOfProcesses"), -1294967296LL);
+  EXPECT_EQ(r.get_counter("NumberOfProcesses"), 3000000000LL);
+}
+
 TEST_F(WmiQueryTest, RowToString) {
   if (!com_initialized_) {
     GTEST_SKIP() << "COM not initialized";

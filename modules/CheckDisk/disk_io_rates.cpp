@@ -22,11 +22,21 @@ disks_type from_counters(const sample &previous, const sample &current, const un
   // the summed deltas and not averaged from the rows.
   unsigned long long total_read_ns = 0, total_write_ns = 0, total_reads = 0, total_writes = 0;
   const double seconds = static_cast<double>(wall_ms) / 1000.0;
+  disk_io::totals total_since_boot;
 
   for (const sample::value_type &entry : current) {
     disk_io d;
     d.name = entry.first;
     d.percent_idle_time = 100;
+    disk_io::totals since_boot;
+    since_boot.read_bytes = static_cast<long long>(entry.second.bytes_read);
+    since_boot.write_bytes = static_cast<long long>(entry.second.bytes_written);
+    since_boot.reads = static_cast<long long>(entry.second.reads);
+    since_boot.writes = static_cast<long long>(entry.second.writes);
+    since_boot.read_ms = static_cast<long long>(entry.second.read_ns / 1000000ull);
+    since_boot.write_ms = static_cast<long long>(entry.second.write_ns / 1000000ull);
+    d.since_boot = since_boot;
+    total_since_boot.add(since_boot);
     const sample::const_iterator before = previous.find(entry.first);
     if (wall_ms >= min_wall_ms && before != previous.end()) {
       const counters &now = entry.second;
@@ -61,6 +71,7 @@ disks_type from_counters(const sample &previous, const sample &current, const un
     disks.push_back(d);
   }
   total.percent_idle_time = 100 - total.percent_disk_time;
+  total.since_boot = total_since_boot;
   if (total_reads > 0) total.read_latency = static_cast<double>(total_read_ns) / NS_PER_MS / static_cast<double>(total_reads);
   if (total_writes > 0) total.write_latency = static_cast<double>(total_write_ns) / NS_PER_MS / static_cast<double>(total_writes);
   if (total_reads + total_writes > 0)

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <boost/optional.hpp>
 #include <boost/thread/shared_mutex.hpp>
 #include <list>
 #include <map>
@@ -26,7 +27,9 @@ struct helper {
   static std::string perf_query;
   // Win32_PerfRawData_PerfDisk_LogicalDisk carries the PERF_AVERAGE_TIMER
   // latency counters; the formatted class only exposes them as whole seconds
-  // (uint32) which truncates any real disk latency to 0.
+  // (uint32) which truncates any real disk latency to 0. It is also where the
+  // totals since boot are.
+  static std::string raw_query;
   static std::string raw_latency_query;
   static std::string perf_namespace;
 };
@@ -53,6 +56,31 @@ struct disk_io {
   // count, which a 1-second sample mostly catches at 0 on a busy-but-coping
   // disk.
   double avg_queue_length;
+  // The counters behind the rates, since boot (since the disk was attached,
+  // on a disk that came later). Absent where they could not be read, which is
+  // Windows without its raw performance class. busy_ms, the time the disk had
+  // anything outstanding, is only counted on Linux.
+  struct totals {
+    long long read_bytes = 0;
+    long long write_bytes = 0;
+    long long reads = 0;
+    long long writes = 0;
+    long long read_ms = 0;
+    long long write_ms = 0;
+    boost::optional<long long> busy_ms;
+
+    // Another disk's counters on top of these, for the _Total row. Not
+    // busy_ms: the times two disks were busy overlap.
+    void add(const totals &other) {
+      read_bytes += other.read_bytes;
+      write_bytes += other.write_bytes;
+      reads += other.reads;
+      writes += other.writes;
+      read_ms += other.read_ms;
+      write_ms += other.write_ms;
+    }
+  };
+  boost::optional<totals> since_boot;
 
   disk_io()
       : read_bytes_per_sec(0),
@@ -90,6 +118,15 @@ struct disk_io {
   double get_write_latency() const { return write_latency; }
   double get_total_latency() const { return total_latency; }
   double get_avg_queue_length() const { return avg_queue_length; }
+  // A total by the member that holds it, or none when there are no totals.
+  boost::optional<long long> get_since_boot(long long totals::*member) const {
+    if (!since_boot) return boost::none;
+    return since_boot.value().*member;
+  }
+  boost::optional<long long> get_busy_time_total() const {
+    if (!since_boot) return boost::none;
+    return since_boot.value().busy_ms;
+  }
 
   std::string show() const { return name; }
 };
@@ -166,10 +203,14 @@ class disk_io_data {
   std::map<std::string, raw_latency_sample> prev_raw_;
   // Latency degrades independently of the rates: if the raw counter class is
   // unavailable the check keeps reporting rates and only the latency fields
-  // stay at 0 (fetch() logs and clears this on a permanent query failure).
-  bool fetch_latency_ = true;
+  // stay at 0 and the totals unknown (fetch() logs and clears this on a
+  // permanent query failure).
+  bool fetch_raw_ = true;
+  // And the latency does without the totals: cleared when the raw class can
+  // be queried for the one but not the other.
+  bool fetch_totals_ = true;
   disks_type query_perf(HANDLE abort_event);
-  void apply_latency(disks_type &disks, HANDLE abort_event);
+  void apply_raw(disks_type &disks, HANDLE abort_event);
 #else
   // Previous raw cumulative counters (per device) + timestamp, used to
   // compute per-second rates from them: /proc/diskstats on Linux, the IOKit

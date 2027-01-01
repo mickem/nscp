@@ -1,17 +1,17 @@
 windows:
 - source: WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` and `Win32_PerfRawData_PerfDisk_LogicalDisk` (`root\CIMV2`), sampled by the CheckDisk background collector
-  provides: per logical disk throughput, IOPS, queue length, busy/idle time, split I/O, latency
+  provides: per logical disk throughput, IOPS, queue length, busy/idle time, split I/O, latency, bytes, operations and time spent since boot
   without: Returns "Collector not started" when the module's collector is not running.
   requires:
   - Windows Management Instrumentation (`Winmgmt`) service
 linux:
 - source: '`/proc/diskstats`, sampled by the CheckDisk background collector'
-  provides: per block device throughput, IOPS, queue length, busy time, latency
+  provides: per block device throughput, IOPS, queue length, busy time, latency, bytes, operations and time spent since boot
   privilege: none
   without: Returns "Collector not started" when the module's collector is not running.
 macos:
 - source: IOKit registry - the `Statistics` of every `IOBlockStorageDriver`, sampled by the CheckDisk background collector
-  provides: per whole disk throughput, IOPS, latency, average queue length, busy share
+  provides: per whole disk throughput, IOPS, latency, average queue length, busy share, bytes, operations and time spent since boot
   privilege: none
   note: The same counters `iostat` reads. There is no instantaneous queue length; `percent_disk_time` is the time spent on requests as a share of the interval.
   without: Returns "Collector not started" when the module's collector is not running.
