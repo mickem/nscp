@@ -98,6 +98,7 @@ struct filter_obj_handler : native_context {
     registry_.add_float("pct", [](data_ptr o) { return o->pct; }, "Percentage keyword").no_perf();
     registry_.add_int_var("big", [](data_ptr o) { return o->big; }, "Large plain int keyword").no_perf();
     registry_.add_float("bigf", [](data_ptr o) { return o->bigf; }, "Large float keyword").no_perf();
+    registry_.add_precise_float("precise", [](data_ptr o) { return o->bigf; }, "Large float keyword with every digit").no_perf();
     registry_.add_float("smallf", [](data_ptr o) { return o->smallf; }, "Small/negative float keyword").no_perf();
     registry_.add_int_var("delta", parsers::where::type_size, [](data_ptr o) { return o->delta; }, "Signed byte-count keyword").no_perf();
     registry_.add_optional_int_var("oval", [](data_ptr o) { return o->oval; }, "unknown", "Optional int keyword").no_perf();
@@ -415,6 +416,12 @@ TEST(FilterRenderingFormatted, AnyOptionSwitchesFloatsToTheHumanRendering) {
   // three decimals, trailing zeros stripped" - so 2.7109375 renders "2.711"
   // where the unconfigured check rendered "2.71094".
   EXPECT_EQ(render_all("%(fraction)", {"byte-unit=KB"}), "1234.75, 0.25, 2.711");
+}
+
+TEST(FilterRenderingFormatted, PreciseFloatsShowEveryDigitAndFollowTheOptions) {
+  EXPECT_EQ(render_all("%(precise)"), "12345678.5, -9876543.25, 1000000");
+  EXPECT_EQ(render_all("%(precise)", {"decimals=0"}), render_all("%(bigf)", {"decimals=0"}));
+  EXPECT_EQ(render_all("%(precise)", {"decimal-separator=,"}), "12345678,5, -9876543,25, 1000000");
 }
 
 TEST(FilterRenderingFormatted, IntKeywordsAreNeverReformatted) {

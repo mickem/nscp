@@ -57,10 +57,10 @@ double avg_latency_ms(const unsigned long long cur_ticks, const unsigned long lo
 
 void disk_io::read_wmi(const wmi_impl::row &r) {
   name = r.get_string("Name");
-  read_bytes_per_sec = r.get_int("DiskReadBytesPersec");
-  write_bytes_per_sec = r.get_int("DiskWriteBytesPersec");
-  reads_per_sec = r.get_int("DiskReadsPersec");
-  writes_per_sec = r.get_int("DiskWritesPersec");
+  read_bytes_per_sec = static_cast<double>(r.get_int("DiskReadBytesPersec"));
+  write_bytes_per_sec = static_cast<double>(r.get_int("DiskWriteBytesPersec"));
+  reads_per_sec = static_cast<double>(r.get_int("DiskReadsPersec"));
+  writes_per_sec = static_cast<double>(r.get_int("DiskWritesPersec"));
   queue_length = r.get_int("CurrentDiskQueueLength");
   percent_disk_time = r.get_int("PercentDiskTime");
   percent_idle_time = r.get_int("PercentIdleTime");

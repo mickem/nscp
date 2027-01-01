@@ -276,7 +276,18 @@ TEST(ncpa_check_node, a_non_percentage_primary_keeps_its_perfdata_first) {
   walk_context ctx;
   ctx.opts.warning = "1000";
   const check_result result = nic->run_check(ctx, render_options());
-  EXPECT_EQ(result.stdout_text, "OK: Bytes_sent was 200.00 B (Bytes_recv: 100.00 B) | 'bytes_sent'=200.00B;1000;; 'bytes_recv'=100.00B;1000;;");
+  EXPECT_EQ(result.stdout_text, "OK: Bytes_sent was 200.00 B (Bytes_recv: 100.00 B) | 'bytes_sent'=200.00B;1000;; 'bytes_recv'=100.00B;;;");
+}
+
+// Swap on a host without any, where NCPA repeats the thresholds.
+TEST(ncpa_check_node, a_percentage_of_nothing_repeats_the_thresholds) {
+  auto swap = std::make_shared<runnable_parent_node>("swap", "percent", "%");
+  swap->add(leaf("percent", values_type{value::from_double(0)}, "%"));
+  swap->add(leaf("total", values_type{value::from_int(0)}, "B"));
+
+  walk_context ctx;
+  ctx.opts.warning = "80";
+  EXPECT_EQ(swap->run_check(ctx, render_options()).stdout_text, "OK: Percent was 0.00 % (Total: 0 B) | 'total'=0B;80;;");
 }
 
 TEST(ncpa_check_node, a_runnable_parent_without_its_primary_child_is_unknown) {

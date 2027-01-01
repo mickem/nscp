@@ -26,10 +26,10 @@ namespace po = boost::program_options;
 namespace network_check {
 
 std::string network_interface::get_received_human(parsers::where::evaluation_context context) const {
-  return str::format::format_byte_units(rx_bytes_per_sec, context->get_number_format());
+  return str::format::format_byte_units(get_received(), context->get_number_format());
 }
 std::string network_interface::get_sent_human(parsers::where::evaluation_context context) const {
-  return str::format::format_byte_units(tx_bytes_per_sec, context->get_number_format());
+  return str::format::format_byte_units(get_sent(), context->get_number_format());
 }
 std::string network_interface::get_total_human(parsers::where::evaluation_context context) const {
   return str::format::format_byte_units(get_total(), context->get_number_format());
@@ -50,6 +50,7 @@ filter_obj_handler::filter_obj_handler() {
       .add_string_var("enabled", &filter_obj::get_enabled, "True if the interface link is up")
       .add_string_var("MAC", &filter_obj::get_mac, "The hardware (MAC) address");
 
+  // Decimals, as a quiet interface has less than one packet a second.
   registry_.add_int_var("received", &filter_obj::get_received, "Bytes received per second")
       .add_int_perf("Bps", "", "_received")
       .add_int_var("sent", &filter_obj::get_sent, "Bytes sent per second")
@@ -58,8 +59,8 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_perf("Bps")
       .add_int_var("total", &filter_obj::get_total, "Deprecated alias for throughput (the name clashes with the generic total summary keyword).")
       .add_int_perf("Bps")
-      .add_int_var("received_packets", &filter_obj::get_received_packets, "Packets received per second")
-      .add_int_var("sent_packets", &filter_obj::get_sent_packets, "Packets sent per second")
+      .add_precise_float("received_packets", &filter_obj::get_received_packets, "Packets received per second")
+      .add_precise_float("sent_packets", &filter_obj::get_sent_packets, "Packets sent per second")
       .add_int_var("rx_errors", &filter_obj::get_rx_errors, "Cumulative receive errors since boot")
       .add_int_var("tx_errors", &filter_obj::get_tx_errors, "Cumulative transmit errors since boot")
       .add_int_var("rx_dropped", &filter_obj::get_rx_dropped, "Received packets dropped since boot")
@@ -181,8 +182,8 @@ namespace {
 void add_rates(const nscapi::metrics::instance_scope &nic, const network_interface &v) {
   // Rates, so no unit: a name ending in `_bytes` would say the sample is a
   // byte count, and `bytes per second` is not a unit OpenMetrics knows.
-  nic.metric("received").help("Bytes received per second").gauge(v.rx_bytes_per_sec);
-  nic.metric("sent").help("Bytes sent per second").gauge(v.tx_bytes_per_sec);
+  nic.metric("received").help("Bytes received per second").gauge(v.get_received());
+  nic.metric("sent").help("Bytes sent per second").gauge(v.get_sent());
   nic.metric("total").help("Bytes sent and received per second").gauge(v.get_total());
 }
 

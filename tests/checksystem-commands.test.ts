@@ -940,6 +940,27 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(messageOf(q)).toMatch(/=\d+(\/\d+){11}(,|$)/);
   });
 
+  it("check_network compares the packet rates with each other and a list", async () => {
+    const [rx, tx] = onWindows ? ["packets_in", "packets_out"] : ["received_packets", "sent_packets"];
+    const args = {
+      warning: `${rx} >= ${tx} or ${rx} < ${tx}`,
+      critical: `${rx} in (-1, -2)`,
+      "top-syntax": "%(list)",
+      "detail-syntax": `%(${rx})/%(${tx})`,
+      decimals: "0",
+    };
+    const q = await pollQuery(key, "check_network", args, (r) => r.result === WARNING);
+    expect(q.result).toBe(WARNING);
+    expect(messageOf(q)).toMatch(/^\d+\/\d+(, \d+\/\d+)*$/);
+  });
+
+  // One snapshot rendered the whole list, but the total is the rounded sum and
+  // not the sum of the rounded rows: each number shown is off by half at most.
+  const expectRoundedSum = (total: number, parts: number[]) => {
+    const sum = parts.reduce((a, b) => a + b, 0);
+    expect(Math.abs(total - sum)).toBeLessThanOrEqual((parts.length + 1) / 2);
+  };
+
   it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
     const args = {
       total: "true",
@@ -967,8 +988,7 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(total).toHaveLength(1);
     expect(rows[rows.length - 1].name).toBe("total");
     expect(interfaces.length).toBeGreaterThan(0);
-    // One snapshot rendered the whole list, so the sum is exact.
-    expect(total[0].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+    expectRoundedSum(total[0].throughput, interfaces.map((r) => r.throughput));
   });
 
   it("check_network total=only reports the total alone, of the interfaces the filter keeps", async () => {
@@ -1070,7 +1090,7 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     const interfaces = rows.filter((r) => r.name !== "total");
     expect(interfaces.length).toBeGreaterThan(0);
     expect(rows[rows.length - 1].name).toBe("total");
-    expect(rows[rows.length - 1].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+    expectRoundedSum(rows[rows.length - 1].throughput, interfaces.map((r) => r.throughput));
   });
 
   it("check_network thresholds apply to the total, and total=false is the check as it was", async () => {

@@ -286,6 +286,21 @@ struct function_registry {
     return *this;
   }
 
+  // A decimal shown with every digit it has: a bare float is written with six,
+  // and in scientific notation past a million. The number options (decimals,
+  // decimal-separator, ...) apply to the text as they do to any float.
+  function_registry<T>& add_precise_float(std::string key, std::function<double(T)> f_fun, std::string description) {
+    add_human_string_context(
+        key,
+        [f_fun](auto obj, auto context) {
+          const str::number_format& format = context->get_number_format();
+          return format.is_default() ? str::no_locale::shortest(f_fun(obj)) : str::render_number(f_fun(obj), format);
+        },
+        "");
+    // Last, so that a chained add_float_perf() is for the number.
+    return add_float(key, f_fun, description);
+  }
+
   registry_adders_variables_int<T> add_int_legacy() { return registry_adders_variables_int<T>(this); }
   function_registry<T>& add_string_var(std::string key, std::function<std::string(T)> s_fun, std::string description) {
     std::shared_ptr<filter_variable<T>> var(new filter_variable<T>(key, type_string, description));

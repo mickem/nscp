@@ -199,6 +199,14 @@ long long row::get_counter(const std::string &col) const {
   return get_int(col);
 }
 
+bool row::is_32_bit(const std::string &col) const {
+  const CComBSTR bCol(utf8::cvt<std::wstring>(col).c_str());
+  CComVariant vValue;
+  const HRESULT hr = row_obj->Get(bCol, 0, &vValue, nullptr, nullptr);
+  if (FAILED(hr)) throw wmi_exception(hr, "Failed to get value for " + col);
+  return vValue.vt == VT_I4;
+}
+
 std::string row::get_string_or_empty(const std::string &col) const {
   try {
     const std::string value = get_string(col);

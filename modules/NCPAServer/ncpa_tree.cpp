@@ -159,17 +159,17 @@ runnable_parent_node &runnable_parent_node::set_add_primary_to_perfdata(const bo
 }
 
 check_result runnable_parent_node::run_check(const walk_context &ctx, const render_options &ropts) const {
-  // A percentage primary describes a share of `total`, so the siblings' own
-  // perfdata must not repeat the thresholds - a non-zero total is the flag
-  // that suppresses them.
-  double total = 0;
+  // The thresholds are for the primary value, so the siblings' perfdata does
+  // not repeat them. NCPA does repeat them for a percentage of nothing (swap
+  // on a host without any), and so does this.
+  bool sibling_thresholds = false;
   if (primary_unit_ == "%") {
     if (const node_ptr total_node = find("total")) {
       if (const auto *leaf = dynamic_cast<const leaf_node *>(total_node.get())) {
         values_type vals;
         std::string unit;
         leaf->resolve(ctx, vals, unit);
-        if (!vals.empty() && !vals[0].is_string) total = vals[0].number;
+        if (!vals.empty() && !vals[0].is_string) sibling_thresholds = vals[0].number == 0;
       }
     }
   }
@@ -200,7 +200,7 @@ check_result runnable_parent_node::run_check(const walk_context &ctx, const rend
     r.use_prefix = false;
     r.use_perfdata = false;
     r.primary = false;
-    r.primary_total = total;
+    r.perfdata_thresholds = sibling_thresholds;
     r.secondary_data = true;
     r.node_name = child->name();
     const check_result res = child->run_check(ctx, r);

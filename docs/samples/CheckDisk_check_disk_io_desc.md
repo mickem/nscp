@@ -9,7 +9,9 @@ The keywords fall into three groups:
   `write_bytes_per_sec`, `total_bytes_per_sec`, `split_io_per_sec`: how much
   work the disk is doing. These have no universally meaningful thresholds — a
   healthy datastore may sustain thousands of IOPS while a saturated one
-  struggles at hundreds.
+  struggles at hundreds. Operations per second have up to three decimals on
+  Linux and macOS, so a disk that does one read in ten seconds reads 0.1. On
+  Windows they are whole numbers, as bytes per second are everywhere.
 * **Saturation** — `percent_disk_time`, `percent_idle_time`, `queue_length`,
   and the latency keywords (`read_latency`, `write_latency`, `total_latency`,
   in milliseconds): whether the storage is keeping up.

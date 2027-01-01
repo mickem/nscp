@@ -43,15 +43,13 @@ inline std::string ihextos(unsigned int i) {
 template <typename T>
 std::string xtos_non_sci(T i) {
   std::stringstream ss;
-  if (i < 10) ss.precision(20);
+  // Five decimals, rounded: cutting the text instead writes 2.4 as 2.39999.
+  ss.precision(5);
   ss << std::noshowpoint << std::fixed << i;
   std::string s = ss.str();
   const auto pos = s.find('.');
   // 1234456 => 1234456
   if (pos == std::string::npos) return s;
-  // 12340.0000001234 => 12340.000000
-  if (s.length() - pos > 6) s = s.substr(0, pos + 6);
-
   const auto dot_pos = s.find_last_of('.');
   // 12345600 -> 12345600
   if (dot_pos == std::string::npos) return s;

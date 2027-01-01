@@ -28,10 +28,10 @@ void disk_io::build_metrics(PB::Metrics::MetricsBundle *section) const {
   const instance_scope io = for_instance(section, name, "disk");
   // The eight rates carry no unit: they are already per-second values, and a
   // name ending in `_bytes` would claim the sample is a byte count.
-  io.metric("read_bytes_per_sec").help("Bytes read per second").gauge(read_bytes_per_sec);
-  io.metric("write_bytes_per_sec").help("Bytes written per second").gauge(write_bytes_per_sec);
-  io.metric("reads_per_sec").help("Read operations per second").gauge(reads_per_sec);
-  io.metric("writes_per_sec").help("Write operations per second").gauge(writes_per_sec);
+  io.metric("read_bytes_per_sec").help("Bytes read per second").gauge(get_read_bytes_per_sec());
+  io.metric("write_bytes_per_sec").help("Bytes written per second").gauge(get_write_bytes_per_sec());
+  io.metric("reads_per_sec").help("Read operations per second").gauge(get_reads_per_sec());
+  io.metric("writes_per_sec").help("Write operations per second").gauge(get_writes_per_sec());
   io.metric("queue_length").help("Requests queued on the disk").gauge(queue_length);
   io.metric("percent_disk_time").help("Share of the interval the disk was busy").gauge(percent_disk_time);
   io.metric("percent_idle_time").help("Share of the interval the disk was idle").gauge(percent_idle_time);
@@ -83,12 +83,13 @@ typedef modern_filter::modern_filters<filter_obj, filter_obj_handler> filter_typ
 filter_obj_handler::filter_obj_handler() {
   registry_.add_string_var("name", &filter_obj::get_name, "Logical disk name (e.g. C:, D:, _Total)");
 
+  // Decimals, as a quiet disk does less than one operation a second.
   registry_.add_int_var("read_bytes_per_sec", &filter_obj::get_read_bytes_per_sec, "Bytes read per second")
       .add_int_var("write_bytes_per_sec", &filter_obj::get_write_bytes_per_sec, "Bytes written per second")
       .add_int_var("total_bytes_per_sec", &filter_obj::get_total_bytes_per_sec, "Total bytes per second (read + write)")
-      .add_int_var("reads_per_sec", &filter_obj::get_reads_per_sec, "Read IOPS")
-      .add_int_var("writes_per_sec", &filter_obj::get_writes_per_sec, "Write IOPS")
-      .add_int_var("iops", &filter_obj::get_iops, "Total IOPS (reads + writes)")
+      .add_precise_float("reads_per_sec", &filter_obj::get_reads_per_sec, "Read IOPS")
+      .add_precise_float("writes_per_sec", &filter_obj::get_writes_per_sec, "Write IOPS")
+      .add_precise_float("iops", &filter_obj::get_iops, "Total IOPS (reads + writes)")
       .add_int_var("queue_length", &filter_obj::get_queue_length, "Current disk queue length")
       // Suffixed like the latencies below. percent_disk_time is this check's
       // primary metric and keeps the bare perf-syntax alias; every other

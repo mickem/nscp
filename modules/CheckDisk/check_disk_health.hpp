@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <list>
 #include <nscapi/protobuf/command.hpp>
 #include <string>
@@ -24,10 +25,13 @@ struct disk_health {
   long long user_free;
 
   // I/O metrics (from disk_io_check)
-  long long read_bytes_per_sec;
-  long long write_bytes_per_sec;
-  long long reads_per_sec;
-  long long writes_per_sec;
+  // The rates as measured. The accessors round them for the report - bytes to a
+  // whole number, operations to three decimals - so that a sum is rounded
+  // once, and not added up from rounded parts.
+  double read_bytes_per_sec;
+  double write_bytes_per_sec;
+  double reads_per_sec;
+  double writes_per_sec;
   long long queue_length;
   long long percent_disk_time;
   long long percent_idle_time;
@@ -85,12 +89,12 @@ struct disk_health {
   long long get_used_pct() const { return total == 0 ? 0 : ((total - free) * 100 / total); }
 
   // I/O accessors
-  long long get_read_bytes_per_sec() const { return read_bytes_per_sec; }
-  long long get_write_bytes_per_sec() const { return write_bytes_per_sec; }
-  long long get_total_bytes_per_sec() const { return read_bytes_per_sec + write_bytes_per_sec; }
-  long long get_reads_per_sec() const { return reads_per_sec; }
-  long long get_writes_per_sec() const { return writes_per_sec; }
-  long long get_iops() const { return reads_per_sec + writes_per_sec; }
+  long long get_read_bytes_per_sec() const { return std::llround(read_bytes_per_sec); }
+  long long get_write_bytes_per_sec() const { return std::llround(write_bytes_per_sec); }
+  long long get_total_bytes_per_sec() const { return std::llround(read_bytes_per_sec + write_bytes_per_sec); }
+  double get_reads_per_sec() const { return disk_io_check::rounded_rate(reads_per_sec); }
+  double get_writes_per_sec() const { return disk_io_check::rounded_rate(writes_per_sec); }
+  double get_iops() const { return disk_io_check::rounded_rate(reads_per_sec + writes_per_sec); }
   long long get_queue_length() const { return queue_length; }
   long long get_percent_disk_time() const { return percent_disk_time; }
   long long get_percent_idle_time() const { return percent_idle_time; }

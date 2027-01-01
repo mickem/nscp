@@ -182,10 +182,10 @@ bool disk_io_data::fetch(const threads::stop_signal *) {
       const unsigned long long d_writes = delta(raw[2], p[2]);
       const unsigned long long d_read_ms = delta(raw[5], p[5]);
       const unsigned long long d_write_ms = delta(raw[6], p[6]);
-      d.reads_per_sec = static_cast<long long>(d_reads / dt);
-      d.read_bytes_per_sec = static_cast<long long>(delta(raw[1], p[1]) * SECTOR_BYTES / dt);
-      d.writes_per_sec = static_cast<long long>(d_writes / dt);
-      d.write_bytes_per_sec = static_cast<long long>(delta(raw[3], p[3]) * SECTOR_BYTES / dt);
+      d.reads_per_sec = static_cast<double>(d_reads) / dt;
+      d.read_bytes_per_sec = static_cast<double>(delta(raw[1], p[1]) * SECTOR_BYTES) / dt;
+      d.writes_per_sec = static_cast<double>(d_writes) / dt;
+      d.write_bytes_per_sec = static_cast<double>(delta(raw[3], p[3]) * SECTOR_BYTES) / dt;
       long long pct = static_cast<long long>((delta(raw[4], p[4]) / (dt * 1000.0)) * 100.0);
       if (pct > 100) pct = 100;
       d.percent_disk_time = pct;

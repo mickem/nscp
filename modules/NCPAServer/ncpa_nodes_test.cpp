@@ -1034,6 +1034,16 @@ TEST(ncpa_physical, a_platform_without_the_busy_time_leaves_it_out) {
             R"("write_bytes":[2,"B"],"read_count":[3,"c"]}}})");
 }
 
+// check_disk_io gives operations with decimals; NCPA's node is a count.
+TEST(ncpa_physical, a_rate_with_decimals_is_shown_as_a_whole_number) {
+  fake_agent agent;
+  agent.messages["check_disk_io"] = "1:" + record_of({"sda", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0.8", "3.4"});
+  walk_context ctx;
+  ctx.opts.delta = true;
+  EXPECT_EQ(check(agent, {"disk", "physical", "sda", "read_count"}, ctx).stdout_text, "OK: Read_count was 1 c/s | 'read_count'=1c/s;;;");
+  EXPECT_EQ(check(agent, {"disk", "physical", "sda", "write_count"}, ctx).stdout_text, "OK: Write_count was 3 c/s | 'write_count'=3c/s;;;");
+}
+
 TEST(ncpa_physical, a_walk_of_the_disks_has_both_and_one_of_the_volumes_only_them) {
   fake_agent agent;
   const std::string both = walk(walk_section(agent, {"disk"}));
