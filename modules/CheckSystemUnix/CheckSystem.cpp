@@ -430,7 +430,9 @@ void CheckSystem::fetchFacts(const nscapi::facts::request &request, nscapi::fact
     // taken, so a consumer shows the age of the values rather than the age of
     // the round. `manual` re-reads, which is the escape hatch for a host that
     // genuinely did change underneath.
-    const host_facts::snapshot snap = facts_cache_.get(request.reason(), []() { return system_facts::gather(); });
+    host_facts::snapshot snap = facts_cache_.get(request.reason(), []() { return system_facts::gather(); });
+    // The one value that changes without a reboot, and cheap to read.
+    if (want_os) snap.values.zone = system_facts::read_timezone();
     host_facts::publish_facts(snap, want_os, want_hardware, response);
   }
 

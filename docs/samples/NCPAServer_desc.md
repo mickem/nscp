@@ -183,7 +183,8 @@ check's own message as UNKNOWN.
     `delta` on anything but an interface or the bytes and counts of a disk - and on `system/time`, which no check
     measures, answer UNKNOWN with a message saying so. Without thresholds those options work as in NCPA.
     `aggregate=avg`, what the Nagios XI wizard sends, is judged on `check_cpu`'s `total` row.
-*   `system/timezone`, like NCPA's, is read when the agent starts: restart it after changing the time zone.
+*   `system/timezone` follows a changed time zone at the next round of facts (every hour by default); NCPA needs a
+    restart.
 *   `system/processor` is the architecture; NCPA's is what `uname -p` prints, which is empty on Debian and
     Ubuntu, and on Windows the CPU's name (`Intel64 Family 15 Model 107 Stepping 1, GenuineIntel`).
 *   `memory/virtual/used` off Windows is total less available, the share `percent` is computed from; psutil, and so

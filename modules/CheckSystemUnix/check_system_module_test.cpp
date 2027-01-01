@@ -14,8 +14,10 @@
 // depends on what the host is running.
 
 #include <gtest/gtest.h>
+#include <time.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <facts/service_facts.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/facts.hpp>
@@ -239,6 +241,33 @@ TEST_F(CheckSystemModule, InstalledServicesAreNotCollectedAtStartup) {
     EXPECT_EQ(set.error().find("Not collected during startup"), 0u) << set.error();
   }
   EXPECT_TRUE(found);
+}
+
+// The `os` set is read once and then reported from a cache, but the time zone
+// can change under a running agent.
+TEST_F(CheckSystemModule, AChangedTimeZoneIsReportedOnTheNextRound) {
+  core().set_setting(std::string(kRoot) + "/facts", "os", "true");
+  ASSERT_TRUE(load());
+  const auto round = [this]() {
+    nscapi::facts::response response;
+    module_.fetchFacts(facts_request("scheduled"), response);
+    return response.to_message().SerializeAsString();
+  };
+  const char *const before = std::getenv("TZ");
+  const std::string saved = before == nullptr ? "" : before;
+  ::setenv("TZ", "AAA-1", 1);
+  const std::string first = round();
+  ::setenv("TZ", "BBB-2", 1);
+  const std::string second = round();
+  if (before == nullptr) {
+    ::unsetenv("TZ");
+  } else {
+    ::setenv("TZ", saved.c_str(), 1);
+  }
+  ::tzset();
+  EXPECT_NE(first.find("AAA"), std::string::npos);
+  EXPECT_NE(second.find("BBB"), std::string::npos);
+  EXPECT_EQ(second.find("AAA"), std::string::npos);
 }
 
 // A reload that turns a set off stops producing it.

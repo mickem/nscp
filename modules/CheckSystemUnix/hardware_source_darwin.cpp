@@ -245,7 +245,6 @@ host_facts::facts system_facts::gather() {
   if (sysctlbyname("hw.memsize", &memsize, &length, nullptr, 0) == 0) in.memory_bytes = memsize;
 
   host_facts::facts f = build(in);
-  f.zone = read_timezone();
   // Firmware first is right where a CPU's hypervisor bit can be set on bare
   // metal (Hyper-V and VBS hosts). On macOS kern.hv_vmm_present is set only
   // inside a guest, and "Apple" plus a model identifier is what every guest

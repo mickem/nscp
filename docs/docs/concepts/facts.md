@@ -96,7 +96,7 @@ another bundle's choices.
 | Set                  | Produced by | Key, in section                                  | Cost |
 |----------------------|-------------|--------------------------------------------------|------|
 | `agent`              | the core    | `agent`, `[/settings/facts]`                     | none |
-| `os`                 | CheckSystem | `os`, `[/settings/system/windows/facts]` or `[/settings/system/unix/facts]` | none: read once at start |
+| `os`                 | CheckSystem | `os`, `[/settings/system/windows/facts]` or `[/settings/system/unix/facts]` | none: read once at start, the time zone every round |
 | `hardware`           | CheckSystem | `hardware`, same section                         | none: read once at start |
 | `network.interfaces` | CheckSystem | `network.interfaces`, same section               | low: read every round, no WMI, nothing forked |
 | `software.installed` | CheckSystem | `software.installed`, same section               | the highest here: every round, a walk of the registry's Uninstall hives or one forked package-manager query |
@@ -185,9 +185,9 @@ see [Joining a guest to its virtual machine](#joining-a-guest-to-its-virtual-mac
 It is reported on Windows and Linux, never inside a container, and on Linux
 only when the agent runs as root.
 
-Both are read once, when the module starts, because hardly any of it can change
-without a reboot. A manual refresh reads them again, which is what a changed
-time zone needs.
+Both are read once, when the module starts, because none of it can change
+without a reboot. The exception is `timezone`, which is read on every round. A
+manual refresh reads all of it again.
 
 ### `network.interfaces`
 
