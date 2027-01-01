@@ -51,7 +51,9 @@ std::string zone_name(const std::string &tz, const std::string &localtime_link, 
   if (!tz.empty()) {
     // ":Europe/Stockholm" and "Europe/Stockholm" mean the same.
     const std::string value = tz[0] == ':' ? tz.substr(1) : tz;
-    return !value.empty() && value[0] == '/' ? below_zoneinfo(value) : value;
+    // "/etc/localtime" is the host's own zone, so what names that one names it
+    // too. Another file outside the zone database has no name to report.
+    if (value != "/etc/localtime") return !value.empty() && value[0] == '/' ? below_zoneinfo(value) : value;
   }
   const std::string linked = below_zoneinfo(localtime_link);
   // A copied /etc/localtime names nothing; Debian keeps the name beside it.

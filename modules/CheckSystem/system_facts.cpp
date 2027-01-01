@@ -156,7 +156,9 @@ host_facts::time_zone read_timezone() {
   // Both are fixed arrays of 32, and a full one need not be terminated.
   const auto text = [](const wchar_t(&field)[32]) { return utf8::cvt<std::string>(std::wstring(field, std::find(field, field + 32, L'\0'))); };
   out.standard = text(info.StandardName);
-  out.daylight = text(info.DaylightName);
+  // Windows has a daylight name for a zone that never switches as well; the
+  // month of the switch is what tells them apart.
+  if (info.DaylightDate.wMonth != 0) out.daylight = text(info.DaylightName);
   out.has_utc_offset = true;
   out.utc_offset_minutes = -(info.Bias + info.StandardBias);
   return out;

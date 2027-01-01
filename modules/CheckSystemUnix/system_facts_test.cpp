@@ -224,6 +224,11 @@ TEST(system_facts_zone, the_name_comes_from_tz_then_the_link_then_the_debian_fil
   EXPECT_EQ("Asia/Tokyo", zone_name(":Asia/Tokyo", "/usr/share/zoneinfo/Etc/UTC", "Etc/UTC"));
   EXPECT_EQ("Asia/Tokyo", zone_name("/usr/share/zoneinfo/Asia/Tokyo", "", ""));
   EXPECT_EQ("", zone_name("", "/etc/my-zone", ""));
+  // TZ can name the host's own zone by its file.
+  EXPECT_EQ("Europe/Stockholm", zone_name(":/etc/localtime", "/usr/share/zoneinfo/Europe/Stockholm", ""));
+  EXPECT_EQ("Asia/Tokyo", zone_name("/etc/localtime", "", "Asia/Tokyo"));
+  // Any other file is not the host's zone.
+  EXPECT_EQ("", zone_name("/opt/my-zone", "/usr/share/zoneinfo/Europe/Stockholm", "Europe/Stockholm"));
 }
 
 TEST(system_facts_zone, standard_time_is_the_half_year_closer_to_utc_on_both_hemispheres) {

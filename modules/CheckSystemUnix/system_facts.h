@@ -70,7 +70,10 @@ struct zone_sample {
   long offset_seconds = 0;
 };
 
-// The zone from what is in force in January and in July. Pure.
+// The zone from what is in force in January and in July. Pure. Not from
+// tm_isdst, which some zone databases set in Ireland's winter. A zone whose
+// standard offset changes between the two reads as one with daylight time for
+// that year.
 host_facts::time_zone make_timezone(const std::string &name, const zone_sample &january, const zone_sample &july);
 
 // The zone's database name ("Europe/Stockholm") from the TZ variable, which

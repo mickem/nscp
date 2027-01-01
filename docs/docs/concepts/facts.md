@@ -173,11 +173,14 @@ already is the build number.
 |----------------------|--------------------|---------|
 | `name`               | `Europe/Stockholm` | the zone; on Windows its key name, e.g. `W. Europe Standard Time` |
 | `standard`           | `CET`              | what the system calls standard time; on Windows in the system's language |
-| `daylight`           | `CEST`             | what it calls daylight saving time; omitted when that is the same name |
+| `daylight`           | `CEST`             | what it calls daylight saving time; omitted for a zone without it |
 | `utc_offset_minutes` | `60`               | standard time's offset from UTC, positive to the east |
 
 The offset does not follow daylight saving time, so the document does not
-change twice a year by itself.
+change twice a year by itself. On Linux and macOS standard time is the one
+closer to UTC of what is in force in mid-January and in mid-July, so a zone that
+changes its standard time between the two is reported as having daylight saving
+time for that year.
 
 `smbios_uuid` is the machine's SMBIOS system UUID, the key that joins an
 agent running inside a virtual machine to the hypervisor's record of that VM:
