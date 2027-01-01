@@ -18,7 +18,6 @@
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <str/format.hpp>
-#include <str/no_locale.hpp>
 
 #include "realtime_thread.hpp"
 
@@ -51,14 +50,7 @@ filter_obj_handler::filter_obj_handler() {
       .add_string_var("enabled", &filter_obj::get_enabled, "True if the interface link is up")
       .add_string_var("MAC", &filter_obj::get_mac, "The hardware (MAC) address");
 
-  // Decimals, as a quiet interface has less than one packet a second. The text
-  // is given because a bare double is cut to six digits.
-  const auto value = [](double (filter_obj::*get)() const) {
-    return [get](const std::shared_ptr<filter_obj> &obj) { return boost::optional<double>(((*obj).*get)()); };
-  };
-  const auto text = [](double (filter_obj::*get)() const) {
-    return [get](const std::shared_ptr<filter_obj> &obj) { return str::no_locale::shortest(((*obj).*get)()); };
-  };
+  // Decimals, as a quiet interface has less than one packet a second.
   registry_.add_int_var("received", &filter_obj::get_received, "Bytes received per second")
       .add_int_perf("Bps", "", "_received")
       .add_int_var("sent", &filter_obj::get_sent, "Bytes sent per second")
@@ -67,9 +59,8 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_perf("Bps")
       .add_int_var("total", &filter_obj::get_total, "Deprecated alias for throughput (the name clashes with the generic total summary keyword).")
       .add_int_perf("Bps")
-      .add_optional_float_var("received_packets", value(&filter_obj::get_received_packets), text(&filter_obj::get_received_packets), "",
-                              "Packets received per second")
-      .add_optional_float_var("sent_packets", value(&filter_obj::get_sent_packets), text(&filter_obj::get_sent_packets), "", "Packets sent per second")
+      .add_precise_float("received_packets", &filter_obj::get_received_packets, "Packets received per second")
+      .add_precise_float("sent_packets", &filter_obj::get_sent_packets, "Packets sent per second")
       .add_int_var("rx_errors", &filter_obj::get_rx_errors, "Cumulative receive errors since boot")
       .add_int_var("tx_errors", &filter_obj::get_tx_errors, "Cumulative transmit errors since boot")
       .add_int_var("rx_dropped", &filter_obj::get_rx_dropped, "Received packets dropped since boot")

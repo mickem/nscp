@@ -13,7 +13,6 @@
 #include <parsers/where/format_functions.hpp>
 #include <set>
 #include <str/format.hpp>
-#include <str/no_locale.hpp>
 #include <str/xtos.hpp>
 #include <string>
 
@@ -190,20 +189,13 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_perf("B", "", "_total");
 
   // I/O metrics
-  // Decimals, as a quiet disk does less than one operation a second. The text
-  // is given because a bare double is cut to six digits.
-  const auto value = [](double (filter_obj::*get)() const) {
-    return [get](const std::shared_ptr<filter_obj> &obj) { return boost::optional<double>(((*obj).*get)()); };
-  };
-  const auto text = [](double (filter_obj::*get)() const) {
-    return [get](const std::shared_ptr<filter_obj> &obj) { return str::no_locale::shortest(((*obj).*get)()); };
-  };
+  // Decimals, as a quiet disk does less than one operation a second.
   registry_.add_int_var("read_bytes_per_sec", &filter_obj::get_read_bytes_per_sec, "Bytes read per second")
       .add_int_var("write_bytes_per_sec", &filter_obj::get_write_bytes_per_sec, "Bytes written per second")
       .add_int_var("total_bytes_per_sec", &filter_obj::get_total_bytes_per_sec, "Total bytes per second (read + write)")
-      .add_optional_float_var("reads_per_sec", value(&filter_obj::get_reads_per_sec), text(&filter_obj::get_reads_per_sec), "", "Read IOPS")
-      .add_optional_float_var("writes_per_sec", value(&filter_obj::get_writes_per_sec), text(&filter_obj::get_writes_per_sec), "", "Write IOPS")
-      .add_optional_float_var("iops", value(&filter_obj::get_iops), text(&filter_obj::get_iops), "", "Total IOPS (reads + writes)")
+      .add_precise_float("reads_per_sec", &filter_obj::get_reads_per_sec, "Read IOPS")
+      .add_precise_float("writes_per_sec", &filter_obj::get_writes_per_sec, "Write IOPS")
+      .add_precise_float("iops", &filter_obj::get_iops, "Total IOPS (reads + writes)")
       .add_int_var("queue_length", &filter_obj::get_queue_length, "Current disk queue length")
       .add_int_perf("", "", "_queue_length")
       .add_int_var("percent_disk_time", &filter_obj::get_percent_disk_time, "Percent of time the disk is busy")

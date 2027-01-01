@@ -96,6 +96,18 @@ node_type add_convert_node(node_type subject, const value_type new_type) {
   return subject;
 }
 
+// Move every item of a list into the float domain, for `float in (1, 2.5)`.
+// False when it is no list, or an item is not a number.
+bool make_float_list(const object_converter &converter, const node_type &list) {
+  const std::list<node_type> items = list->get_list_value(converter);
+  if (items.empty()) return false;
+  for (const node_type &item : items) {
+    if (!type_is_float(item->infer_type(converter, type_float))) return false;
+  }
+  list->set_type(type_float);
+  return true;
+}
+
 bool is_comparison_operator(const operators op) { return op == op_eq || op == op_ne || op == op_lt || op == op_le || op == op_gt || op == op_ge; }
 
 value_type infer_binary_type(const object_converter &converter, const operators op, node_type &left, node_type &right) {
@@ -109,6 +121,9 @@ value_type infer_binary_type(const object_converter &converter, const operators 
       rt = right->infer_type(converter, lt);
   }
   if (lt == rt) return lt;
+  // A list has no value of its own to convert, so its items have to join a
+  // float on the left one by one.
+  if ((op == op_in || op == op_nin) && lt == type_float && make_float_list(converter, right)) return type_float;
   // Numbers win over text in comparisons: when one side is plainly numeric
   // and the other is a string, invite the string side into the float domain.
   // Nodes that can join re-type themselves - a string variable parses its

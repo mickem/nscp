@@ -940,6 +940,20 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(messageOf(q)).toMatch(/=\d+(\/\d+){11}(,|$)/);
   });
 
+  it("check_network compares the packet rates with each other and a list", async () => {
+    const [rx, tx] = onWindows ? ["packets_in", "packets_out"] : ["received_packets", "sent_packets"];
+    const args = {
+      warning: `${rx} >= ${tx} or ${rx} < ${tx}`,
+      critical: `${rx} in (-1, -2)`,
+      "top-syntax": "%(list)",
+      "detail-syntax": `%(${rx})/%(${tx})`,
+      decimals: "0",
+    };
+    const q = await pollQuery(key, "check_network", args, (r) => r.result === WARNING);
+    expect(q.result).toBe(WARNING);
+    expect(messageOf(q)).toMatch(/^\d+\/\d+(, \d+\/\d+)*$/);
+  });
+
   it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
     const args = {
       total: "true",

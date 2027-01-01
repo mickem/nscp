@@ -1,6 +1,6 @@
 ---
 icon: "🎯"
-modules: [CheckSystem, CheckSystemUnix, CheckDisk, NCPAServer]
+modules: [CheckSystem, CheckSystemUnix, CheckDisk, NCPAServer, filters]
 action: conditional
 ---
 **Slow disk and packet rates are no longer cut off, and Windows packet counts leave out discards.**
@@ -14,6 +14,12 @@ action: conditional
   thresholds on very low rates, such as `reads_per_sec > 0`, which can trip
   where they did not, and scripts that expect whole numbers. Disk rates on
   Windows are still whole, as Windows counts them so.
+  `decimals=0` shows them without decimals in the message; thresholds and
+  performance data keep them.
+- **Performance data of every check is rounded**, where it was cut off after
+  five decimals: 2.4 could be written as 2.39999.
+- **`in` and `not in` work on keywords with decimals**, such as
+  `read_latency in (0, 1.5)`, which ended in UNKNOWN.
 - **Bytes, errors and discards per second** stay whole numbers, rounded to the
   nearest. So are all rates the NCPA server shows.
 - **Windows: `packets_in`** and the metrics `received_packets` and

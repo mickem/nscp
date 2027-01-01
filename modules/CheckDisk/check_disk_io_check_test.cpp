@@ -117,6 +117,28 @@ TEST(CheckDiskIo, OperationsAreReportedWithDecimals) {
   EXPECT_DOUBLE_EQ(response.lines(0).perf(0).float_value().value(), 0.8);
 }
 
+TEST(CheckDiskIo, OperationsCompareWithEachOtherAndAList) {
+  disk_io_check::disk_io d;
+  d.name = "sda";
+  d.reads_per_sec = 2.4;
+  d.writes_per_sec = 1;
+  const auto run = [&d](const std::vector<std::string> &args) {
+    PB::Commands::QueryRequestMessage::Request request;
+    request.set_command("check_disk_io");
+    for (const char *arg : {"filter=none", "critical=none", "top-syntax=%(list)", "detail-syntax=%(reads_per_sec)"}) request.add_arguments(arg);
+    for (const std::string &arg : args) request.add_arguments(arg);
+    PB::Commands::QueryResponseMessage::Response response;
+    disk_io_check::check::check_disk_io(request, &response, {d});
+    return response;
+  };
+  EXPECT_EQ(run({"warning=reads_per_sec > writes_per_sec"}).result(), PB::Common::ResultCode::WARNING);
+  EXPECT_EQ(run({"warning=reads_per_sec < writes_per_sec"}).result(), PB::Common::ResultCode::OK);
+  EXPECT_EQ(run({"warning=writes_per_sec in (0, 1)"}).result(), PB::Common::ResultCode::WARNING);
+  EXPECT_EQ(run({"warning=reads_per_sec in (0, 1)"}).result(), PB::Common::ResultCode::OK);
+  EXPECT_EQ(all_messages(run({"warning=none", "decimals=0"})), "2");
+  EXPECT_EQ(all_messages(run({"warning=none", "decimal-separator=,"})), "2,4");
+}
+
 TEST(CheckDiskIo, PerfConfigOverridesTheLabel) {
   // Both halves of the name stay configurable per keyword.
   PB::Commands::QueryResponseMessage::Response response;
