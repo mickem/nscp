@@ -234,6 +234,20 @@ TEST(RawCounter, A32BitCounterGoesOnWhenItStartsOver) {
   EXPECT_EQ(raw_counter::from_32bit(10u).after(total), 2 * 4294967296LL + 10);
 }
 
+// From above half the range a reset cannot be told from starting over by the
+// counter alone; the 64-bit one beside it says which it was.
+TEST(RawCounter, AResetIsNotTakenForStartingOver) {
+  using wmi_impl::raw_counter;
+  const raw_counter reads = raw_counter::from_32bit(1000u);
+  const raw_counter bytes = raw_counter::from_64bit(4096);
+  EXPECT_TRUE(bytes.went_down(6000000000LL));
+  EXPECT_EQ(reads.after(3000000000LL, bytes.went_down(6000000000LL)), 1000);
+  EXPECT_FALSE(bytes.went_down(4096));
+  EXPECT_EQ(reads.after(3000000000LL, bytes.went_down(4096)), 4294968296LL);
+  // A 32-bit counter goes down by starting over, so it says nothing.
+  EXPECT_FALSE(reads.went_down(3000000000LL));
+}
+
 TEST(RawCounter, ACounterThatBeganAgainIsReportedAsItStands) {
   using wmi_impl::raw_counter;
   EXPECT_EQ(raw_counter::from_32bit(3u).after(1000), 3);

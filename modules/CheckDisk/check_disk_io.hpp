@@ -30,6 +30,7 @@ struct helper {
   // (uint32) which truncates any real disk latency to 0. It is also where the
   // totals since boot are.
   static std::string raw_query;
+  static std::string raw_latency_query;
   static std::string perf_namespace;
 };
 #endif
@@ -198,9 +199,9 @@ class disk_io_data {
     // AvgDiskQueueLength (PERF_COUNTER_100NS_QUEUELEN_TYPE) and the 100 ns
     // timestamp it is divided by.
     unsigned long long queue_time, timestamp_100ns;
-    // The operations since boot as last reported, which the 32-bit counters
-    // they are read from go on from when they start over.
-    long long reads, writes;
+    // The totals since boot as last reported, which the 32-bit counters
+    // among them go on from when they start over.
+    boost::optional<disk_io::totals> since_boot;
   };
   std::map<std::string, raw_latency_sample> prev_raw_;
   // Latency degrades independently of the rates: if the raw counter class is
@@ -208,6 +209,9 @@ class disk_io_data {
   // stay at 0 and the totals unknown (fetch() logs and clears this on a
   // permanent query failure).
   bool fetch_raw_ = true;
+  // And the latency does without the totals: cleared when the raw class can
+  // be queried for the one but not the other.
+  bool fetch_totals_ = true;
   disks_type query_perf(HANDLE abort_event);
   void apply_raw(disks_type &disks, HANDLE abort_event);
 #else
