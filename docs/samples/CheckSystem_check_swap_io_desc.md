@@ -6,11 +6,21 @@ Sustained non-zero swap I/O is a strong signal of memory pressure — often more
 actionable than swap *usage*, since a box can sit with swap full but idle, or
 with little swap used yet thrashing hard.
 
-The keyword vocabulary is identical on both platforms, so warning/critical
+The keywords of the rates are the same on every platform, so warning/critical
 expressions and detail-syntax port between them. There are **no default
 thresholds**: sustained paging is workload dependent, and a default would warn
 on legitimately busy hosts. Set a threshold on `swap_in` / `swap_out` (pages/s)
 or `swap_in_bytes` / `swap_out_bytes` (bytes/s) for the host in question.
+
+##### Bytes since boot (Linux and macOS)
+
+`swap_in_total_bytes` and `swap_out_total_bytes` are what has been swapped since
+the machine started. They need one reading, so with `rates=false` the check
+answers at once instead of measuring for a second; the per-second keywords are
+then `unknown` and no threshold matches them. The two only grow, so they are for
+a graph: a threshold on one stays exceeded until the machine is restarted.
+
+Windows has no such counter, and neither the keywords nor `rates`.
 
 ##### Windows
 

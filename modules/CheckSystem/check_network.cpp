@@ -3,6 +3,7 @@
 
 #include "check_network.hpp"
 
+#include <algorithm>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/program_options.hpp>
 #include <boost/thread/locks.hpp>
@@ -99,50 +100,41 @@ long long network_interface::getUsageOutPct() const { return compute_usage_pct(B
 long long network_interface::getUsageTotalPct() const { return compute_usage_pct(BytesTotalPersec, SpeedBps); }
 
 void network_interface::read_prd(wmi_impl::row r, long long delta) {
-  // The "Persec" fields from Win32_PerfRawData are raw cumulative byte counts,
-  // NOT pre-computed rates. To derive the actual bytes/sec we compute:
-  //   (current_cumulative - previous_cumulative) / elapsed_seconds
-  if (delta == 0) {
-    // First sample or no time elapsed — can't compute a rate yet.
-    BytesReceivedPersec = 0;
-    BytesSentPersec = 0;
-    BytesTotalPersec = 0;
-    PacketsReceivedPersec = 0;
-    PacketsSentPersec = 0;
-    PacketsReceivedErrors = 0;
-    PacketsOutboundErrors = 0;
-    PacketsReceivedDiscarded = 0;
-    PacketsOutboundDiscarded = 0;
-  } else {
-    long long v = r.get_int("BytesReceivedPersec");
-    BytesReceivedPersec = (v - oldBytesReceivedPersec) / delta;
-    oldBytesReceivedPersec = v;
-    v = r.get_int("BytesSentPersec");
-    BytesSentPersec = (v - oldBytesSentPersec) / delta;
-    oldBytesSentPersec = v;
-    v = r.get_int("BytesTotalPersec");
-    BytesTotalPersec = (v - oldBytesTotalPersec) / delta;
-    oldBytesTotalPersec = v;
-    v = r.get_int("PacketsReceivedPersec");
-    PacketsReceivedPersec = (v - oldPacketsReceivedPersec) / delta;
-    oldPacketsReceivedPersec = v;
-    v = r.get_int("PacketsSentPersec");
-    PacketsSentPersec = (v - oldPacketsSentPersec) / delta;
-    oldPacketsSentPersec = v;
-    v = r.get_int("PacketsReceivedErrors");
-    PacketsReceivedErrors = (v - oldPacketsReceivedErrors) / delta;
-    oldPacketsReceivedErrors = v;
-    v = r.get_int("PacketsOutboundErrors");
-    PacketsOutboundErrors = (v - oldPacketsOutboundErrors) / delta;
-    oldPacketsOutboundErrors = v;
-    v = r.get_int("PacketsReceivedDiscarded");
-    PacketsReceivedDiscarded = (v - oldPacketsReceivedDiscarded) / delta;
-    oldPacketsReceivedDiscarded = v;
-    v = r.get_int("PacketsOutboundDiscarded");
-    PacketsOutboundDiscarded = (v - oldPacketsOutboundDiscarded) / delta;
-    oldPacketsOutboundDiscarded = v;
-  }
+  network_counters now;
+  now.bytes_received = r.get_counter("BytesReceivedPersec");
+  now.bytes_sent = r.get_counter("BytesSentPersec");
+  now.bytes_total = r.get_counter("BytesTotalPersec");
+  now.packets_received = r.get_counter("PacketsReceivedPersec");
+  now.packets_sent = r.get_counter("PacketsSentPersec");
+  now.errors_received = r.get_counter("PacketsReceivedErrors");
+  now.errors_sent = r.get_counter("PacketsOutboundErrors");
+  now.discards_received = r.get_counter("PacketsReceivedDiscarded");
+  now.discards_sent = r.get_counter("PacketsOutboundDiscarded");
+  update_counters(now, delta);
   has_prd = true;
+}
+
+void network_interface::update_counters(const network_counters &now, const long long seconds) {
+  const bool comparable = has_totals && seconds > 0;
+  const auto rate = [comparable, seconds](const long long current, const long long previous) {
+    return comparable && current >= previous ? (current - previous) / seconds : 0LL;
+  };
+  // Errors and discards are rare enough that one in an interval matters: any
+  // at all is at least 1 per second, so that `errors_in > 0` sees it.
+  const auto event_rate = [comparable, seconds](const long long current, const long long previous) {
+    return comparable && current > previous ? (std::max)((current - previous) / seconds, 1LL) : 0LL;
+  };
+  BytesReceivedPersec = rate(now.bytes_received, totals.bytes_received);
+  BytesSentPersec = rate(now.bytes_sent, totals.bytes_sent);
+  BytesTotalPersec = rate(now.bytes_total, totals.bytes_total);
+  PacketsReceivedPersec = rate(now.packets_received, totals.packets_received);
+  PacketsSentPersec = rate(now.packets_sent, totals.packets_sent);
+  PacketsReceivedErrors = event_rate(now.errors_received, totals.errors_received);
+  PacketsOutboundErrors = event_rate(now.errors_sent, totals.errors_sent);
+  PacketsReceivedDiscarded = event_rate(now.discards_received, totals.discards_received);
+  PacketsOutboundDiscarded = event_rate(now.discards_sent, totals.discards_sent);
+  totals = now;
+  has_totals = true;
 }
 
 void network_interface::build_metrics(PB::Metrics::MetricsBundle *section) const {
@@ -166,6 +158,18 @@ void network_interface::build_metrics(PB::Metrics::MetricsBundle *section) const
   nic.metric("NetEnabled").help("Whether the adapter is enabled").info(NetEnabled);
   nic.metric("Speed").help("Negotiated link speed in bits per second, as WMI spells it").info(Speed);
   if (has_prd) build_rate_metrics(section);
+  if (has_totals) {
+    // The counters behind the rates, for rate(), under the names the same
+    // counters have on Linux and macOS.
+    nic.metric("received_bytes").help("Bytes received since boot").unit("bytes").counter(totals.bytes_received);
+    nic.metric("sent_bytes").help("Bytes sent since boot").unit("bytes").counter(totals.bytes_sent);
+    nic.metric("received_packets").help("Packets received since boot").counter(totals.packets_received);
+    nic.metric("sent_packets").help("Packets sent since boot").counter(totals.packets_sent);
+    nic.metric("rx_errors").help("Inbound packets that could not be received because of an error since boot").counter(totals.errors_received);
+    nic.metric("tx_errors").help("Outbound packets that could not be sent because of an error since boot").counter(totals.errors_sent);
+    nic.metric("rx_dropped").help("Inbound packets discarded since boot although no error was found").counter(totals.discards_received);
+    nic.metric("tx_dropped").help("Outbound packets discarded since boot although no error was found").counter(totals.discards_sent);
+  }
 }
 
 void network_interface::build_rate_metrics(PB::Metrics::MetricsBundle *section) const {
@@ -179,7 +183,7 @@ void network_interface::build_rate_metrics(PB::Metrics::MetricsBundle *section) 
   nic.metric("BytesTotalPersec").help("Bytes sent and received per second").gauge(BytesTotalPersec);
   nic.metric("PacketsReceivedPersec").help("Packets received per second").gauge(PacketsReceivedPersec);
   nic.metric("PacketsSentPersec").help("Packets sent per second").gauge(PacketsSentPersec);
-  // WMI hands these four over as running totals, but query_prd() has already
+  // WMI hands these four over as running totals, but read_prd() has already
   // turned them into per-second rates like the five above - so they are
   // gauges, not counters, however much their names read like counts.
   nic.metric("PacketsReceivedErrors").help("Inbound packets per second that could not be received because of an error").gauge(PacketsReceivedErrors);
@@ -374,18 +378,11 @@ void network_data::fetch(const threads::stop_signal *stop) {
         // Carry over metadata, preserve adapter-source counters.
         network_interface merged = v.second;
         merged.has_prd = it->second.has_prd;
-        merged.oldBytesReceivedPersec = it->second.oldBytesReceivedPersec;
-        merged.oldBytesSentPersec = it->second.oldBytesSentPersec;
-        merged.oldBytesTotalPersec = it->second.oldBytesTotalPersec;
+        merged.totals = it->second.totals;
+        merged.has_totals = it->second.has_totals;
         merged.BytesReceivedPersec = it->second.BytesReceivedPersec;
         merged.BytesSentPersec = it->second.BytesSentPersec;
         merged.BytesTotalPersec = it->second.BytesTotalPersec;
-        merged.oldPacketsReceivedPersec = it->second.oldPacketsReceivedPersec;
-        merged.oldPacketsSentPersec = it->second.oldPacketsSentPersec;
-        merged.oldPacketsReceivedErrors = it->second.oldPacketsReceivedErrors;
-        merged.oldPacketsOutboundErrors = it->second.oldPacketsOutboundErrors;
-        merged.oldPacketsReceivedDiscarded = it->second.oldPacketsReceivedDiscarded;
-        merged.oldPacketsOutboundDiscarded = it->second.oldPacketsOutboundDiscarded;
         merged.PacketsReceivedPersec = it->second.PacketsReceivedPersec;
         merged.PacketsSentPersec = it->second.PacketsSentPersec;
         merged.PacketsReceivedErrors = it->second.PacketsReceivedErrors;
@@ -512,6 +509,25 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_var("discards_out", &filter_obj::getPacketsOutboundDiscarded, "Outbound packets discarded per second")
       .add_int_perf("", "", "_discards_out");
 
+  // The counters those rates are taken from, under the names check_network has
+  // for them on Linux and macOS.
+  registry_.add_int_var("received_total", &filter_obj::getReceivedTotal, "Bytes received since boot")
+      .add_int_perf("B", "", "_received_total")
+      .add_int_var("sent_total", &filter_obj::getSentTotal, "Bytes sent since boot")
+      .add_int_perf("B", "", "_sent_total")
+      .add_int_var("received_packets_total", &filter_obj::getReceivedPacketsTotal, "Packets received since boot")
+      .add_int_perf("", "", "_received_packets_total")
+      .add_int_var("sent_packets_total", &filter_obj::getSentPacketsTotal, "Packets sent since boot")
+      .add_int_perf("", "", "_sent_packets_total")
+      .add_int_var("rx_errors", &filter_obj::getRxErrors, "Inbound packet errors since boot")
+      .add_int_perf("", "", "_rx_errors")
+      .add_int_var("tx_errors", &filter_obj::getTxErrors, "Outbound packet errors since boot")
+      .add_int_perf("", "", "_tx_errors")
+      .add_int_var("rx_dropped", &filter_obj::getRxDropped, "Inbound packets discarded since boot")
+      .add_int_perf("", "", "_rx_dropped")
+      .add_int_var("tx_dropped", &filter_obj::getTxDropped, "Outbound packets discarded since boot")
+      .add_int_perf("", "", "_tx_dropped");
+
   // Best-effort negotiated link speed (bits/sec). WMI's Speed property is
   // unreliable on virtual / wireless / NIC-team adapters - see the
   // SpeedBps field comment in check_network.hpp. Exposed as a where-engine
@@ -591,7 +607,7 @@ void check_network(const PB::Commands::QueryRequestMessage::Request &request, PB
      "'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources)")
     ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
      "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
-     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0. "
+     "Rates and counters are sums; the total has no link speed, so its usage_* are 0. "
      "A total of no interfaces is not reported: the check then answers with its empty state. "
      "With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC "
      "team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''.")

@@ -62,6 +62,9 @@ int core_index(const std::string &name);
 
 std::map<std::string, cpu_times> read_cpu_times();
 
+// What one second is in cpu_times' unit.
+double ticks_per_second();
+
 // The ticks a counter advanced between two readings. A 32-bit counter that
 // went down wrapped, and is measured across the wrap; any other decrease is
 // no time rather than a near-2^64 (or near-2^32) jump.
@@ -116,6 +119,8 @@ std::map<std::string, unsigned long long> read_memory_extras();
 struct net_sample {
   unsigned long long rx_bytes = 0, rx_packets = 0, rx_errors = 0;
   unsigned long long tx_bytes = 0, tx_packets = 0, tx_errors = 0;
+  // tx_dropped is not counted on Darwin and stays 0.
+  unsigned long long rx_dropped = 0, tx_dropped = 0;
   std::string status;
   std::string mac;
   long long speed_bps = 0;

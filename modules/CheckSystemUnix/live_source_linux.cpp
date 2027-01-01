@@ -80,21 +80,18 @@ void kernel_stats_check::check_kernel_stats(const PB::Commands::QueryRequestMess
   check_kernel_stats_from(request, response, prev, cur, 1.0, threads);
 }
 
-void swap_io_check::check_swap_io(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
-  const vmstat_swap prev = parse_vmstat_swap(read_file("/proc/vmstat"));
-  if (!prev.valid) {
-    return nscapi::protobuf::functions::set_response_bad(*response, "Failed to read /proc/vmstat");
+bool swap_io_check::read_swap_sample(swap_sample &out, std::string &error) {
+  out.counters = parse_vmstat_swap(read_file("/proc/vmstat"));
+  if (!out.counters.valid) {
+    error = "Failed to read /proc/vmstat";
+    return false;
   }
-  std::this_thread::sleep_for(std::chrono::seconds(1));
-  const vmstat_swap cur = parse_vmstat_swap(read_file("/proc/vmstat"));
-  if (!cur.valid) {
-    return nscapi::protobuf::functions::set_response_bad(*response, "Failed to read /proc/vmstat");
-  }
-  long long page_size = sysconf(_SC_PAGESIZE);
-  if (page_size <= 0) page_size = 4096;
-  const long long swap_count = count_swaps(read_file("/proc/swaps"));
-  check_swap_io_from(request, response, prev, cur, 1.0, swap_count, page_size);
+  const long page_size = sysconf(_SC_PAGESIZE);
+  out.page_size = page_size > 0 ? page_size : 4096;
+  return true;
 }
+
+long long swap_io_check::read_swap_count() { return count_swaps(read_file("/proc/swaps")); }
 
 void kernel_memory_check::check_kernel_memory(const PB::Commands::QueryRequestMessage::Request &request,
                                               PB::Commands::QueryResponseMessage::Response *response) {

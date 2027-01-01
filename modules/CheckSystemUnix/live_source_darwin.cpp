@@ -154,36 +154,28 @@ void kernel_stats_check::check_kernel_stats(const PB::Commands::QueryRequestMess
   check_kernel_stats_from(request, response, none, none, 1.0, threads);
 }
 
-void swap_io_check::check_swap_io(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
-  vm_statistics64_data_t before, after;
+bool swap_io_check::read_swap_sample(swap_sample &out, std::string &error) {
+  vm_statistics64_data_t stats;
   unsigned long long page_size = 0;
-  std::string error;
-  if (!mach_stats::read_vm_statistics(before, page_size, error)) {
-    return nscapi::protobuf::functions::set_response_bad(*response, "Failed to read VM statistics: " + error);
+  std::string reason;
+  if (!mach_stats::read_vm_statistics(stats, page_size, reason)) {
+    error = "Failed to read VM statistics: " + reason;
+    return false;
   }
-  const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
-  std::this_thread::sleep_for(std::chrono::seconds(1));
-  const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-  if (!mach_stats::read_vm_statistics(after, page_size, error)) {
-    return nscapi::protobuf::functions::set_response_bad(*response, "Failed to read VM statistics: " + error);
-  }
-  vmstat_swap prev, cur;
-  prev.pswpin = before.swapins;
-  prev.pswpout = before.swapouts;
-  prev.valid = true;
-  cur.pswpin = after.swapins;
-  cur.pswpout = after.swapouts;
-  cur.valid = true;
+  out.counters.pswpin = stats.swapins;
+  out.counters.pswpout = stats.swapouts;
+  out.counters.valid = true;
+  out.page_size = static_cast<long long>(page_size);
+  return true;
+}
 
-  // Darwin swaps to files it creates and removes on demand; there is one
-  // swap "device" while any of them exists.
-  long long swap_count = 0;
+// Darwin swaps to files it creates and removes on demand; there is one swap
+// "device" while any of them exists.
+long long swap_io_check::read_swap_count() {
   struct xsw_usage usage;
   std::memset(&usage, 0, sizeof(usage));
   std::size_t length = sizeof(usage);
-  if (sysctlbyname("vm.swapusage", &usage, &length, nullptr, 0) == 0 && usage.xsu_total > 0) swap_count = 1;
-
-  check_swap_io_from(request, response, prev, cur, elapsed, swap_count, static_cast<long long>(page_size));
+  return sysctlbyname("vm.swapusage", &usage, &length, nullptr, 0) == 0 && usage.xsu_total > 0 ? 1 : 0;
 }
 
 void kernel_memory_check::check_kernel_memory(const PB::Commands::QueryRequestMessage::Request &request,

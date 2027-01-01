@@ -62,6 +62,18 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_var("sent_packets", &filter_obj::get_sent_packets, "Packets sent per second")
       .add_int_var("rx_errors", &filter_obj::get_rx_errors, "Cumulative receive errors since boot")
       .add_int_var("tx_errors", &filter_obj::get_tx_errors, "Cumulative transmit errors since boot")
+      .add_int_var("rx_dropped", &filter_obj::get_rx_dropped, "Received packets dropped since boot")
+      .add_int_var("tx_dropped", &filter_obj::get_tx_dropped, "Packets to send dropped since boot (always 0 on macOS, which does not count them)")
+      .add_int_var("received_total", &filter_obj::get_received_total, "Bytes received since boot")
+      .add_int_perf("B", "", "_received_total")
+      .add_int_var("sent_total", &filter_obj::get_sent_total, "Bytes sent since boot")
+      .add_int_perf("B", "", "_sent_total")
+      .add_int_var("received_packets_total", &filter_obj::get_received_packets_total, "Packets received since boot")
+      .add_int_var("sent_packets_total", &filter_obj::get_sent_packets_total, "Packets sent since boot")
+      .add_int_var("errors_in", &filter_obj::get_errors_in, "Receive errors per second")
+      .add_int_var("errors_out", &filter_obj::get_errors_out, "Transmit errors per second")
+      .add_int_var("discards_in", &filter_obj::get_discards_in, "Received packets dropped per second")
+      .add_int_var("discards_out", &filter_obj::get_discards_out, "Packets to send dropped per second")
       .add_int_var("is_total", parsers::where::type_bool, &filter_obj::get_is_total,
                    "1 on the record total=true adds (the sum of the interfaces), 0 on an interface");
 
@@ -100,7 +112,7 @@ void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::Qu
   filter_helper.get_desc().add_options()
     ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
      "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
-     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0. "
+     "Rates and counters are sums; the total has no link speed, so its usage_* are 0. "
      "A total of no interfaces is not reported: the check then answers with its empty state.")
     ;
   // clang-format on
@@ -173,6 +185,20 @@ void add_rates(const nscapi::metrics::instance_scope &nic, const network_interfa
   nic.metric("sent").help("Bytes sent per second").gauge(v.tx_bytes_per_sec);
   nic.metric("total").help("Bytes sent and received per second").gauge(v.get_total());
 }
+
+// The kernel's own counters, for rate(). An interface only: a sum falls when
+// one of its interfaces goes away, which a reader takes for a restart, so the
+// total has none.
+void add_counters(const nscapi::metrics::instance_scope &nic, const network_interface &v) {
+  nic.metric("received_bytes").help("Bytes received since boot").unit("bytes").counter(v.rx_bytes_total);
+  nic.metric("sent_bytes").help("Bytes sent since boot").unit("bytes").counter(v.tx_bytes_total);
+  nic.metric("received_packets").help("Packets received since boot").counter(v.rx_packets_total);
+  nic.metric("sent_packets").help("Packets sent since boot").counter(v.tx_packets_total);
+  nic.metric("rx_errors").help("Receive errors since boot").counter(v.rx_errors);
+  nic.metric("tx_errors").help("Transmit errors since boot").counter(v.tx_errors);
+  nic.metric("rx_dropped").help("Received packets dropped since boot").counter(v.rx_dropped);
+  nic.metric("tx_dropped").help("Packets to send dropped since boot").counter(v.tx_dropped);
+}
 }  // namespace
 
 void build_network_metrics(PB::Metrics::MetricsBundle *parent, const nics_type &data) {
@@ -185,6 +211,7 @@ void build_network_metrics(PB::Metrics::MetricsBundle *parent, const nics_type &
     const instance_scope nic = for_instance(bundle, v.name, "nic");
     add_rates(nic, v);
     nic.metric("status").help("Link state of the interface").info(v.status);
+    add_counters(nic, v);
   }
   // system.network.total.*: added after the interfaces, so every key the
   // section had before keeps its place. Its label value is `total`, as the

@@ -159,9 +159,11 @@ std::map<std::string, net_sample> read_network() {
       c.rx_bytes = v[0];
       c.rx_packets = v[1];
       c.rx_errors = v[2];
+      c.rx_dropped = v[3];
       c.tx_bytes = v[8];
       c.tx_packets = v[9];
       c.tx_errors = v[10];
+      c.tx_dropped = v[11];
 
       // Metadata from /sys/class/net/<name>/ (best effort).
       const std::string base = "/sys/class/net/" + name + "/";

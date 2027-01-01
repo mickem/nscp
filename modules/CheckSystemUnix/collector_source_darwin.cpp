@@ -131,6 +131,7 @@ std::map<std::string, net_sample> read_network() {
       s.rx_bytes = nic.rx_bytes;
       s.rx_packets = nic.rx_packets;
       s.rx_errors = nic.rx_errors;
+      s.rx_dropped = nic.rx_dropped;
       s.tx_bytes = nic.tx_bytes;
       s.tx_packets = nic.tx_packets;
       s.tx_errors = nic.tx_errors;

@@ -103,6 +103,10 @@ TEST(collector_calc, network_rates_and_metadata) {
   b.tx_bytes = 1500;
   b.rx_packets = 30;
   b.rx_errors = 4;
+  b.tx_errors = 2;
+  b.rx_dropped = 20;
+  b.tx_dropped = 6;
+  b.tx_packets = 7;
   b.status = "up";
   b.mac = "aa:bb:cc:dd:ee:ff";
   b.speed_bps = 1000000000LL;
@@ -119,6 +123,17 @@ TEST(collector_calc, network_rates_and_metadata) {
   EXPECT_EQ(en0.tx_bytes_per_sec, 500);
   EXPECT_EQ(en0.rx_packets_per_sec, 10);
   EXPECT_EQ(en0.rx_errors, 4);
+  // The counters as they stand, and what the errors and drops grew by.
+  EXPECT_EQ(en0.rx_dropped, 20);
+  EXPECT_EQ(en0.tx_dropped, 6);
+  EXPECT_EQ(en0.rx_bytes_total, 3000);
+  EXPECT_EQ(en0.tx_bytes_total, 1500);
+  EXPECT_EQ(en0.rx_packets_total, 30);
+  EXPECT_EQ(en0.tx_packets_total, 7);
+  EXPECT_EQ(en0.rx_errors_per_sec, 2);
+  EXPECT_EQ(en0.tx_errors_per_sec, 1);
+  EXPECT_EQ(en0.rx_dropped_per_sec, 10);
+  EXPECT_EQ(en0.tx_dropped_per_sec, 3);
   EXPECT_EQ(en0.status, "up");
   EXPECT_EQ(en0.mac, "aa:bb:cc:dd:ee:ff");
   EXPECT_EQ(en0.speed_bps, 1000000000LL);
@@ -132,7 +147,64 @@ TEST(collector_calc, a_counter_that_went_backwards_reads_as_no_traffic) {
   std::map<std::string, collector_source::net_sample> before, after;
   before["en0"].rx_bytes = 5000;
   after["en0"].rx_bytes = 100;
-  EXPECT_EQ(collector_calc::calculate_network(before, after, 1.0).front().rx_bytes_per_sec, 0);
+  const network_check::nics_type nics = collector_calc::calculate_network(before, after, 1.0);
+  EXPECT_EQ(nics.front().rx_bytes_per_sec, 0);
+  EXPECT_EQ(nics.front().rx_bytes_total, 100);
+}
+
+// The sample interval is a little over a second, and one error is an error.
+TEST(collector_calc, a_single_error_or_drop_is_not_rounded_away) {
+  std::map<std::string, collector_source::net_sample> before, after;
+  after["en0"].rx_errors = after["en0"].tx_errors = after["en0"].rx_dropped = after["en0"].tx_dropped = 1;
+  before["en0"];
+  const network_check::nics_type nics = collector_calc::calculate_network(before, after, 1.0002);
+  EXPECT_EQ(nics.front().rx_errors_per_sec, 1);
+  EXPECT_EQ(nics.front().tx_errors_per_sec, 1);
+  EXPECT_EQ(nics.front().rx_dropped_per_sec, 1);
+  EXPECT_EQ(nics.front().tx_dropped_per_sec, 1);
+  const network_check::nics_type quiet = collector_calc::calculate_network(after, after, 1.0002);
+  EXPECT_EQ(quiet.front().rx_errors_per_sec, 0);
+}
+
+TEST(collector_calc, the_first_sample_has_totals_and_no_rates) {
+  std::map<std::string, collector_source::net_sample> after;
+  after["en0"].tx_bytes = 700;
+  after["en0"].rx_dropped = 3;
+  const network_check::nics_type nics = collector_calc::calculate_network({}, after, 1.0);
+  EXPECT_EQ(nics.front().tx_bytes_total, 700);
+  EXPECT_EQ(nics.front().rx_dropped, 3);
+  EXPECT_EQ(nics.front().rx_dropped_per_sec, 0);
+}
+
+TEST(collector_calc, cpu_seconds_since_boot) {
+  std::map<std::string, collector_source::cpu_times> times;
+  const auto row = [&times](const std::string &name, const unsigned long long user) {
+    collector_source::cpu_times t;
+    t.name = name;
+    t.user = user;
+    t.nice = 100;
+    t.system = 200;
+    t.irq = 10;
+    t.softirq = 20;
+    t.steal = 20;
+    t.idle = 5000;
+    t.iowait = 900;
+    times[name] = t;
+  };
+  row("cpu", 400);
+  row("cpu10", 300);
+  row("cpu2", 200);
+  row("cpufoo", 1);
+  const std::vector<collector_calc::cpu_seconds> s = collector_calc::to_cpu_seconds(times, 100);
+  ASSERT_EQ(s.size(), 3u);
+  EXPECT_EQ(s[0].core, -1);
+  EXPECT_EQ(s[1].core, 2);
+  EXPECT_EQ(s[2].core, 10);
+  EXPECT_DOUBLE_EQ(s[0].user, 5);
+  EXPECT_DOUBLE_EQ(s[0].kernel, 2.5);
+  // Without the time spent waiting for I/O, which may go down.
+  EXPECT_DOUBLE_EQ(s[0].idle, 50);
+  EXPECT_TRUE(collector_calc::to_cpu_seconds(times, 0).empty());
 }
 
 TEST(collector_calc, a_32_bit_tick_counter_that_wrapped_is_measured_across_the_wrap) {

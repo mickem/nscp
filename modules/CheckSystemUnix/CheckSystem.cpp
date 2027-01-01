@@ -515,6 +515,15 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
           c.metric("kernel").help("Share of CPU time spent in the kernel").unit("percent").gauge(load.kernel);
           c.metric("total").help("Share of CPU time spent doing anything but idling").unit("percent").gauge(load.user + load.kernel);
         }
+        // The same time as counters, for rate(). There is no total on macOS,
+        // where each core's count wraps on its own.
+        for (const collector_calc::cpu_seconds &s : collector_calc::to_cpu_seconds(collector_source::read_cpu_times(), collector_source::ticks_per_second())) {
+          const std::string name = s.core < 0 ? "total" : "core_" + std::to_string(s.core);
+          const instance_scope c = for_instance(cpu, name, "core", core_label(name));
+          c.metric("user_seconds").help("CPU time spent in user space since boot").unit("seconds").counter(s.user);
+          c.metric("kernel_seconds").help("CPU time spent in the kernel since boot").unit("seconds").counter(s.kernel);
+          c.metric("idle_seconds").help("CPU time spent idle since boot, not counting the time spent waiting for I/O").unit("seconds").counter(s.idle);
+        }
       }
     } catch (const std::exception &e) {
       NSC_LOG_ERROR(std::string("Failed to fetch cpu metrics: ") + e.what());
@@ -543,6 +552,12 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
         add_mem_section("physical", m.physical.total, m.physical.free);
         add_mem_section("cached", m.cached.total, m.cached.free);
         add_mem_section("swap", m.swap.total, m.swap.free);
+        swap_io_check::swap_sample swapped;
+        std::string swap_error;
+        if (swap_io_check::read_swap_sample(swapped, swap_error)) {
+          metric(mem, "swap.in").help("Bytes swapped in since boot").unit("bytes").counter(swapped.counters.pswpin * swapped.page_size);
+          metric(mem, "swap.out").help("Bytes swapped out since boot").unit("bytes").counter(swapped.counters.pswpout * swapped.page_size);
+        }
       }
       // States only some kernels track (Darwin: wired and compressed). Read
       // live rather than averaged, like the other gauges above, and absent

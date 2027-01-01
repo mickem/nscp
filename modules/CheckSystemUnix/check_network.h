@@ -35,6 +35,19 @@ struct network_interface {
   // Cumulative error counters (since boot), as reported by /proc/net/dev.
   long long rx_errors;
   long long tx_errors;
+  // The other counters as the kernel keeps them: totals since the interface
+  // came up, which for a NIC is since boot.
+  long long rx_dropped = 0;
+  long long tx_dropped = 0;
+  long long rx_bytes_total = 0;
+  long long tx_bytes_total = 0;
+  long long rx_packets_total = 0;
+  long long tx_packets_total = 0;
+  // What the error and drop counters grew by, per second.
+  long long rx_errors_per_sec = 0;
+  long long tx_errors_per_sec = 0;
+  long long rx_dropped_per_sec = 0;
+  long long tx_dropped_per_sec = 0;
   // The record `total=true` adds: the sum of the interfaces the filter keeps,
   // not an interface. See total_of().
   bool is_total = false;
@@ -66,6 +79,16 @@ struct network_interface {
   long long get_sent_packets() const { return tx_packets_per_sec; }
   long long get_rx_errors() const { return rx_errors; }
   long long get_tx_errors() const { return tx_errors; }
+  long long get_rx_dropped() const { return rx_dropped; }
+  long long get_tx_dropped() const { return tx_dropped; }
+  long long get_received_total() const { return rx_bytes_total; }
+  long long get_sent_total() const { return tx_bytes_total; }
+  long long get_received_packets_total() const { return rx_packets_total; }
+  long long get_sent_packets_total() const { return tx_packets_total; }
+  long long get_errors_in() const { return rx_errors_per_sec; }
+  long long get_errors_out() const { return tx_errors_per_sec; }
+  long long get_discards_in() const { return rx_dropped_per_sec; }
+  long long get_discards_out() const { return tx_dropped_per_sec; }
   long long get_is_total() const { return is_total ? 1 : 0; }
 
   // Add another interface's traffic to this one (a total). The link is up
@@ -79,6 +102,16 @@ struct network_interface {
     tx_packets_per_sec += other.tx_packets_per_sec;
     rx_errors += other.rx_errors;
     tx_errors += other.tx_errors;
+    rx_dropped += other.rx_dropped;
+    tx_dropped += other.tx_dropped;
+    rx_bytes_total += other.rx_bytes_total;
+    tx_bytes_total += other.tx_bytes_total;
+    rx_packets_total += other.rx_packets_total;
+    tx_packets_total += other.tx_packets_total;
+    rx_errors_per_sec += other.rx_errors_per_sec;
+    tx_errors_per_sec += other.tx_errors_per_sec;
+    rx_dropped_per_sec += other.rx_dropped_per_sec;
+    tx_dropped_per_sec += other.tx_dropped_per_sec;
     if (other.status == "up") {
       status = "up";
     } else if (status != "up" && other.status != "down") {

@@ -133,6 +133,36 @@ TEST(MetricsPrune, DuplicatesKeepsTheFirstInstanceAndNamesTheRest) {
   EXPECT_EQ(3u + 3u + 2u, s.duplicates);
 }
 
+TEST(MetricsPrune, CountersSinceBootDoNotKeepAdaptersAndCoresApart) {
+  PB::Metrics::MetricsMessage message;
+  PB::Metrics::MetricsBundle *system = message.add_payload()->add_bundles();
+  system->set_key("system");
+  PB::Metrics::MetricsBundle *network = system->add_children();
+  network->set_key("network");
+  PB::Metrics::MetricsBundle *cpu = system->add_children();
+  cpu->set_key("cpu");
+  double value = 1;
+  for (const char *name : {"eth0", "eth1", "eth2"}) {
+    nic(network, name, "");
+    const instance_scope n = for_instance(network, name, "nic");
+    for (const char *key : {"received_bytes", "sent_bytes", "received_packets", "sent_packets"}) n.metric(key).counter(++value);
+    // An adapter that has had errors is not like the others.
+    n.metric("rx_errors").counter(std::string(name) == "eth2" ? 3 : 0);
+  }
+  for (const char *name : {"core_0", "core_1"}) {
+    const instance_scope c = for_instance(cpu, name, "core");
+    c.metric("total").gauge(5);
+    for (const char *key : {"user_seconds", "kernel_seconds", "idle_seconds"}) c.metric(key).counter(++value);
+  }
+  metrics_prune::rules r;
+  r.duplicates = true;
+  const metrics_prune::summary s = metrics_prune::apply(message, r);
+  ASSERT_EQ(2u, s.collapsed.size());
+  EXPECT_EQ("system.network.eth1", s.collapsed[0].first);
+  EXPECT_EQ("system.cpu.core_1", s.collapsed[1].first);
+  EXPECT_TRUE(flat(message).contains("system.network.eth2.rx_errors"));
+}
+
 TEST(MetricsPrune, DuplicatesDropTheMetricsThatRestateUsedAndTotal) {
   PB::Metrics::MetricsMessage message;
   PB::Metrics::MetricsMessage::Response *payload = message.add_payload();

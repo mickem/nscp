@@ -2153,8 +2153,24 @@ darwin:
         name: convert_bytes()
         short_description: ''
       - generic: false
+        long_description: Received packets dropped per second
+        name: discards_in
+        short_description: ''
+      - generic: false
+        long_description: Packets to send dropped per second
+        name: discards_out
+        short_description: ''
+      - generic: false
         long_description: True if the interface link is up
         name: enabled
+        short_description: ''
+      - generic: false
+        long_description: Receive errors per second
+        name: errors_in
+        short_description: ''
+      - generic: false
+        long_description: Transmit errors per second
+        name: errors_out
         short_description: ''
       - generic: false
         long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
@@ -2200,6 +2216,18 @@ darwin:
         name: received_packets
         short_description: ''
       - generic: false
+        long_description: Packets received since boot
+        name: received_packets_total
+        short_description: ''
+      - generic: false
+        long_description: Bytes received since boot
+        name: received_total
+        short_description: ''
+      - generic: false
+        long_description: Received packets dropped since boot
+        name: rx_dropped
+        short_description: ''
+      - generic: false
         long_description: Cumulative receive errors since boot
         name: rx_errors
         short_description: ''
@@ -2223,6 +2251,14 @@ darwin:
         name: sent_packets
         short_description: ''
       - generic: false
+        long_description: Packets sent since boot
+        name: sent_packets_total
+        short_description: ''
+      - generic: false
+        long_description: Bytes sent since boot
+        name: sent_total
+        short_description: ''
+      - generic: false
         long_description: Link speed in bits/sec (0 when unknown, e.g. virtual interfaces)
         name: speed_bps
         short_description: ''
@@ -2233,6 +2269,11 @@ darwin:
       - generic: false
         long_description: Bytes total per second (human readable, auto-scaled)
         name: total_human
+        short_description: ''
+      - generic: false
+        long_description: Packets to send dropped since boot (always 0 on macOS, which does not count
+          them)
+        name: tx_dropped
         short_description: ''
       - generic: false
         long_description: Cumulative transmit errors since boot
@@ -2271,16 +2312,16 @@ darwin:
         default_value: 'false'
         is_simple: false
         long_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
-          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
-          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
-          the check then answers with its empty state.'
+          record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check
+          then answers with its empty state.'
         name: total
         repeatable: false
         required: false
         short_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
-          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
-          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
-          the check then answers with its empty state.'
+          record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check
+          then answers with its empty state.'
       - content_type: 2
         default_value: '10000'
         is_simple: false
@@ -3374,6 +3415,10 @@ darwin:
         name: swap_in_bytes
         short_description: ''
       - generic: false
+        long_description: Bytes swapped in since boot (Linux and macOS)
+        name: swap_in_total_bytes
+        short_description: ''
+      - generic: false
         long_description: Pages swapped out per second
         name: swap_out
         short_description: ''
@@ -3381,8 +3426,25 @@ darwin:
         long_description: Bytes swapped out per second (pages x page size)
         name: swap_out_bytes
         short_description: ''
+      - generic: false
+        long_description: Bytes swapped out since boot (Linux and macOS)
+        name: swap_out_total_bytes
+        short_description: ''
       info:
         description: Check the swap in/out paging rate.
+      params:
+      - content_type: 4
+        default_value: 'true'
+        is_simple: false
+        long_description: Measure the per-second rates, which takes a second. With rates=false the check
+          answers at once with the bytes swapped since boot (swap_in_total_bytes, swap_out_total_bytes),
+          and the per-second keywords are unknown.
+        name: rates
+        repeatable: false
+        required: false
+        short_description: Measure the per-second rates, which takes a second. With rates=false the check
+          answers at once with the bytes swapped since boot (swap_in_total_bytes, swap_out_total_bytes),
+          and the per-second keywords are unknown.
     check_temperature:
       common_fields:
       - count
@@ -5534,8 +5596,24 @@ unix:
         name: convert_bytes()
         short_description: ''
       - generic: false
+        long_description: Received packets dropped per second
+        name: discards_in
+        short_description: ''
+      - generic: false
+        long_description: Packets to send dropped per second
+        name: discards_out
+        short_description: ''
+      - generic: false
         long_description: True if the interface link is up
         name: enabled
+        short_description: ''
+      - generic: false
+        long_description: Receive errors per second
+        name: errors_in
+        short_description: ''
+      - generic: false
+        long_description: Transmit errors per second
+        name: errors_out
         short_description: ''
       - generic: false
         long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
@@ -5581,6 +5659,18 @@ unix:
         name: received_packets
         short_description: ''
       - generic: false
+        long_description: Packets received since boot
+        name: received_packets_total
+        short_description: ''
+      - generic: false
+        long_description: Bytes received since boot
+        name: received_total
+        short_description: ''
+      - generic: false
+        long_description: Received packets dropped since boot
+        name: rx_dropped
+        short_description: ''
+      - generic: false
         long_description: Cumulative receive errors since boot
         name: rx_errors
         short_description: ''
@@ -5604,6 +5694,14 @@ unix:
         name: sent_packets
         short_description: ''
       - generic: false
+        long_description: Packets sent since boot
+        name: sent_packets_total
+        short_description: ''
+      - generic: false
+        long_description: Bytes sent since boot
+        name: sent_total
+        short_description: ''
+      - generic: false
         long_description: Link speed in bits/sec (0 when unknown, e.g. virtual interfaces)
         name: speed_bps
         short_description: ''
@@ -5614,6 +5712,11 @@ unix:
       - generic: false
         long_description: Bytes total per second (human readable, auto-scaled)
         name: total_human
+        short_description: ''
+      - generic: false
+        long_description: Packets to send dropped since boot (always 0 on macOS, which does not count
+          them)
+        name: tx_dropped
         short_description: ''
       - generic: false
         long_description: Cumulative transmit errors since boot
@@ -5652,16 +5755,16 @@ unix:
         default_value: 'false'
         is_simple: false
         long_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
-          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
-          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
-          the check then answers with its empty state.'
+          record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check
+          then answers with its empty state.'
         name: total
         repeatable: false
         required: false
         short_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
-          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
-          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
-          the check then answers with its empty state.'
+          record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check
+          then answers with its empty state.'
       - content_type: 2
         default_value: '10000'
         is_simple: false
@@ -6902,6 +7005,10 @@ unix:
         name: swap_in_bytes
         short_description: ''
       - generic: false
+        long_description: Bytes swapped in since boot (Linux and macOS)
+        name: swap_in_total_bytes
+        short_description: ''
+      - generic: false
         long_description: Pages swapped out per second
         name: swap_out
         short_description: ''
@@ -6909,8 +7016,25 @@ unix:
         long_description: Bytes swapped out per second (pages x page size)
         name: swap_out_bytes
         short_description: ''
+      - generic: false
+        long_description: Bytes swapped out since boot (Linux and macOS)
+        name: swap_out_total_bytes
+        short_description: ''
       info:
         description: Check the swap in/out paging rate.
+      params:
+      - content_type: 4
+        default_value: 'true'
+        is_simple: false
+        long_description: Measure the per-second rates, which takes a second. With rates=false the check
+          answers at once with the bytes swapped since boot (swap_in_total_bytes, swap_out_total_bytes),
+          and the per-second keywords are unknown.
+        name: rates
+        repeatable: false
+        required: false
+        short_description: Measure the per-second rates, which takes a second. With rates=false the check
+          answers at once with the bytes swapped since boot (swap_in_total_bytes, swap_out_total_bytes),
+          and the per-second keywords are unknown.
     check_temperature:
       common_fields:
       - count
@@ -9747,6 +9871,22 @@ windows:
         name: received_human
         short_description: ''
       - generic: false
+        long_description: Packets received since boot
+        name: received_packets_total
+        short_description: ''
+      - generic: false
+        long_description: Bytes received since boot
+        name: received_total
+        short_description: ''
+      - generic: false
+        long_description: Inbound packets discarded since boot
+        name: rx_dropped
+        short_description: ''
+      - generic: false
+        long_description: Inbound packet errors since boot
+        name: rx_errors
+        short_description: ''
+      - generic: false
         long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
           Mbps with scale(value, 1000000)).
 
@@ -9760,6 +9900,14 @@ windows:
       - generic: false
         long_description: Bytes sent per second, formatted as a human-readable string (auto-scaled).
         name: sent_human
+        short_description: ''
+      - generic: false
+        long_description: Packets sent since boot
+        name: sent_packets_total
+        short_description: ''
+      - generic: false
+        long_description: Bytes sent since boot
+        name: sent_total
         short_description: ''
       - generic: false
         long_description: 'WMI source: ''interface'' or ''adapter'''
@@ -9791,6 +9939,14 @@ windows:
       - generic: false
         long_description: Bytes total per second, formatted as a human-readable string (auto-scaled).
         name: total_human
+        short_description: ''
+      - generic: false
+        long_description: Outbound packets discarded since boot
+        name: tx_dropped
+        short_description: ''
+      - generic: false
+        long_description: Outbound packet errors since boot
+        name: tx_errors
         short_description: ''
       - generic: false
         long_description: 'Percent of negotiated link speed used by received traffic. BEST-EFFORT: reads
@@ -9826,18 +9982,18 @@ windows:
         default_value: 'false'
         is_simple: false
         long_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
-          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
-          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
-          the check then answers with its empty state. With mode=both the total counts an interface once,
+          record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then
+          answers with its empty state. With mode=both the total counts an interface once,
           whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and
           its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
         name: total
         repeatable: false
         required: false
         short_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
-          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
-          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
-          the check then answers with its empty state. With mode=both the total counts an interface once,
+          record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then
+          answers with its empty state. With mode=both the total counts an interface once,
           whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and
           its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
       - content_type: 2

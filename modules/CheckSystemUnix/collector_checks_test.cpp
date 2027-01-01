@@ -342,6 +342,8 @@ TEST(CheckNetworkMetrics, OneSectionWithAnInstancePerInterface) {
   eth0.status = "up";
   eth0.rx_bytes_per_sec = 1000;
   eth0.tx_bytes_per_sec = 500;
+  eth0.tx_bytes_total = 6000000000LL;
+  eth0.rx_dropped = 7;
   network_check::network_interface lo;
   lo.name = "lo";
   lo.status = "unknown";
@@ -351,8 +353,8 @@ TEST(CheckNetworkMetrics, OneSectionWithAnInstancePerInterface) {
   ASSERT_EQ(1, root.children_size());
   const PB::Metrics::MetricsBundle &section = root.children(0);
   EXPECT_EQ("network", section.key());
-  // Four per interface, then the three rates of the total.
-  ASSERT_EQ(11, section.value_size());
+  // Twelve per interface, then the three rates of the total.
+  ASSERT_EQ(27, section.value_size());
 
   std::map<std::string, const PB::Metrics::Metric *> by_key;
   for (const auto &m : section.value()) by_key[m.key()] = &m;
@@ -367,6 +369,20 @@ TEST(CheckNetworkMetrics, OneSectionWithAnInstancePerInterface) {
   ASSERT_EQ(1, by_key["eth0.received"]->dims_size());
   EXPECT_EQ("nic", by_key["eth0.received"]->dims(0).key());
   EXPECT_EQ("eth0", by_key["eth0.received"]->dims(0).value());
+
+  // The counters since boot, in bytes where they are bytes.
+  ASSERT_TRUE(by_key.count("eth0.sent_bytes"));
+  ASSERT_TRUE(by_key["eth0.sent_bytes"]->has_counter_value());
+  EXPECT_DOUBLE_EQ(6000000000.0, by_key["eth0.sent_bytes"]->counter_value().value());
+  EXPECT_EQ("bytes", by_key["eth0.sent_bytes"]->unit());
+  ASSERT_TRUE(by_key.count("eth0.rx_dropped"));
+  EXPECT_DOUBLE_EQ(7, by_key["eth0.rx_dropped"]->counter_value().value());
+  EXPECT_TRUE(by_key["eth0.rx_dropped"]->unit().empty());
+  for (const char *key : {"received_bytes", "received_packets", "sent_packets", "rx_errors", "tx_errors", "tx_dropped"}) {
+    EXPECT_EQ(1u, by_key.count(std::string("eth0.") + key)) << key;
+    // A sum falls when an interface goes away, which reads as a restart.
+    EXPECT_EQ(0u, by_key.count(std::string("total.") + key)) << key;
+  }
 }
 
 namespace {
@@ -449,9 +465,9 @@ TEST(CheckNetworkMetrics, TheTotalComesAfterEveryInterface) {
   PB::Metrics::MetricsBundle root;
   network_check::build_network_metrics(&root, {nic_with("eth0", 1, 1), nic_with("eth1", 1, 1)});
   const PB::Metrics::MetricsBundle &section = root.children(0);
-  ASSERT_EQ(11, section.value_size());
-  EXPECT_EQ("eth1.status", section.value(7).key());
-  EXPECT_EQ("total.received", section.value(8).key());
+  ASSERT_EQ(27, section.value_size());
+  EXPECT_EQ("eth1.tx_dropped", section.value(23).key());
+  EXPECT_EQ("total.received", section.value(24).key());
 }
 
 TEST(CheckNetworkMetrics, NoTotalOfTheLoopbackAlone) {
@@ -469,7 +485,7 @@ TEST(CheckNetworkMetrics, AnInterfaceNamedTotalSuppressesTheSum) {
   PB::Metrics::MetricsBundle root;
   network_check::build_network_metrics(&root, {nic_with("eth0", 1000, 500), nic_with("total", 3, 4)});
   const auto by_key = metrics_by_key(root.children(0));
-  ASSERT_EQ(8u, by_key.size());
+  ASSERT_EQ(24u, by_key.size());
   EXPECT_DOUBLE_EQ(3, by_key.at("total.received")->gauge_value().value());
   network_check::network_interface sum;
   EXPECT_FALSE(network_check::metrics_total({nic_with("eth0", 1, 1), nic_with("total", 1, 1)}, sum));

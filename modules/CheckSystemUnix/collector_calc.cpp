@@ -5,6 +5,8 @@
 // collector_source into the CPU load, memory and network figures the checks
 // report. Platform-neutral, and unit-tested apart from the thread.
 
+#include <unistd.h>
+
 #include <algorithm>
 
 #include "collector_source.h"
@@ -72,6 +74,12 @@ bool aggregate_delta(const std::map<std::string, cpu_times> &prev, const std::ma
   }
   return any;
 }
+
+double ticks_per_second() {
+  const long hz = sysconf(_SC_CLK_TCK);
+  return hz > 0 ? static_cast<double>(hz) : 100.0;
+}
+
 }  // namespace collector_source
 
 namespace collector_calc {
@@ -118,6 +126,26 @@ cpu_load calculate_cpu_load(const std::map<std::string, collector_source::cpu_ti
   return result;
 }
 
+std::vector<cpu_seconds> to_cpu_seconds(const std::map<std::string, collector_source::cpu_times> &times, const double ticks_per_second) {
+  std::vector<cpu_seconds> result;
+  if (ticks_per_second <= 0) return result;
+  for (const auto &entry : times) {
+    const int index = collector_source::core_index(entry.first);
+    if (index < -1) continue;
+    const collector_source::cpu_times &t = entry.second;
+    cpu_seconds s;
+    s.core = index;
+    s.user = static_cast<double>(t.user + t.nice) / ticks_per_second;
+    s.kernel = static_cast<double>(t.system + t.irq + t.softirq + t.steal) / ticks_per_second;
+    // Not iowait: the kernel lets that one go down, and a counter that falls
+    // reads as a restart.
+    s.idle = static_cast<double>(t.idle) / ticks_per_second;
+    result.push_back(s);
+  }
+  std::sort(result.begin(), result.end(), [](const cpu_seconds &a, const cpu_seconds &b) { return a.core < b.core; });
+  return result;
+}
+
 memory_info to_memory_info(const collector_source::memory_sample &sample) {
   memory_info result;
   result.physical.total = sample.physical_total;
@@ -136,6 +164,12 @@ network_check::nics_type calculate_network(const std::map<std::string, collector
   network_check::nics_type result;
   if (dt <= 0) dt = 1.0;
   auto delta = [](unsigned long long cur, unsigned long long old) { return cur >= old ? cur - old : 0ull; };
+  // Errors and drops are rare enough that one in a sample matters: any at all
+  // is at least 1 per second, though the interval is a little over a second.
+  auto event_rate = [&delta, dt](unsigned long long cur, unsigned long long old) {
+    const unsigned long long events = delta(cur, old);
+    return events == 0 ? 0LL : (std::max)(static_cast<long long>(events / dt), 1LL);
+  };
 
   for (const auto &entry : new_c) {
     const std::string &name = entry.first;
@@ -145,6 +179,12 @@ network_check::nics_type calculate_network(const std::map<std::string, collector
     nif.name = name;
     nif.rx_errors = static_cast<long long>(nc.rx_errors);
     nif.tx_errors = static_cast<long long>(nc.tx_errors);
+    nif.rx_dropped = static_cast<long long>(nc.rx_dropped);
+    nif.tx_dropped = static_cast<long long>(nc.tx_dropped);
+    nif.rx_bytes_total = static_cast<long long>(nc.rx_bytes);
+    nif.tx_bytes_total = static_cast<long long>(nc.tx_bytes);
+    nif.rx_packets_total = static_cast<long long>(nc.rx_packets);
+    nif.tx_packets_total = static_cast<long long>(nc.tx_packets);
 
     auto it = old_c.find(name);
     if (it != old_c.end()) {
@@ -153,6 +193,10 @@ network_check::nics_type calculate_network(const std::map<std::string, collector
       nif.tx_bytes_per_sec = static_cast<long long>(delta(nc.tx_bytes, oc.tx_bytes) / dt);
       nif.rx_packets_per_sec = static_cast<long long>(delta(nc.rx_packets, oc.rx_packets) / dt);
       nif.tx_packets_per_sec = static_cast<long long>(delta(nc.tx_packets, oc.tx_packets) / dt);
+      nif.rx_errors_per_sec = event_rate(nc.rx_errors, oc.rx_errors);
+      nif.tx_errors_per_sec = event_rate(nc.tx_errors, oc.tx_errors);
+      nif.rx_dropped_per_sec = event_rate(nc.rx_dropped, oc.rx_dropped);
+      nif.tx_dropped_per_sec = event_rate(nc.tx_dropped, oc.tx_dropped);
     }
 
     nif.status = nc.status.empty() ? "unknown" : nc.status;

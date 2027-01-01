@@ -288,6 +288,14 @@ class pdh_thread {
 namespace collector_calc {
 cpu_load calculate_cpu_load(const std::map<std::string, collector_source::cpu_times> &old_times,
                             const std::map<std::string, collector_source::cpu_times> &new_times);
+// CPU time since boot of one core, or of the whole machine (core -1, where
+// the platform has a row for it), split as load_entry splits its shares -
+// except that `idle` leaves out the time spent waiting for I/O.
+struct cpu_seconds {
+  int core = -1;
+  double user = 0, kernel = 0, idle = 0;
+};
+std::vector<cpu_seconds> to_cpu_seconds(const std::map<std::string, collector_source::cpu_times> &times, double ticks_per_second);
 memory_info to_memory_info(const collector_source::memory_sample &sample);
 network_check::nics_type calculate_network(const std::map<std::string, collector_source::net_sample> &old_c,
                                            const std::map<std::string, collector_source::net_sample> &new_c, double dt);

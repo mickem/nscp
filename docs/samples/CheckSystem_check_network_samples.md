@@ -35,12 +35,27 @@ CRITICAL: eth0: up, ifb0: down, ifb1: down, lo: unknown
 **Alert on interface errors rather than volume:**
 
 Errors and drops are a cabling, driver or duplex-mismatch signal, and are
-invisible to a throughput threshold. They are cumulative counters since boot, so
-alert on any increase from your own baseline rather than on an absolute number.
+invisible to a throughput threshold. `errors_in`, `errors_out`, `discards_in`
+and `discards_out` are per second, so the check recovers when they stop:
+
+```
+check_network "filter=name = 'eth0'" "warn=none" "crit=errors_in > 0 or discards_in > 10"
+OK: eth0 >0B/s <0B/s|'eth0_discards_in'=0;;10 'eth0_errors_in'=0;;0
+```
+
+`rx_errors`, `tx_errors`, `rx_dropped` and `tx_dropped` are the counters since
+boot, for a threshold above your own baseline:
 
 ```
 check_network "crit=rx_errors > 0 or tx_errors > 0" "warn=none" "detail-syntax=${name}: rx_err=${rx_errors} tx_err=${tx_errors}"
 OK: eth0: rx_err=0 tx_err=0, ifb0: rx_err=0 tx_err=0, ifb1: rx_err=0 tx_err=0, lo: rx_err=0 tx_err=0|'eth0_rx_errors'=0;0;0 'eth0_tx_errors'=0;0;0 'ifb0_rx_errors'=0;0;0 'ifb0_tx_errors'=0;0;0
+```
+
+**What an interface has carried since boot:**
+
+```
+check_network "filter=name = 'eth0'" "warn=none" "crit=rx_dropped > 1000" "detail-syntax=${name}: received %(format_bytes(received_total)) in ${received_packets_total} packets, ${rx_dropped} dropped"
+OK: eth0: received 44.742MB in 20153 packets, 0 dropped|'eth0_rx_dropped'=0;;1000
 ```
 
 **Threshold on link utilisation instead of raw bytes:**
