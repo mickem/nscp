@@ -85,10 +85,9 @@ struct render_options {
   // The parent's primary child: its line carries a "{extra_data}" placeholder
   // the parent fills with its siblings' output.
   bool primary = false;
-  // Non-zero marks this leaf as a secondary child of a percentage-primary
-  // parent, whose perfdata carries no thresholds (they only describe the
-  // primary value).
-  double primary_total = 0;
+  // Whether the perfdata carries the request's thresholds. They describe the
+  // primary value of a parent check, so its secondary children leave them out.
+  bool perfdata_thresholds = true;
   // A secondary child renders "Name: value" instead of "Name was value".
   bool secondary_data = false;
   std::string custom_output;
