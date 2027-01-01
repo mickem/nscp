@@ -173,12 +173,18 @@ TEST(format, strex_s__xtos_no_sci_float_0) {
 }
 TEST(format, strex_s__xtos_no_sci_float_1) {
   EXPECT_EQ(str::xtos_non_sci(0.339), "0.339");
-  EXPECT_EQ(str::xtos_non_sci(1000.344585858585858585858585585), "1000.34458");
+  EXPECT_EQ(str::xtos_non_sci(2.4), "2.4");
+  EXPECT_EQ(str::xtos_non_sci(0.998), "0.998");
+  EXPECT_EQ(str::xtos_non_sci(0.3), "0.3");
+  EXPECT_EQ(str::xtos_non_sci(9.999999), "10");
+  EXPECT_EQ(str::xtos_non_sci(0.000001), "0");
+  EXPECT_EQ(str::xtos_non_sci(-2.4), "-2.4");
+  EXPECT_EQ(str::xtos_non_sci(1000.344585858585858585858585585), "1000.34459");
   EXPECT_EQ(str::xtos_non_sci(10230000.3333333333333333333333), "10230000.33333");
 #if (_MSC_VER == 1700)
   EXPECT_EQ(str::xtos_non_sci(1024000000000.13123123123123), "1024000000000.1312");
 #else
-  EXPECT_EQ(str::xtos_non_sci(1024000000000.13123123123123), "1024000000000.13122");
+  EXPECT_EQ(str::xtos_non_sci(1024000000000.13123123123123), "1024000000000.13123");
 #endif
   EXPECT_EQ(str::xtos_non_sci(1024000000000000000.13123123123123), "1024000000000000000");
   EXPECT_EQ(str::xtos_non_sci(9223.13123432423423), "9223.13123");
