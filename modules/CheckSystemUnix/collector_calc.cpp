@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include "collector_source.h"
 #include "realtime_thread.hpp"
@@ -164,11 +165,13 @@ network_check::nics_type calculate_network(const std::map<std::string, collector
   network_check::nics_type result;
   if (dt <= 0) dt = 1.0;
   auto delta = [](unsigned long long cur, unsigned long long old) { return cur >= old ? cur - old : 0ull; };
+  // To the nearest whole number: cut off, 0.8 packets a second reads as none.
+  auto rate = [dt](unsigned long long amount) { return std::llround(static_cast<double>(amount) / dt); };
   // Errors and drops are rare enough that one in a sample matters: any at all
   // is at least 1 per second, though the interval is a little over a second.
-  auto event_rate = [&delta, dt](unsigned long long cur, unsigned long long old) {
+  auto event_rate = [&delta, &rate](unsigned long long cur, unsigned long long old) {
     const unsigned long long events = delta(cur, old);
-    return events == 0 ? 0LL : (std::max)(static_cast<long long>(events / dt), 1LL);
+    return events == 0 ? 0LL : (std::max)(rate(events), 1LL);
   };
 
   for (const auto &entry : new_c) {
@@ -189,10 +192,10 @@ network_check::nics_type calculate_network(const std::map<std::string, collector
     auto it = old_c.find(name);
     if (it != old_c.end()) {
       const collector_source::net_sample &oc = it->second;
-      nif.rx_bytes_per_sec = static_cast<long long>(delta(nc.rx_bytes, oc.rx_bytes) / dt);
-      nif.tx_bytes_per_sec = static_cast<long long>(delta(nc.tx_bytes, oc.tx_bytes) / dt);
-      nif.rx_packets_per_sec = static_cast<long long>(delta(nc.rx_packets, oc.rx_packets) / dt);
-      nif.tx_packets_per_sec = static_cast<long long>(delta(nc.tx_packets, oc.tx_packets) / dt);
+      nif.rx_bytes_per_sec = rate(delta(nc.rx_bytes, oc.rx_bytes));
+      nif.tx_bytes_per_sec = rate(delta(nc.tx_bytes, oc.tx_bytes));
+      nif.rx_packets_per_sec = rate(delta(nc.rx_packets, oc.rx_packets));
+      nif.tx_packets_per_sec = rate(delta(nc.tx_packets, oc.tx_packets));
       nif.rx_errors_per_sec = event_rate(nc.rx_errors, oc.rx_errors);
       nif.tx_errors_per_sec = event_rate(nc.tx_errors, oc.tx_errors);
       nif.rx_dropped_per_sec = event_rate(nc.rx_dropped, oc.rx_dropped);

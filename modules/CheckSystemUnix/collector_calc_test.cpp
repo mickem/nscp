@@ -166,6 +166,17 @@ TEST(collector_calc, a_single_error_or_drop_is_not_rounded_away) {
   EXPECT_EQ(quiet.front().rx_errors_per_sec, 0);
 }
 
+// 4 packets in a little over a second are 4 a second, not 3.
+TEST(collector_calc, rates_are_rounded_to_the_nearest) {
+  std::map<std::string, collector_source::net_sample> before, after;
+  before["en0"];
+  after["en0"].rx_packets = 4;
+  after["en0"].tx_bytes = 1000;
+  const network_check::nics_type nics = collector_calc::calculate_network(before, after, 1.0002);
+  EXPECT_EQ(nics.front().rx_packets_per_sec, 4);
+  EXPECT_EQ(nics.front().tx_bytes_per_sec, 1000);
+}
+
 TEST(collector_calc, the_first_sample_has_totals_and_no_rates) {
   std::map<std::string, collector_source::net_sample> after;
   after["en0"].tx_bytes = 700;

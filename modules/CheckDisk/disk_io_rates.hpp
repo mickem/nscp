@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <map>
 #include <string>
 
@@ -15,6 +16,10 @@
 // the arithmetic is tested on every platform.
 namespace disk_io_check {
 namespace rates {
+
+// A rate as a whole number: the nearest, as cutting it off reads a disk that
+// doing 0.8 operations a second as idle.
+inline long long per_second(const unsigned long long amount, const double seconds) { return std::llround(static_cast<double>(amount) / seconds); }
 
 struct counters {
   unsigned long long bytes_read = 0;

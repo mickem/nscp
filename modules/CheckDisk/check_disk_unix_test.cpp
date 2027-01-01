@@ -146,6 +146,18 @@ TEST(DiskIoRates, RatesAreTheDeltaOverTheWallTime) {
   EXPECT_EQ(d.queue_length, 0);
 }
 
+// Cut off instead, a disk doing 0.8 reads a second reads as idle.
+TEST(DiskIoRates, RatesAreRoundedToTheNearest) {
+  sample before, now;
+  before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
+  now["disk0"] = make_counters(38, 4, 8, 39, 0, 0);
+  const disk_io_check::disk_io d = row(disk_io_check::rates::from_counters(before, now, 10000), "disk0");
+  EXPECT_EQ(d.reads_per_sec, 1);
+  EXPECT_EQ(d.writes_per_sec, 4);
+  EXPECT_EQ(d.read_bytes_per_sec, 4);
+  EXPECT_EQ(d.write_bytes_per_sec, 0);
+}
+
 TEST(DiskIoRates, RequestsServedSideBySideCapTheBusyShare) {
   sample before, now;
   before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
