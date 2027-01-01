@@ -143,6 +143,11 @@ describe("reload over REST", () => {
       .expect(200);
 
     expect(typeof res.body.has_changed).toBe("boolean");
+    // The test agent owns its configuration file, so a save can work and
+    // nothing is staged. (An agent that may not write it answers false, with
+    // the file and the reason in `read_only`.)
+    expect(res.body.writable).toBe(true);
+    expect(res.body.read_only).toBeUndefined();
     const reload = res.body.reload as ReloadStatus;
     expect(typeof reload.generation).toBe("number");
     expect(reload.requested).toBeGreaterThanOrEqual(reload.generation);

@@ -208,6 +208,7 @@ GET /api/v2/settings/status
   "context": "ini://${shared-path}/nsclient.ini",
   "type": "ini",
   "has_changed": true,
+  "writable": true,
   "reload": {
     "generation": 4,
     "requested": 4,
@@ -221,6 +222,23 @@ GET /api/v2/settings/status
 ```
 
 `has_changed` says whether the agent holds changes that have not been saved.
+
+`writable` says whether a `save` can work, found out without writing anything.
+When it is `false` the answer also has `read_only`, with the `file` that cannot
+be written, the operating system's `reason`
+and the `enable_command` that lets the agent write it:
+
+```json
+{
+  "writable": false,
+  "read_only": {
+    "file": "/etc/nsclient/nsclient.ini",
+    "reason": "Permission denied (errno=13)",
+    "enable_command": "nscp settings --service-writable on"
+  }
+}
+```
+
 `reload` describes the agent's reloads since it started:
 
 | Field        | Meaning |

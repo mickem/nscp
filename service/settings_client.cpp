@@ -9,6 +9,7 @@
 #include <fstream>
 #include <nscp/layout_migration.hpp>
 #include <nscp/path_defaults.hpp>
+#include <settings/pending_config.hpp>
 
 #include "../libs/settings_manager/settings_manager_impl.h"
 #ifdef WIN32
@@ -16,6 +17,10 @@
 #include <win/service_account.hpp>
 #endif
 #include <list>
+#ifndef WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 settings::core_lifetime::lease nsclient_core::settings_client::get_core() const { return settings_manager::get_core(); }
 
@@ -360,6 +365,87 @@ int nsclient_core::settings_client::sort() {
     error_msg(__FILE__, __LINE__, "FATAL ERROR IN SETTINGS SUBSYSTEM");
   }
   return 1;
+}
+
+int nsclient_core::settings_client::service_writable(const std::string &mode) {
+  if (mode != "on" && mode != "off") {
+    std::cerr << "Use --service-writable on or --service-writable off." << std::endl;
+    return 1;
+  }
+#ifdef WIN32
+  std::cout << "Nothing to do on Windows: the installer already lets the account the service runs as write its configuration." << std::endl;
+  return 0;
+#else
+  try {
+    const std::string file = get_core()->get()->get_store_file();
+    if (file.empty()) {
+      std::cerr << "The active settings store (" << get_core()->get()->get_context() << ") is not a file." << std::endl;
+      return 1;
+    }
+    struct stat info {};
+    if (::stat(file.c_str(), &info) != 0) {
+      std::cerr << "Cannot read " << file << ": " << settings::pending::errno_text(errno) << std::endl;
+      return 1;
+    }
+    // Recorded beside the file, because the mode alone does not survive: the
+    // packages' post-install scripts set it on every upgrade, and they read
+    // this to know which one to set.
+    const std::string marker = (boost::filesystem::path(file).parent_path() / settings::pending::service_writable_marker()).string();
+    if (mode == "off") {
+      if (::chmod(file.c_str(), (info.st_mode & 07777) & ~static_cast<mode_t>(S_IWGRP | S_IWOTH)) != 0) {
+        std::cerr << "Cannot change the mode of " << file << ": " << settings::pending::errno_text(errno) << std::endl;
+        return 1;
+      }
+      if (::unlink(marker.c_str()) != 0 && errno != ENOENT) {
+        std::cerr << "Cannot remove " << marker << ": " << settings::pending::errno_text(errno) << std::endl;
+        return 1;
+      }
+      std::cout << file << " can no longer be written by the service account, so changes made in the web UI or over the REST API can no longer "
+                   "be saved."
+                << std::endl;
+      return 0;
+    }
+    // Which group is the service's: the one that owns its state directory,
+    // which is the same question `nscp nrpe make-cert` answers the same way.
+    // Not the file's own group - on a host where the package scripts never
+    // ran that is root, and handing root's group write access says nothing.
+    const std::string state = get_core()->expand_path("${storage-path}");
+    struct stat state_info {};
+    if (::stat(state.c_str(), &state_info) != 0 || state_info.st_gid == 0) {
+      std::cerr << "Cannot tell which group the service account is in: " << state << " is missing or belongs to root's group. Give it to the service account first, "
+                   "or set the group and mode of " << file << " by hand (root:<service group>, 0660)."
+                << std::endl;
+      return 1;
+    }
+    if (::chown(file.c_str(), info.st_uid, state_info.st_gid) != 0) {
+      std::cerr << "Cannot change the group of " << file << ": " << settings::pending::errno_text(errno) << " - run this as root." << std::endl;
+      return 1;
+    }
+    if (::chmod(file.c_str(), ((info.st_mode & 07777) | S_IRGRP | S_IWGRP) & ~static_cast<mode_t>(S_IRWXO)) != 0) {
+      std::cerr << "Cannot change the mode of " << file << ": " << settings::pending::errno_text(errno) << std::endl;
+      return 1;
+    }
+    const std::string note = "The NSClient++ service account may write the configuration file in this directory.\n"
+                             "Made by 'nscp settings --service-writable on'; the package upgrade scripts read it.\n"
+                             "Remove it with 'nscp settings --service-writable off'.\n";
+    const std::string error = settings::pending::write_private_file(marker, note);
+    if (!error.empty()) {
+      std::cerr << file << " is writable by the service account now, but " << marker << " could not be written (" << error
+                << "): the next package upgrade will take the write access away again." << std::endl;
+      return 1;
+    }
+    std::cout << file << " can now be written by the service account, so changes made in the web UI or over the REST API can be saved." << std::endl;
+    std::cout << "That also means anybody who may change settings through the agent decides what it runs after the next restart. Undo with 'nscp settings "
+                 "--service-writable off'."
+              << std::endl;
+    return 0;
+  } catch (const std::exception &e) {
+    error_msg(__FILE__, __LINE__, "Failed to change who may write the settings: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    error_msg(__FILE__, __LINE__, "FATAL ERROR IN SETTINGS SUBSYSTEM");
+  }
+  return 1;
+#endif
 }
 
 void nsclient_core::settings_client::error_msg(const char *file, const int line, std::string msg) {

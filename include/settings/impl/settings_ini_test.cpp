@@ -927,3 +927,48 @@ TEST(settings_ini, removing_a_path_leaves_its_sub_sections_as_stored) {
   EXPECT_TRUE(reread.get_keys("/dead").empty());
   EXPECT_EQ((settings::settings_interface::string_list{"nested"}), reread.get_keys("/dead/sub"));
 }
+
+// ---------------------------------------------------------------------------
+// A store the agent may read but not write (a packaged Unix install).
+// ---------------------------------------------------------------------------
+
+TEST(settings_ini, a_writable_file_reports_that_it_can_be_saved) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+
+  const settings::settings_interface::save_status status = s.get_save_status();
+  EXPECT_TRUE(status.writable);
+  // Compared as paths: the store keeps the name its context gave it, which
+  // on Windows is written with forward slashes.
+  EXPECT_EQ(file.generic_string(), boost::filesystem::path(s.get_store_file()).generic_string());
+  // Asking is not a write: a client polls this.
+  EXPECT_EQ("[/foo]\nbar=baz\n", settings_test::read_file(file));
+}
+
+TEST(settings_ini, a_file_that_is_not_there_yet_can_be_saved_when_its_folder_can_be_written) {
+  temp_dir dir;
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(dir.file("new.ini")));
+  EXPECT_TRUE(s.get_save_status().writable);
+}
+
+#ifndef WIN32
+TEST(settings_ini, a_read_only_file_reports_that_it_cannot_be_saved) {
+  // Root writes through any mode, so there is nothing to observe as root.
+  if (::geteuid() == 0) GTEST_SKIP() << "needs an unprivileged account";
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  write_file(file, "[/foo]\nbar=baz\n");
+  ASSERT_EQ(0, ::chmod(file.string().c_str(), 0440));
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+
+  const settings::settings_interface::save_status status = s.get_save_status();
+  EXPECT_FALSE(status.writable);
+  EXPECT_EQ(file.string(), status.file);
+  EXPECT_NE(std::string::npos, status.reason.find("errno=13")) << status.reason;
+}
+#endif

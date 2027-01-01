@@ -147,6 +147,12 @@ message SettingsResponseMessage {
 			bool reload_failed = 8;
 			repeated string reload_failed_modules = 9;
 			repeated string reload_raced_modules = 10;
+			// Whether a save can work, asked without writing: false with
+			// the store that refuses and the reason when the agent may read
+			// its configuration but not write it (a packaged Unix install).
+			bool read_only = 11;
+			string read_only_file = 12;
+			string read_only_reason = 13;
 		};
 		message Diff {
 			enum ChangeType {

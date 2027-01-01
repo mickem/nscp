@@ -49,6 +49,13 @@ void settings_query_handler::parse(PB::Settings::SettingsResponseMessage &respon
         rp->mutable_status()->set_has_changed(settings_manager::get_core()->is_dirty());
         rp->mutable_status()->set_context(settings_manager::get_settings()->get_context());
         rp->mutable_status()->set_type(settings_manager::get_settings()->get_type());
+        // Whether a save can work at all, so a client can say so before its
+        // user has filled in a page: on a packaged Unix install the agent may
+        // read nsclient.ini and not write it.
+        const settings::settings_interface::save_status save = settings_manager::get_settings()->get_save_status();
+        rp->mutable_status()->set_read_only(!save.writable);
+        rp->mutable_status()->set_read_only_file(save.file);
+        rp->mutable_status()->set_read_only_reason(save.reason);
         // No plugin manager means no reloads either (the unit tests).
         if (const plugin_mgr_instance plugins = core_->get_plugin_manager()) {
           const reload_outcome reload = plugins->get_reload_status()->get();
