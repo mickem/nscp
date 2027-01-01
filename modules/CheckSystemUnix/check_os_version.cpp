@@ -30,7 +30,13 @@ os_release_info parse_os_release(const std::string &content) {
     boost::algorithm::trim(val);
     // Strip a single pair of surrounding quotes (os-release quoting).
     if (val.size() >= 2 && ((val.front() == '"' && val.back() == '"') || (val.front() == '\'' && val.back() == '\''))) {
-      val = val.substr(1, val.size() - 2);
+      const std::string quoted = val.substr(1, val.size() - 2);
+      val.clear();
+      for (std::string::size_type i = 0; i < quoted.size(); ++i) {
+        // The characters the format has a shell escape: \ " ' $ and `.
+        if (quoted[i] == '\\' && i + 1 < quoted.size() && std::string("\\\"'$`").find(quoted[i + 1]) != std::string::npos) ++i;
+        val += quoted[i];
+      }
     }
     kv[key] = val;
   }
@@ -39,6 +45,9 @@ os_release_info parse_os_release(const std::string &content) {
   out.distribution_name = kv.count("NAME") ? kv["NAME"] : "";
   out.version = kv.count("VERSION_ID") ? kv["VERSION_ID"] : "";
   out.pretty = kv.count("PRETTY_NAME") ? kv["PRETTY_NAME"] : "";
+  out.id_like = kv.count("ID_LIKE") ? kv["ID_LIKE"] : "";
+  out.version_text = kv.count("VERSION") ? kv["VERSION"] : "";
+  out.codename = kv.count("VERSION_CODENAME") ? kv["VERSION_CODENAME"] : "";
   // ID_LIKE is a space-separated list of parent distros; take the first as the
   // family, falling back to ID (a distro is its own family).
   if (kv.count("ID_LIKE") && !kv["ID_LIKE"].empty()) {

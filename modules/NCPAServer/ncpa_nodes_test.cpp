@@ -56,6 +56,14 @@ std::string checked_process(const std::string &pid, const std::string &user, con
 // The fields of a record, separated.
 std::string record_of(const std::vector<std::string> &fields) { return boost::algorithm::join(fields, "\x1f"); }
 
+ncpa::os_facts os_of(const std::string &family, const std::string &version, const std::string &arch) {
+  ncpa::os_facts out;
+  out.family = family;
+  out.version = version;
+  out.arch = arch;
+  return out;
+}
+
 // What the checks print for the queries the tree sends. Out of order on
 // purpose: check_cpu lists core_10 before core_2.
 struct fake_agent {
@@ -123,7 +131,7 @@ struct fake_agent {
   ncpa::request_params params;
   // The messages above are what the checks print off Windows.
   platform os_platform = platform::posix;
-  ncpa::os_facts os{"linux", "6.18.44", "x86_64"};
+  ncpa::os_facts os = os_of("linux", "6.18.44", "x86_64");
 
   ncpa::tree_sources sources() {
     ncpa::tree_sources src;
@@ -651,21 +659,61 @@ TEST(ncpa_system, walks_like_the_real_agent) {
   fake_agent agent;
   int status = 0;
   std::string error;
-  // golden system.json, less what no source holds: the kernel build string
-  // (`version` off Windows) and the time zone.
+  agent.os.name = "Ubuntu 24.04.1 LTS";
+  agent.os.kernel_build = "#1 SMP PREEMPT_DYNAMIC";
+  agent.os.zone_standard = "CET";
+  agent.os.zone_daylight = "CEST";
+  agent.os.release = {{"name", "Ubuntu"}, {"id", "ubuntu"}, {"version_codename", "noble"}};
+  // golden system.json, and os_release as NCPA 3.5 adds it at the end.
   EXPECT_EQ(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error)),
-            golden(R"({"system":{"node":"vm","machine":"x86_64","uptime":[1.325E3,"s"],"time":1.7977511145E9,"release":"6.18.44",)"
-                   R"("agent_version":"0.30.0","system":"Linux","processor":"x86_64"}})"));
+            golden(R"({"system":{"node":"vm","machine":"x86_64","uptime":[1.325E3,"s"],"version":"#1 SMP PREEMPT_DYNAMIC","time":1.7977511145E9,)"
+                   R"("release":"6.18.44","timezone":["CET","CEST"],"agent_version":"0.30.0","system":"Linux","processor":"x86_64",)"
+                   R"("os_release":{"name":"Ubuntu","id":"ubuntu","version_codename":"noble"}}})"));
+  EXPECT_EQ(check(agent, {"system", "os_release", "id"}, walk_context()).stdout_text, "OK: Id was ubuntu | 'id'=ubuntu;;;");
+
+  // tzname has two names in a zone without daylight time too.
+  agent.os.zone_standard = "UTC";
+  agent.os.zone_daylight = "";
+  const json::object utc = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
+  EXPECT_EQ(json::serialize(utc.at("timezone")), R"(["UTC","UTC"])");
+
+  // No os-release file on a Mac, whatever the fact says.
+  agent.os.family = "darwin";
+  const json::object mac = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
+  EXPECT_FALSE(mac.contains("os_release"));
+  EXPECT_EQ(mac.at("version").as_string(), "#1 SMP PREEMPT_DYNAMIC");
+}
+
+TEST(ncpa_system, windows_release_is_pythons_name_for_the_product) {
+  const auto release = [](const std::string &name, const std::string &version) -> std::string {
+    fake_agent agent;
+    agent.os = os_of("windows", version, "x86_64");
+    agent.os.name = name;
+    int status = 0;
+    std::string error;
+    const json::object system = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
+    return system.contains("release") ? std::string(system.at("release").as_string().c_str()) : "(none)";
+  };
+  EXPECT_EQ(release("Windows Server 2025", "10.0.26100"), "2025Server");
+  EXPECT_EQ(release("Windows Server 2022", "10.0.20348"), "2022Server");
+  EXPECT_EQ(release("Windows Server 2016", "10.0.14393"), "2016Server");
+  EXPECT_EQ(release("Windows Server 2012 R2", "6.3.9600"), "2012ServerR2");
+  EXPECT_EQ(release("Windows 11", "10.0.26100"), "11");
+  EXPECT_EQ(release("Windows 10", "10.0.19045"), "10");
+  EXPECT_EQ(release("Windows XP", "5.1.2600"), "XP");
+  EXPECT_EQ(release("Windows", "4.0.1381"), "(none)");
+  EXPECT_EQ(release("Windows", "unknown"), "(none)");
 }
 
 TEST(ncpa_system, windows_reports_its_build_as_the_version) {
   fake_agent agent;
-  agent.os = ncpa::os_facts{"windows", "10.0.20348", "x86_64"};
+  agent.os = os_of("windows", "10.0.20348", "x86_64");
   int status = 0;
   std::string error;
   const json::object system = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
   EXPECT_EQ(system.at("version").as_string(), "10.0.20348");
-  EXPECT_FALSE(system.contains("release"));
+  EXPECT_EQ(system.at("release").as_string(), "10");
+  EXPECT_FALSE(system.contains("os_release"));
   EXPECT_EQ(system.at("system").as_string(), "Windows");
   // platform.machine() on Windows.
   EXPECT_EQ(system.at("machine").as_string(), "AMD64");
@@ -674,7 +722,7 @@ TEST(ncpa_system, windows_reports_its_build_as_the_version) {
 TEST(ncpa_system, machine_is_spelled_as_each_platform_spells_it) {
   const auto machine = [](const std::string &family, const std::string &arch) {
     fake_agent agent;
-    agent.os = ncpa::os_facts{family, "1", arch};
+    agent.os = os_of(family, "1", arch);
     int status = 0;
     std::string error;
     return json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").at("machine").as_string();
@@ -781,7 +829,25 @@ TEST(ncpa_facts, the_os_set_is_read_from_the_core_envelope) {
   add("family", "linux");
   add("name", "Ubuntu 24.04.1 LTS");
   add("version", "6.8.0-45-generic");
+  add("kernel_build", "#45-Ubuntu SMP");
+  const auto nested = [os](const std::string &object, const std::vector<std::pair<std::string, std::string>> &values) {
+    PB::Facts::Field *f = os->add_fields();
+    f->set_key(object);
+    for (const auto &v : values) {
+      PB::Facts::Field *inner = f->mutable_value()->mutable_object_value()->add_fields();
+      inner->set_key(v.first);
+      inner->mutable_value()->set_string_value(v.second);
+    }
+  };
+  nested("timezone", {{"daylight", "CEST"}, {"name", "Europe/Stockholm"}, {"standard", "CET"}});
+  nested("release", {{"id", "ubuntu"}, {"name", "Ubuntu"}, {"version_codename", "noble"}});
   const ncpa::os_facts facts = ncpa::parse_os_facts(message.SerializeAsString());
+  EXPECT_EQ(facts.name, "Ubuntu 24.04.1 LTS");
+  EXPECT_EQ(facts.kernel_build, "#45-Ubuntu SMP");
+  EXPECT_EQ(facts.zone_standard, "CET");
+  EXPECT_EQ(facts.zone_daylight, "CEST");
+  const std::vector<std::pair<std::string, std::string>> release = {{"name", "Ubuntu"}, {"id", "ubuntu"}, {"version_codename", "noble"}};
+  EXPECT_EQ(facts.release, release);
   EXPECT_EQ(facts.family, "linux");
   EXPECT_EQ(facts.version, "6.8.0-45-generic");
   EXPECT_EQ(facts.arch, "x86_64");

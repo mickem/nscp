@@ -46,6 +46,7 @@ set(SRCS
     diagnostics_systemd.cpp
     diagnostics_thread.cpp
     system_facts.cpp
+    timezone_facts_unix.cpp
     software_facts_unix.cpp
     ${NSCP_INCLUDEDIR}/facts/service_facts.cpp
     ${NSCP_INCLUDEDIR}/facts/host_facts.cpp
@@ -225,6 +226,7 @@ NSCP_CREATE_TEST(
         check_uptime.cpp
         system_facts_test.cpp
         system_facts.cpp
+        timezone_facts_unix.cpp
         software_facts_unix.cpp
         ${NSCP_INCLUDEDIR}/facts/service_facts.cpp
         software_facts_unix_test.cpp

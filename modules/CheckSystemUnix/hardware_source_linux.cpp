@@ -105,6 +105,9 @@ host_facts::facts gather() {
       build(os_release, have_uname ? uts.sysname : "", have_uname ? uts.release : "", have_uname ? uts.machine : "", hostname,
             read_file("/sys/class/dmi/id/sys_vendor"), read_file("/sys/class/dmi/id/product_name"), read_cpuinfo_flags(), cores, memory_bytes);
 
+  if (have_uname) f.os_kernel_build = trim(uts.version);
+  f.zone = read_timezone();
+
   // The join key. The container question comes first, so a container never
   // reads its host's tables at all; it is the detection check_pending_reboot
   // uses.

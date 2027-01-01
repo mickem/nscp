@@ -4,6 +4,9 @@
 #include "system_facts.h"
 
 #include <gtest/gtest.h>
+#include <time.h>
+
+#include <cstdlib>
 
 // The unix half of host facts: build() turns already-read file contents,
 // uname fields and sysconf counters into the facts row, so every decision is
@@ -198,4 +201,69 @@ TEST(system_facts_unix, an_unprivileged_or_dmi_less_host_has_no_uuid) {
   // Placeholders are no identity.
   EXPECT_EQ("", system_facts::machine_uuid(false, "", "03000200-0400-0500-0006-000700080009", ""));
   EXPECT_EQ("", system_facts::machine_uuid(false, "", "00000000-0000-0000-0000-000000000000", ""));
+}
+
+TEST(system_facts_unix, the_os_release_fields_are_kept_apart) {
+  const host_facts::facts f = build_default();
+  EXPECT_EQ("Ubuntu", f.release.name);
+  EXPECT_EQ("ubuntu", f.release.id);
+  EXPECT_EQ("debian", f.release.id_like);
+  EXPECT_EQ("24.04.1 LTS (Noble Numbat)", f.release.version);
+  EXPECT_EQ("24.04", f.release.version_id);
+  EXPECT_EQ("Ubuntu 24.04.1 LTS", f.release.pretty_name);
+  EXPECT_EQ("", f.release.version_codename);
+}
+
+TEST(system_facts_zone, the_name_comes_from_tz_then_the_link_then_the_debian_file) {
+  using system_facts::zone_name;
+  EXPECT_EQ("Europe/Stockholm", zone_name("", "/usr/share/zoneinfo/Europe/Stockholm", "Etc/UTC"));
+  EXPECT_EQ("Etc/UTC", zone_name("", "../usr/share/zoneinfo/Etc/UTC", ""));
+  // Where macOS keeps it.
+  EXPECT_EQ("America/New_York", zone_name("", "/var/db/timezone/zoneinfo/America/New_York", ""));
+  EXPECT_EQ("Asia/Tokyo", zone_name("", "", "Asia/Tokyo"));
+  EXPECT_EQ("Asia/Tokyo", zone_name(":Asia/Tokyo", "/usr/share/zoneinfo/Etc/UTC", "Etc/UTC"));
+  EXPECT_EQ("Asia/Tokyo", zone_name("/usr/share/zoneinfo/Asia/Tokyo", "", ""));
+  EXPECT_EQ("", zone_name("", "/etc/my-zone", ""));
+}
+
+TEST(system_facts_zone, standard_time_is_the_half_year_closer_to_utc_on_both_hemispheres) {
+  system_facts::zone_sample cet, cest;
+  cet.name = "CET";
+  cet.offset_seconds = 3600;
+  cest.name = "CEST";
+  cest.offset_seconds = 7200;
+  for (const host_facts::time_zone &z : {system_facts::make_timezone("z", cet, cest), system_facts::make_timezone("z", cest, cet)}) {
+    EXPECT_EQ("CET", z.standard);
+    EXPECT_EQ("CEST", z.daylight);
+    EXPECT_TRUE(z.has_utc_offset);
+    EXPECT_EQ(60, z.utc_offset_minutes);
+  }
+}
+
+// POSIX rules, which need no zone database.
+TEST(system_facts_zone, the_zone_of_the_process_is_read) {
+  const char *const before = std::getenv("TZ");
+  const std::string saved = before == nullptr ? "" : before;
+  ::setenv("TZ", "NST3:30NDT,M3.2.0,M11.1.0", 1);
+  const host_facts::time_zone north = system_facts::read_timezone();
+  ::setenv("TZ", "AEST-10AEDT,M10.1.0,M4.1.0/3", 1);
+  const host_facts::time_zone south = system_facts::read_timezone();
+  ::setenv("TZ", "", 1);
+  const host_facts::time_zone utc = system_facts::read_timezone();
+  if (before == nullptr) {
+    ::unsetenv("TZ");
+  } else {
+    ::setenv("TZ", saved.c_str(), 1);
+  }
+  ::tzset();
+  EXPECT_EQ("NST", north.standard);
+  EXPECT_EQ("NDT", north.daylight);
+  EXPECT_EQ(-210, north.utc_offset_minutes);
+  EXPECT_EQ("AEST", south.standard);
+  EXPECT_EQ("AEDT", south.daylight);
+  EXPECT_EQ(600, south.utc_offset_minutes);
+  EXPECT_EQ("UTC", utc.name);
+  EXPECT_EQ("UTC", utc.standard);
+  EXPECT_EQ("UTC", utc.daylight);
+  EXPECT_EQ(0, utc.utc_offset_minutes);
 }

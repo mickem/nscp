@@ -34,6 +34,7 @@ struct inputs {
   os_version::os_release_info release;
   std::string uname_sysname;
   std::string uname_release;
+  std::string uname_version;
   std::string uname_machine;
   std::string hostname;
   std::string vendor;
@@ -62,6 +63,23 @@ host_facts::facts build(const inputs &in);
 // not namespaced), and reporting the host's UUID from every container on it
 // would join all of them to the host. Empty when there is no usable value.
 std::string machine_uuid(bool in_container, const std::string &table, const std::string &product_uuid, const std::string &entry_point);
+
+// The time zone in force at one point in time, as localtime(3) has it.
+struct zone_sample {
+  std::string name;  // "CET"
+  long offset_seconds = 0;
+};
+
+// The zone from what is in force in January and in July. Pure.
+host_facts::time_zone make_timezone(const std::string &name, const zone_sample &january, const zone_sample &july);
+
+// The zone's database name ("Europe/Stockholm") from the TZ variable, which
+// wins when it is set, what the /etc/localtime link points at, and the
+// contents of /etc/timezone. Pure. Empty when none of them names it.
+std::string zone_name(const std::string &tz, const std::string &localtime_link, const std::string &etc_timezone);
+
+// This host's time zone; timezone_facts_unix.cpp.
+host_facts::time_zone read_timezone();
 
 // Gather this host's facts. Every source is a local file, uname(2), sysctl or
 // sysconf(3) - nothing forks, and nothing calls the resolver, because this

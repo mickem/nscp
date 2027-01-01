@@ -18,6 +18,28 @@ class response;
 
 namespace host_facts {
 
+// A distribution's own description of itself: /etc/os-release, field by field.
+// All empty where there is no such file, as on Windows.
+struct os_release {
+  std::string name;              // NAME, e.g. "Ubuntu"
+  std::string id;                // ID, e.g. "ubuntu"
+  std::string id_like;           // ID_LIKE as written, e.g. "rhel centos fedora"
+  std::string version;           // VERSION, e.g. "24.04.1 LTS (Noble Numbat)"
+  std::string version_id;        // VERSION_ID, e.g. "24.04"
+  std::string version_codename;  // VERSION_CODENAME, e.g. "noble"
+  std::string pretty_name;       // PRETTY_NAME, e.g. "Ubuntu 24.04.1 LTS"
+};
+
+// The time zone the host is set to. The offset is that of standard time, never
+// the one in force: an inventory must not change twice a year by itself.
+struct time_zone {
+  std::string name;             // "Europe/Stockholm"; on Windows the key name, "W. Europe Standard Time"
+  std::string standard;         // what the OS calls standard time, e.g. "CET" (localized on Windows)
+  std::string daylight;         // and daylight time, e.g. "CEST"; the same as `standard` in a zone without it
+  bool has_utc_offset = false;  // 0 is an offset, so unknown needs saying
+  long utc_offset_minutes = 0;  // east of UTC is positive
+};
+
 // Host facts: the small, static description of a machine that CheckSystem
 // collects once - what OS it runs, how big it is, what it runs on and who
 // made it.
@@ -48,6 +70,7 @@ namespace host_facts {
 struct facts {
   std::string os_name;         // product name, e.g. "Windows Server 2022", "Ubuntu 24.04.1 LTS"
   std::string os_version;      // kernel version, e.g. "10.0.20348", "6.8.0-45-generic"
+  std::string os_kernel_build;  // `uname -v`, e.g. "#45-Ubuntu SMP ..."; empty on Windows, where os_version is the build
   std::string os_family;       // "windows", "linux", "darwin", ...
   std::string arch;            // normalized CPU architecture, see normalize_arch()
   std::string virtualization;  // hypervisor vocabulary below; "virtual" unnamed, "none" bare metal
@@ -57,6 +80,8 @@ struct facts {
   std::string join;            // Windows join state: "domain", "workgroup" or "standalone"; empty unknown
   std::string join_name;       // the AD domain as the join API reports it (usually the DNS name) or the workgroup; empty when none
   std::string smbios_uuid;     // SMBIOS system UUID in smbios_uuid::normalize() form; empty when unknown, a placeholder or a container
+  os_release release;          // the distribution, see above
+  time_zone zone;              // the time zone, see above
   long long cpu_cores;         // logical processors; 0 unknown
   long long memory_gb;         // installed physical memory in whole GB; 0 unknown
 

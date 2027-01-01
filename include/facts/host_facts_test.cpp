@@ -296,6 +296,36 @@ TEST(host_facts_sets, the_os_set_carries_the_join_state_after_the_domain) {
       json_of(out, "os"));
 }
 
+TEST(host_facts_sets, the_os_set_carries_the_build_the_release_and_the_time_zone) {
+  host_facts::facts f;
+  f.os_family = "linux";
+  f.os_kernel_build = "#45-Ubuntu SMP";
+  f.release.name = "Ubuntu";
+  f.release.id = "ubuntu";
+  f.release.version_codename = "noble";
+  f.zone.name = "Europe/Stockholm";
+  f.zone.standard = "CET";
+  f.zone.daylight = "CEST";
+  f.zone.has_utc_offset = true;
+  f.zone.utc_offset_minutes = 60;
+  nscapi::facts::response out;
+  host_facts::publish_facts(sample_snapshot(f), true, false, out);
+  EXPECT_EQ(
+      "{\"family\":\"linux\",\"kernel_build\":\"#45-Ubuntu SMP\","
+      "\"release\":{\"name\":\"Ubuntu\",\"id\":\"ubuntu\",\"version_codename\":\"noble\"},"
+      "\"timezone\":{\"name\":\"Europe/Stockholm\",\"standard\":\"CET\",\"daylight\":\"CEST\",\"utc_offset_minutes\":60}}",
+      json_of(out, "os"));
+}
+
+TEST(host_facts_sets, a_zone_without_daylight_time_has_one_name_and_an_offset_of_zero_is_written) {
+  host_facts::facts f;
+  f.zone.standard = f.zone.daylight = "UTC";
+  f.zone.has_utc_offset = true;
+  nscapi::facts::response out;
+  host_facts::publish_facts(sample_snapshot(f), true, false, out);
+  EXPECT_EQ("{\"timezone\":{\"standard\":\"UTC\",\"utc_offset_minutes\":0}}", json_of(out, "os"));
+}
+
 TEST(host_facts_sets, a_standalone_host_publishes_its_join_without_a_name) {
   host_facts::facts f = sample_row();
   f.join = "standalone";
@@ -308,8 +338,9 @@ TEST(host_facts_sets, a_standalone_host_publishes_its_join_without_a_name) {
 TEST(host_facts_sets, the_keys_are_valid_document_keys) {
   // The builder drops a key that breaks the document rules and records a
   // problem against the set, so a typo here would silently lose a field.
-  for (const char *key :
-       {"family", "name", "version", "arch", "virtualization", "domain", "join", "join_name", "manufacturer", "model", "cpu_cores", "memory_gb"}) {
+  for (const char *key : {"family",      "name",      "version",   "arch",         "virtualization",    "domain", "join",    "join_name",  "manufacturer",
+                          "model",       "cpu_cores", "memory_gb", "kernel_build", "release",           "id",     "id_like", "version_id", "version_codename",
+                          "pretty_name", "timezone",  "standard",  "daylight",     "utc_offset_minutes"}) {
     EXPECT_TRUE(nscapi::facts::is_valid_key(key)) << key;
   }
 }

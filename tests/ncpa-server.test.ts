@@ -511,19 +511,34 @@ describe("NCPA server", () => {
     it("walks system and checks the uptime as words", async () => {
       const res = await get(`/api/system?token=${TOKEN}`).expect(200);
       const system = res.body.system;
-      // NCPA's keys and order, less what no source holds: the time zone, and
-      // the kernel build string NCPA reports as `version` off Windows (on
-      // Windows `version` is the build and `release` is the one left out).
+      // NCPA's keys and order; it reads os-release where there is such a file.
       expect(Object.keys(system)).toEqual([
         "node",
         "machine",
         "uptime",
-        onWindows ? "version" : "time",
-        onWindows ? "time" : "release",
+        "version",
+        "time",
+        "release",
+        "timezone",
         "agent_version",
         "system",
         "processor",
+        ...(os.type() === "Linux" ? ["os_release"] : []),
       ]);
+      // time.tzname: the names of standard and of daylight time.
+      expect(system.timezone).toHaveLength(2);
+      expect(system.timezone.every((zone: string) => zone !== "")).toBe(true);
+      if (onWindows) {
+        expect(system.release).toMatch(/^(\d+|\d{4}Server(R2)?)$/);
+      } else {
+        expect(system.version).toBe(os.version());
+        expect(system.release).toBe(os.release());
+      }
+      if (os.type() === "Linux") {
+        expect(system.os_release.id).toMatch(/^[a-z0-9._-]+$/);
+        const id = await get(`/api/system/os_release/id?token=${TOKEN}&check=1`).expect(200);
+        expect(id.body.stdout).toContain(`OK: Id was ${system.os_release.id}`);
+      }
       expect(system.node.toLowerCase()).toBe(os.hostname().toLowerCase());
       // platform.machine(): AMD64 / ARM64 on Windows, uname -m elsewhere.
       const windowsMachine: Record<string, string> = { x86_64: "AMD64", arm64: "ARM64" };

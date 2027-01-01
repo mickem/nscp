@@ -9,6 +9,7 @@
  * `hardware` turned on.
  */
 import * as fs from "fs";
+import * as os from "os";
 import request from "supertest";
 import {
   NscpInstance,
@@ -167,6 +168,20 @@ describeWithModules("CheckSystem", "CheckDisk")("REST facts", () => {
       // The join is a Windows notion; elsewhere it is absent, not "standalone".
       expect(response.body.facts.os.join).toBeUndefined();
       expect(response.body.facts.os.join_name).toBeUndefined();
+    }
+    // The zone's names and the offset of its standard time.
+    const zone = response.body.facts.os.timezone;
+    expect(zone.standard).toBeTruthy();
+    expect(Number.isInteger(zone.utc_offset_minutes)).toBe(true);
+    const offsets = [0, 6].map((month) => 0 - new Date(new Date().getFullYear(), month, 15).getTimezoneOffset());
+    expect(zone.utc_offset_minutes).toBe(Math.min(...offsets));
+    if (onWindows) {
+      // The build is the version there, and there is no os-release.
+      expect(response.body.facts.os.kernel_build).toBeUndefined();
+      expect(response.body.facts.os.release).toBeUndefined();
+    } else {
+      expect(response.body.facts.os.kernel_build).toBe(os.version());
+      expect(response.body.facts.os.release.id).toBeTruthy();
     }
     // Numbers cross the wire as numbers here, unlike in the string-valued
     // tag map - that is half the reason the document exists.

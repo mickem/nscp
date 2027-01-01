@@ -92,6 +92,12 @@ Optionally `?path=<dotted path>` to fetch one subtree: `?path=os`,
       "arch": "x86_64",
       "family": "windows",
       "name": "Windows Server 2022",
+      "timezone": {
+        "daylight": "W. Europe Daylight Time",
+        "name": "W. Europe Standard Time",
+        "standard": "W. Europe Standard Time",
+        "utc_offset_minutes": 60
+      },
       "version": "10.0.20348",
       "virtualization": "none"
     }
