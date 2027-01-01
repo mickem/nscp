@@ -481,9 +481,25 @@ describe("NCPA server", () => {
 
     it("serves memory/swap", async () => {
       const res = await get(`/api/memory/swap?token=${TOKEN}`).expect(200);
-      expect(Object.keys(res.body.swap)).toEqual(["used", "total", "percent", "free"]);
+      // NCPA serves what was swapped off Windows only.
+      expect(Object.keys(res.body.swap)).toEqual(
+        onWindows
+          ? ["used", "total", "percent", "free"]
+          : ["used", "swapped_out", "swapped_in", "total", "percent", "free"],
+      );
       const check = await get(`/api/memory/swap?token=${TOKEN}&check=1`).expect(200);
       expect(check.body.stdout).toMatch(/^OK: Swap usage was \d+\.\d\d % \(Used: /);
+      expect(check.body.stdout).not.toContain("Swapped");
+    });
+
+    (onWindows ? it.skip : it)("checks the bytes swapped since boot", async () => {
+      const res = await get(
+        `/api/memory/swap/swapped_in?token=${TOKEN}&check=1&units=Mi&critical=0:`,
+      ).expect(200);
+      expect(res.body.returncode).toBe(0);
+      expect(res.body.stdout).toMatch(
+        /^OK: Swapped_in was [\d.]+ MiB \| 'swapped_in'=[\d.]+MiB;;0:;$/,
+      );
     });
 
     it("reads a literal delta=False as no delta", async () => {
@@ -559,6 +575,17 @@ describe("NCPA server", () => {
       for (const name of Object.keys(ifaces)) expect(name).not.toContain("/");
       for (const i of Object.values(ifaces)) {
         expect(i.bytes_sent[1]).toMatch(/B$/);
+        expect(Object.keys(i)).toEqual([
+          "packets_sent",
+          "dropin",
+          "bytes_recv",
+          "packets_recv",
+          "errin",
+          "dropout",
+          "bytes_sent",
+          "errout",
+          "status",
+        ]);
         expect([0, 2, 3]).toContain(i.status);
       }
       const processes = unwrap((await get(`/api/processes?token=${TOKEN}`).expect(200)).body) as {
@@ -650,6 +677,74 @@ describe("NCPA server", () => {
       // root file system, when the agent lists it).
       expect(missing.body.stdout).toMatch(
         /^UNKNOWN: The node \(\/no\/such\) requested does not exist\.( You may be trying to access the '\/[^'|]*' node\.)?$/,
+      );
+    });
+
+    it("serves the interface counters since boot, and with delta their rates", async () => {
+      type Values = Record<string, [number, string]>;
+      const read = async (query: string) =>
+        (await get(`/api/interface?token=${TOKEN}&units=B${query}`).expect(200)).body
+          .interface as Record<string, Values>;
+      const before = await read("");
+      // The requests here go over the loopback, which NCPA lists too (not on
+      // Windows, where only adapters are listed).
+      const busy = onWindows ? undefined : Object.keys(before).find((n) => /^lo\d*$/.test(n));
+      for (const values of Object.values(await read("&delta=1"))) {
+        expect(values.bytes_recv[1]).toBe("B/s");
+        expect(values.dropin[1]).toBe("packets/s");
+      }
+      const after = await read("");
+      for (const name of Object.keys(before)) {
+        for (const value of ["bytes_sent", "bytes_recv", "packets_sent", "packets_recv"])
+          expect(after[name][value][0]).toBeGreaterThanOrEqual(before[name][value][0]);
+      }
+      if (busy !== undefined) {
+        expect(before[busy].bytes_recv[0]).toBeGreaterThan(0);
+        expect(before[busy].packets_recv[0]).toBeGreaterThan(0);
+      }
+      const name = encodeURIComponent(Object.keys(before)[0]);
+      const check = await get(
+        `/api/interface/${name}/bytes_recv?token=${TOKEN}&check=1&units=B&warning=0:`,
+      ).expect(200);
+      expect(check.body.returncode).toBe(0);
+      // A range no counter is in: check_network judges the total.
+      const crit = await get(
+        `/api/interface/${name}/dropin?token=${TOKEN}&check=1&critical=@0:`,
+      ).expect(200);
+      expect(crit.body.returncode).toBe(2);
+    });
+
+    // A container may have no disk of its own to count.
+    it("serves the I/O counters of the physical disks", async () => {
+      const disks = (await get(`/api/disk/physical?token=${TOKEN}&units=B`).expect(200)).body
+        .physical as Record<string, Record<string, [number, string]>>;
+      if (onWindows) {
+        expect(disks).toEqual({});
+        return;
+      }
+      for (const [name, values] of Object.entries(disks)) {
+        expect(name).not.toBe("_Total");
+        expect(Object.keys(values)).toEqual([
+          "read_time",
+          "read_bytes",
+          "write_count",
+          "write_time",
+          "write_bytes",
+          "read_count",
+          ...(onDarwin ? [] : ["busy_time"]),
+        ]);
+        expect(values.read_bytes[1]).toBe("B");
+        expect(values.read_time[1]).toBe("ms");
+        expect(values.read_count[1]).toBe("c");
+      }
+      const first = Object.keys(disks)[0];
+      if (first === undefined) return;
+      const res = await get(
+        `/api/disk/physical/${first}/read_count?token=${TOKEN}&check=1&critical=@0:`,
+      ).expect(200);
+      expect(res.body.returncode).toBe(2);
+      expect(res.body.stdout).toMatch(
+        /^CRITICAL: Read_count was \d+ c \| 'read_count'=\d+c;;@0:;$/,
       );
     });
 

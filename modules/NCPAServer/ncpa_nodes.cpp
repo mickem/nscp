@@ -192,10 +192,18 @@ std::shared_ptr<leaf_node> leaf(const std::string &name, values_type vals, const
   return out;
 }
 
+// A counter since boot, which `delta` shows the measured rate of.
+std::shared_ptr<leaf_node> counter_leaf(const std::string &name, const counter &c, const std::string &unit) {
+  const auto out = leaf(name, values_type{as_int(c.total)}, unit);
+  out->set_rates(values_type{as_int(c.rate)});
+  return out;
+}
+
 // memory/virtual or memory/swap from its numbers, in bytes. The percentage is
 // computed rather than read: NCPA's `percent` is the used share rounded to one
 // decimal, as psutil rounds it. `available` is shown on memory/virtual only.
-node_ptr memory_node(const std::string &name, const double total, const double free, const double used, const double available) {
+node_ptr memory_node(const std::string &name, const double total, const double free, const double used, const double available,
+                     const swap_totals *swapped = nullptr) {
   const double percent = total > 0 ? std::round((1000.0 * used) / total) / 10.0 : 0;
   const auto out = std::make_shared<runnable_parent_node>(name, "percent", "%");
   // Child order is the order the secondary values appear in the check line, so
@@ -214,11 +222,21 @@ node_ptr memory_node(const std::string &name, const double total, const double f
     out->set_custom_output("Swap usage was");
     out->set_include({"total", "used", "free", "percent"});
     out->add(leaf("used", values_type{as_int(used)}, "B"));
+    if (swapped != nullptr) {
+      out->add(leaf("swapped_out", values_type{as_int(swapped->out)}, "B"));
+      out->add(leaf("swapped_in", values_type{as_int(swapped->in)}, "B"));
+    }
     out->add(leaf("total", values_type{as_int(total)}, "B"));
     out->add(leaf("percent", values_type{value::from_double(percent)}, "%"));
     out->add(leaf("free", values_type{as_int(free)}, "B"));
   }
   return out;
+}
+
+// Whether a request for `path` shows the part of the tree named `name` at
+// `depth`: it stops above it, or goes through it.
+bool under(const std::vector<std::string> &path, const std::size_t depth, const std::string &name, const std::string &other = std::string()) {
+  return path.size() <= depth || path[depth] == name || (!other.empty() && path[depth] == other);
 }
 
 // What a check request on a node is judged by: the query and its keyword.
@@ -227,8 +245,8 @@ struct target {
   sh::spec spec;
   // A byte value, whose thresholds are in the `units` the request scales to.
   bool bytes;
-  // A value the collector already measures per second, which `delta` leaves
-  // alone, so a threshold still means what it says.
+  // A counter whose rate the collector measures: under `delta` the keyword is
+  // the rate's, so a threshold still means what it says.
   bool rate = false;
   // The disk or interface the check is about.
   std::string subject;
@@ -238,23 +256,59 @@ struct target {
   bool bare_is_percent = false;
 };
 
-// check_network's keywords, which the two system modules spell differently.
-// The error counts are per-second rates on Windows and totals elsewhere.
-struct network_keywords {
-  const char *packets_sent;
-  const char *packets_received;
-  const char *errors_in;
-  const char *errors_out;
-  bool errors_are_rates;
+// A counter as the tree serves it: NCPA's name, the keyword of its total since
+// boot, and that of its rate.
+struct counter_keywords {
+  const char *child;
+  const char *total;
+  const char *rate;
+  bool bytes;
 };
 
-const network_keywords &network_keywords_of(const platform os) {
-  static const network_keywords windows = {"packets_out", "packets_in", "errors_in", "errors_out", true};
-  static const network_keywords posix = {"sent_packets", "received_packets", "rx_errors", "tx_errors", false};
+// check_network's, in the order interface_row has them. The two system modules
+// spell some of the rates differently.
+const std::vector<counter_keywords> &network_counters_of(const platform os) {
+  static const auto make = [](const char *packets_sent, const char *packets_received) {
+    return std::vector<counter_keywords>{
+        {"bytes_sent", "sent_total", "sent", true},
+        {"bytes_recv", "received_total", "received", true},
+        {"packets_sent", "sent_packets_total", packets_sent, false},
+        {"packets_recv", "received_packets_total", packets_received, false},
+        {"errin", "rx_errors", "errors_in", false},
+        {"errout", "tx_errors", "errors_out", false},
+        {"dropin", "rx_dropped", "discards_in", false},
+        {"dropout", "tx_dropped", "discards_out", false},
+    };
+  };
+  static const std::vector<counter_keywords> windows = make("packets_out", "packets_in");
+  static const std::vector<counter_keywords> posix = make("sent_packets", "received_packets");
   return os == platform::windows ? windows : posix;
 }
 
-bool find_target(const std::vector<std::string> &path, const platform os, target &out) {
+// check_disk_io's, in the order disk_io_row has them. Nothing measures the
+// rate of the three times.
+const std::vector<counter_keywords> &disk_io_counters() {
+  static const std::vector<counter_keywords> counters = {
+      {"read_bytes", "read_bytes_total", "read_bytes_per_sec", true},
+      {"write_bytes", "write_bytes_total", "write_bytes_per_sec", true},
+      {"read_count", "reads_total", "reads_per_sec", false},
+      {"write_count", "writes_total", "writes_per_sec", false},
+      {"read_time", "read_time_total", nullptr, false},
+      {"write_time", "write_time_total", nullptr, false},
+      {"busy_time", "busy_time_total", nullptr, false},
+  };
+  return counters;
+}
+
+// The keywords a list of counters is asked for by: the totals, then the rates.
+void append_counters(const std::vector<counter_keywords> &counters, std::vector<std::string> &keywords) {
+  for (const counter_keywords &c : counters) keywords.emplace_back(c.total);
+  for (const counter_keywords &c : counters) {
+    if (c.rate != nullptr) keywords.emplace_back(c.rate);
+  }
+}
+
+bool find_target(const std::vector<std::string> &path, const platform os, const bool delta, target &out) {
   const auto set = [&out](const std::string &source, const sh::spec &s, const bool bytes, const bool bare_is_percent = false) {
     out.source = source;
     out.spec = s;
@@ -262,6 +316,18 @@ bool find_target(const std::vector<std::string> &path, const platform os, target
     out.bare_is_percent = bare_is_percent;
     return true;
   };
+  const auto set_counter = [&](const std::string &source, const std::vector<counter_keywords> &counters, const std::string &child) {
+    for (const counter_keywords &c : counters) {
+      if (child != c.child) continue;
+      out.rate = c.rate != nullptr;
+      return set(source, sh::spec(delta && out.rate ? c.rate : c.total, sh::above), c.bytes);
+    }
+    return false;
+  };
+  if (path.size() == 4 && path[0] == "disk" && path[1] == "physical" && os != platform::windows) {
+    out.subject = path[2];
+    return set_counter("disk_io", disk_io_counters(), path[3]);
+  }
   if ((path.size() == 3 || path.size() == 4) && path[0] == "disk" && path[1] == "logical") {
     // check_drivesize's keywords. The mount point's own check is on its
     // primary child, the used share.
@@ -281,21 +347,7 @@ bool find_target(const std::vector<std::string> &path, const platform os, target
     // check_network's keywords. The interface's own check is on its primary
     // child, bytes_sent.
     out.subject = path[1];
-    const std::string child = path.size() == 2 ? "bytes_sent" : path[2];
-    const network_keywords &net = network_keywords_of(os);
-    const char *const rates[][2] = {
-        {"bytes_sent", "sent"}, {"bytes_recv", "received"}, {"packets_sent", net.packets_sent}, {"packets_recv", net.packets_received}};
-    for (const auto &k : rates) {
-      if (child == k[0]) {
-        out.rate = true;
-        return set("interface", sh::spec(k[1], sh::above), child.compare(0, 6, "bytes_") == 0);
-      }
-    }
-    if (child == "errin" || child == "errout") {
-      out.rate = net.errors_are_rates;
-      return set("interface", sh::spec(child == "errin" ? net.errors_in : net.errors_out, sh::above), false);
-    }
-    return false;
+    return set_counter("interface", network_counters_of(os), path.size() == 2 ? "bytes_sent" : path[2]);
   }
   // The count of the processes the request selects.
   if (path.size() == 1 && path[0] == "processes") return set("process", sh::spec("count", sh::above), false);
@@ -319,6 +371,10 @@ bool find_target(const std::vector<std::string> &path, const platform os, target
     if (path[2] == "used") return set(path[1], sh::spec("used", sh::above), true, true);
     // size is a plain number of bytes.
     if (path[2] == "total") return set(path[1], sh::spec("size", sh::above), true);
+    if (path[1] == "swap" && os != platform::windows) {
+      if (path[2] == "swapped_in") return set("swap_io", sh::spec("swap_in_total_bytes", sh::above), true);
+      if (path[2] == "swapped_out") return set("swap_io", sh::spec("swap_out_total_bytes", sh::above), true);
+    }
     if (path[2] == "free" || (path[2] == "available" && path[1] == "virtual")) return set(path[1], sh::spec("free", sh::above), true, true);
     return false;
   }
@@ -398,14 +454,14 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
     // A disk or interface check without thresholds still lists only its own
     // row, so another one that cannot be read does not decide its status.
     target t{std::string(), sh::spec(std::string(), sh::above), false, false, std::string()};
-    if (find_target(path, os, t) && !t.subject.empty()) {
+    if (find_target(path, os, opts.delta, t) && !t.subject.empty()) {
       out.source = t.source;
       out.subject = t.subject;
     }
     return true;
   }
   target t{std::string(), sh::spec(std::string(), sh::above), false, false, std::string()};
-  if (!find_target(path, os, t)) {
+  if (!find_target(path, os, opts.delta, t)) {
     // system/time is the one number no check measures. Everything else
     // without a target is a text node (the renderer answers NCPA's "could not
     // convert string to float"), a node without a check of its own, or one
@@ -537,13 +593,28 @@ query source_query(const std::string &source, const bound_check *check, const st
     }
     q.arguments.push_back("byte-unit=B");
     q.arguments.push_back("decimals=0");
+  } else if (source == "disk_io") {
+    q.command = "check_disk_io";
+    // The `_Total` row is the sum of the others, which NCPA does not have.
+    q.arguments.push_back("filter=name != '_Total'" + (select.empty() ? std::string() : " and " + select));
+    thresholds();
+    std::vector<std::string> keywords = {"name"};
+    append_counters(disk_io_counters(), keywords);
+    records(keywords);
+  } else if (source == "swap_io") {
+    q.command = "check_swap_io";
+    // The totals alone, which take no time to measure.
+    q.arguments.push_back("rates=false");
+    thresholds();
+    list_syntax("%(list)", "%(swap_in_total_bytes)|%(swap_out_total_bytes)");
   } else if (source == "interface") {
     q.command = "check_network";
     // The `total` row is the sum of the others, which NCPA does not have.
     q.arguments.push_back("filter=is_total = 0" + (select.empty() ? std::string() : " and " + select));
     thresholds();
-    const network_keywords &net = network_keywords_of(os);
-    std::vector<std::string> keywords = {"name", "sent", "received", net.packets_sent, net.packets_received, net.errors_in, net.errors_out, "link_status"};
+    std::vector<std::string> keywords = {"name"};
+    append_counters(network_counters_of(os), keywords);
+    keywords.push_back("link_status");
     if (os == platform::windows) keywords.push_back("net_connection_id");
     records(keywords);
   } else if (source == "service") {
@@ -666,7 +737,13 @@ bool parse_cpu(const std::string &message, node_ptr &out) {
   return true;
 }
 
-bool parse_memory(const std::string &name, const std::string &message, node_ptr &out) {
+bool parse_swap_io(const std::string &message, swap_totals &out) {
+  // "<in>|<out>"
+  const std::vector<std::string> parts = split(message, "|");
+  return parts.size() == 2 && parse_number(parts[0], out.in) && parse_number(parts[1], out.out);
+}
+
+bool parse_memory(const std::string &name, const std::string &message, node_ptr &out, const swap_totals *swapped) {
   const auto numbers = [](const std::vector<std::string> &parts, const std::size_t first, double &total, double &used, double &free) {
     return parse_number(parts[first], total, 'B') && parse_number(parts[first + 1], used, 'B') && parse_number(parts[first + 2], free, 'B');
   };
@@ -675,7 +752,7 @@ bool parse_memory(const std::string &name, const std::string &message, node_ptr 
     // "<size>B|<used>B|<free>B"
     const std::vector<std::string> parts = split(message, "|");
     if (parts.size() != 3 || !numbers(parts, 0, total, used, free)) return false;
-    out = memory_node(name, total, free, used, free);
+    out = memory_node(name, total, free, used, free, swapped);
     return true;
   }
   // "available|<size>B|<used>B|<free>B,physical|<size>B|<used>B|<free>B"
@@ -768,7 +845,25 @@ bool parse_disks(const std::string &message, std::vector<disk_row> &rows, const 
   return true;
 }
 
-node_ptr build_disk(const std::vector<disk_row> &rows) {
+bool parse_disk_io(const std::string &message, std::vector<disk_io_row> &rows) {
+  std::vector<std::vector<std::string> > records;
+  // The name, seven totals and four rates.
+  if (!split_records(message, 12, records)) return false;
+  rows.clear();
+  for (const auto &f : records) {
+    disk_io_row r;
+    r.name = f[0];
+    counter *const counters[] = {&r.read_bytes, &r.write_bytes, &r.reads, &r.writes};
+    bool ok = parse_number(f[5], r.read_ms) && parse_number(f[6], r.write_ms);
+    for (std::size_t i = 0; ok && i < 4; ++i) ok = parse_number(f[1 + i], counters[i]->total) && parse_number(f[8 + i], counters[i]->rate);
+    if (!ok) continue;
+    if (!parse_number(f[7], r.busy_ms)) r.busy_ms = -1;
+    rows.push_back(r);
+  }
+  return true;
+}
+
+node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io_row> &physical) {
   const auto logical = std::make_shared<parent_node>("logical");
   for (const disk_row &r : rows) {
     if (excluded_filesystem(r.filesystem)) continue;
@@ -802,17 +897,35 @@ node_ptr build_disk(const std::vector<disk_row> &rows) {
     logical->add(d);
   }
   const auto disk = std::make_shared<parent_node>("disk");
-  // `mount` (file systems that are not directories) and `physical` (I/O
-  // counters per device) have no source here; they are there, empty, so a
-  // walk has NCPA's shape.
+  const auto devices = std::make_shared<parent_node>("physical");
+  for (const disk_io_row &r : physical) {
+    // Not checkable itself, as in NCPA, and in NCPA's order.
+    const auto d = std::make_shared<parent_node>(disk_name(r.name));
+    d->add(leaf("read_time", values_type{as_int(r.read_ms)}, "ms"));
+    d->add(counter_leaf("read_bytes", r.read_bytes, "B"));
+    d->add(counter_leaf("write_count", r.writes, "c"));
+    d->add(leaf("write_time", values_type{as_int(r.write_ms)}, "ms"));
+    d->add(counter_leaf("write_bytes", r.write_bytes, "B"));
+    d->add(counter_leaf("read_count", r.reads, "c"));
+    if (r.busy_ms >= 0) d->add(leaf("busy_time", values_type{as_int(r.busy_ms)}, "ms"));
+    devices->add(d);
+  }
+  // `mount` (file systems that are not directories) has no source here; it is
+  // there, empty, so a walk has NCPA's shape. So is `physical` on Windows,
+  // where NCPA lists the drives by number and check_disk_io by letter.
   disk->add(std::make_shared<parent_node>("mount"));
   disk->add(logical);
-  disk->add(std::make_shared<parent_node>("physical"));
+  disk->add(devices);
   return disk;
 }
 
 bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows, const platform os) {
-  const std::size_t fields = os == platform::windows ? 9 : 8;
+  // The name, the totals, the rates, the link status, and on Windows the
+  // connection.
+  const std::size_t counters = network_counters_of(os).size();
+  const std::size_t link = 1 + 2 * counters;
+  const bool windows = os == platform::windows;
+  const std::size_t fields = link + (windows ? 2 : 1);
   std::vector<std::vector<std::string> > records;
   if (!split_records(message, fields, records)) return false;
   rows.clear();
@@ -824,11 +937,12 @@ bool parse_interfaces(const std::string &message, std::vector<interface_row> &ro
     // ("Intel(R) PRO/1000 MT Desktop Adapter"). An adapter without a
     // connection keeps that. A / would split the node path, so it is written
     // | as in a mount point; no Linux interface name holds one.
-    r.name = disk_name(fields == 9 && !f[8].empty() ? f[8] : f[0]);
-    if (!parse_number(f[1], r.sent) || !parse_number(f[2], r.received) || !parse_number(f[3], r.sent_packets) || !parse_number(f[4], r.received_packets) ||
-        !parse_number(f[5], r.rx_errors) || !parse_number(f[6], r.tx_errors))
-      continue;
-    r.link_status = f[7];
+    r.name = disk_name(windows && !f[link + 1].empty() ? f[link + 1] : f[0]);
+    counter *const members[] = {&r.sent, &r.received, &r.sent_packets, &r.received_packets, &r.rx_errors, &r.tx_errors, &r.rx_dropped, &r.tx_dropped};
+    bool ok = true;
+    for (std::size_t i = 0; ok && i < counters; ++i) ok = parse_number(f[1 + i], members[i]->total) && parse_number(f[1 + counters + i], members[i]->rate);
+    if (!ok) continue;
+    r.link_status = f[link];
     rows.push_back(r);
   }
   return true;
@@ -847,28 +961,19 @@ long long interface_status(const std::string &link_status) {
   return 3;
 }
 
-node_ptr build_interface(const std::vector<interface_row> &rows, const platform os) {
-  const bool error_rates = network_keywords_of(os).errors_are_rates;
+node_ptr build_interface(const std::vector<interface_row> &rows) {
   const auto interfaces = std::make_shared<parent_node>("interface");
   for (const interface_row &r : rows) {
     const auto i = std::make_shared<runnable_parent_node>(r.name, "bytes_sent", "");
-    const auto rate = [&i](const std::string &name, const double v, const std::string &unit) {
-      auto l = leaf(name, values_type{as_int(v)}, unit);
-      l->set_rate(true);
-      i->add(l);
-    };
-    const auto errors = [&](const std::string &name, const double v) {
-      auto l = leaf(name, values_type{as_int(v)}, "errors");
-      l->set_rate(error_rates);
-      i->add(l);
-    };
-    // NCPA's order. Its drop counters have no source here and are left out.
-    rate("packets_sent", r.sent_packets, "packets");
-    rate("bytes_recv", r.received, "B");
-    rate("packets_recv", r.received_packets, "packets");
-    errors("errin", r.rx_errors);
-    rate("bytes_sent", r.sent, "B");
-    errors("errout", r.tx_errors);
+    // NCPA's order.
+    i->add(counter_leaf("packets_sent", r.sent_packets, "packets"));
+    i->add(counter_leaf("dropin", r.rx_dropped, "packets"));
+    i->add(counter_leaf("bytes_recv", r.received, "B"));
+    i->add(counter_leaf("packets_recv", r.received_packets, "packets"));
+    i->add(counter_leaf("errin", r.rx_errors, "errors"));
+    i->add(counter_leaf("dropout", r.tx_dropped, "packets"));
+    i->add(counter_leaf("bytes_sent", r.sent, "B"));
+    i->add(counter_leaf("errout", r.tx_errors, "errors"));
     i->add(leaf("status", values_type{value::from_int(interface_status(r.link_status))}, ""));
     interfaces->add(i);
   }
@@ -1309,13 +1414,26 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
   }
   if (name == "memory") {
     const auto memory = std::make_shared<parent_node>("memory");
-    for (const char *source : {"virtual", "swap"}) {
-      // A check bound to one of them needs only that one.
-      if (check != nullptr && !check->source.empty() && check->source != source) continue;
+    const bool judges_swap_io = check != nullptr && check->source == "swap_io";
+    for (const std::string source : {"virtual", "swap"}) {
+      // A check bound to one of them needs only that one, or to what was
+      // swapped, which is on the swap.
+      if (check != nullptr && !check->source.empty() && check->source != source && !(judges_swap_io && source == "swap")) continue;
       std::string message;
+      // What was swapped is a check of its own, asked when a walk or a check
+      // shows it. On Windows NCPA has none of it.
+      swap_totals swapped;
+      bool have_swapped = false;
+      const bool shows_swapped = under(src.path, 1, "swap") && under(src.path, 2, "swapped_in", "swapped_out") && (check == nullptr || src.path.size() == 3);
+      if (source == "swap" && src.os_platform != platform::windows && (judges_swap_io || shows_swapped)) {
+        run("swap_io", message);
+        have_swapped = parse_swap_io(message, swapped);
+        if (!have_swapped) failed("swap_io", message);
+        message.clear();
+      }
       run(source, message);
       node_ptr section;
-      if (parse_memory(source, message, section)) {
+      if (parse_memory(source, message, section, have_swapped ? &swapped : nullptr)) {
         memory->add(section);
       } else {
         failed(source, message);
@@ -1333,23 +1451,45 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
   }
   if (name == "disk") {
     // A check on one disk lists them all first, to find the drive behind the
-    // NCPA name, then has check_drivesize judge that one.
+    // NCPA name, then has the check that measures the value judge that one. A
+    // disk that is not there is a missing node, answered with the others still
+    // listed, for the hint NCPA takes from them.
     std::string message;
+    std::vector<disk_io_row> physical;
+    const bool physical_bound = check != nullptr && check->source == "disk_io";
+    const bool logical_bound = check != nullptr && check->source == "disk";
+    if (src.os_platform != platform::windows && !logical_bound && (physical_bound || under(src.path, 1, "physical"))) {
+      src.run(source_query("disk_io", nullptr, std::string(), src.os_platform), message);
+      const bool listed = parse_disk_io(message, physical);
+      if (!listed) failed("disk_io", message);
+      if (physical_bound) {
+        if (!listed) return std::make_shared<parent_node>("disk");
+        const auto it = std::find_if(physical.begin(), physical.end(), [check](const disk_io_row &r) { return disk_name(r.name) == check->subject; });
+        std::string id;
+        if (it == physical.end() || !quoted(it->name, id)) return build_disk({}, physical);
+        message.clear();
+        status = src.run(source_query("disk_io", check, "name = " + id, src.os_platform), message);
+        std::vector<disk_io_row> one;
+        if (parse_disk_io(message, one) && !one.empty()) return build_disk({}, one);
+        failed("disk_io", message);
+        return build_disk({}, physical);
+      }
+      message.clear();
+    }
     std::vector<disk_row> rows;
-    const bool bound = check != nullptr && check->source == "disk" && !check->subject.empty();
+    if (!logical_bound && !under(src.path, 1, "logical")) return build_disk(rows, physical);
     src.run(source_query("disk", nullptr, std::string(), src.os_platform), message);
     if (!parse_disks(message, rows, src.os_platform)) {
       failed("disk", message);
-      if (bound) status = 3;
+      // The disks were listed all the same.
+      if (!physical.empty()) return build_disk({}, physical);
       return std::make_shared<parent_node>("disk");
     }
-    if (!bound) return build_disk(rows);
+    if (!logical_bound) return build_disk(rows, physical);
     std::vector<disk_row> one;
     for (const disk_row &r : rows) {
       if (disk_name(r.drive) == check->subject && !excluded_filesystem(r.filesystem)) one.push_back(r);
     }
-    // A disk that is not there is a missing node, answered with the others
-    // still listed, for the hint NCPA takes from them.
     if (one.empty()) return build_disk(rows);
     std::string drive;
     if (!quoted(one.front().drive, drive)) return build_disk({});
@@ -1357,7 +1497,6 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     status = src.run(source_query("disk", check, "drive = " + drive, src.os_platform), message);
     if (!parse_disks(message, rows, src.os_platform) || rows.empty()) {
       failed("disk", message);
-      status = 3;
       return build_disk(one);
     }
     return build_disk(rows);
@@ -1375,22 +1514,22 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       if (bound) status = 3;
       return std::make_shared<parent_node>("interface");
     }
-    if (!bound) return build_interface(rows, src.os_platform);
+    if (!bound) return build_interface(rows);
     std::vector<interface_row> one;
     for (const interface_row &r : rows) {
       if (r.name == check->subject) one.push_back(r);
     }
-    if (one.empty()) return build_interface(rows, src.os_platform);
+    if (one.empty()) return build_interface(rows);
     std::string id;
-    if (!quoted(one.front().id, id)) return build_interface({}, src.os_platform);
+    if (!quoted(one.front().id, id)) return build_interface({});
     message.clear();
     status = src.run(source_query("interface", check, "name = " + id, src.os_platform), message);
     if (!parse_interfaces(message, rows, src.os_platform) || rows.empty()) {
       failed("interface", message);
       status = 3;
-      return build_interface(one, src.os_platform);
+      return build_interface(one);
     }
-    return build_interface(rows, src.os_platform);
+    return build_interface(rows);
   }
   if (name == "services") {
     std::string select, critical;

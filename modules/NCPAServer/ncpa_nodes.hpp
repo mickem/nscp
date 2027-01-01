@@ -18,10 +18,10 @@
 // no threshold itself:
 //
 // - every number comes from a check - check_cpu, check_memory, check_pagefile,
-//   check_drivesize, check_network, check_service, check_process, check_uptime
-//   and check_users - run with a detail syntax that lists the raw values, and a check request hands its warning/critical to that check as
-//   filter expressions (translated with the -w/-c shorthand every filter check
-//   takes, threshold_shorthand.hpp), so the check decides the status;
+//   check_drivesize, check_disk_io, check_swap_io, check_network,
+//   check_service, check_process, check_uptime and check_users - run with a detail syntax that lists the raw values, and a check request hands its
+//   warning/critical to that check as filter expressions (translated with the -w/-c shorthand every filter check takes, threshold_shorthand.hpp), so the check
+//   decides the status;
 // - what is only shown - the system/* text values - comes from the `os` fact
 //   set CheckSystem collects.
 //
@@ -76,6 +76,9 @@ struct tree_sources {
   std::function<os_facts()> os;
   std::string host_name;
   tree_options options;
+  // The path asked for, so the queries behind a part of the section it does
+  // not reach are left out. Empty for all of it.
+  std::vector<std::string> path;
   // Seconds since the epoch, for system/time.
   double now = 0;
   request_params params;
@@ -100,13 +103,14 @@ extern const char *const kImproperRange;
 // The thresholds of a check request, bound to the query that answers the
 // node and the keyword it judges.
 struct bound_check {
-  // The query source: "cpu", "cpu_total", "virtual", "swap", "uptime", "user".
+  // The query source: "cpu", "cpu_total", "virtual", "swap", "swap_io", "disk",
+  // "disk_io", "interface", "service", "process", "uptime", "user".
   std::string source;
   // Filter expressions, "none" when not given.
   std::string warning = "none";
   std::string critical = "none";
   // What the check is about, for a source that lists several things: the NCPA
-  // name of a disk (disk/logical/<subject>) or an interface, or the
+  // name of a disk (disk/logical/<subject>, disk/physical/<subject>) or an interface, or the
   // check_memory row (`type`) that judges memory/virtual off Windows. Empty
   // otherwise.
   std::string subject;
@@ -116,7 +120,8 @@ struct bound_check {
 // the line to answer with UNKNOWN, when NCPA would not accept the range
 // (kImproperRange) or when no check can judge it the way NCPA means it: a
 // threshold on a node no check measures (system/time), or on a value NCPA
-// changes first (an `aggregate` other than avg, `delta`). A request without
+// changes first (an `aggregate` other than avg, `delta` where the collector
+// measures no rate). A request without
 // thresholds always binds; one on a node the tree does not serve binds too,
 // and resolves to a missing node later.
 bool bind_check(const std::vector<std::string> &path, const request_options &opts, bound_check &out, std::string &error, platform os = native_platform);
@@ -173,7 +178,13 @@ const std::vector<std::string> &root_section_names();
 // they can be tested on their own. False when the message is not the list the
 // query asked for.
 bool parse_cpu(const std::string &message, node_ptr &out);
-bool parse_memory(const std::string &name, const std::string &message, node_ptr &out);
+// memory/swap: the bytes swapped in and out since boot, where there is a check
+// that counts them.
+struct swap_totals {
+  double in = 0, out = 0;
+};
+bool parse_swap_io(const std::string &message, swap_totals &out);
+bool parse_memory(const std::string &name, const std::string &message, node_ptr &out, const swap_totals *swapped = nullptr);
 bool parse_uptime(const std::string &message, double &seconds);
 bool parse_users(const std::string &message, std::vector<std::string> &users);
 // disk: one row of check_drivesize. Counts are bytes; the inode counts are
@@ -186,7 +197,22 @@ struct disk_row {
   double inodes = -1, inodes_used = -1, inodes_free = -1;
 };
 bool parse_disks(const std::string &message, std::vector<disk_row> &rows, platform os = native_platform);
-node_ptr build_disk(const std::vector<disk_row> &rows);
+
+// A counter since boot and what it grew by per second, as the collector
+// measured it.
+struct counter {
+  double total = 0, rate = 0;
+};
+
+// disk/physical: one row of check_disk_io. The times are milliseconds, without
+// a rate; the busy time is -1 where the platform does not count it.
+struct disk_io_row {
+  std::string name;
+  counter read_bytes, write_bytes, reads, writes;
+  double read_ms = 0, write_ms = 0, busy_ms = -1;
+};
+bool parse_disk_io(const std::string &message, std::vector<disk_io_row> &rows);
+node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io_row> &physical = std::vector<disk_io_row>());
 // NCPA's name for a mount point: every run of / and \ becomes |, so "/" is
 // "|", "/var/lib" is "|var|lib" and "C:\" is "C:|".
 std::string disk_name(const std::string &drive);
@@ -195,17 +221,15 @@ std::string disk_name(const std::string &drive);
 const std::vector<std::string> &excluded_filesystems();
 bool excluded_filesystem(const std::string &filesystem);
 
-// interface: one row of check_network. The byte and packet values are rates,
-// per second, as the collector measures them; so are the error counts on
-// Windows, while elsewhere they are totals.
+// interface: one row of check_network.
 struct interface_row {
   // id is check_network's name, name the one NCPA gives it.
   std::string id, name;
-  double sent = 0, received = 0, sent_packets = 0, received_packets = 0, rx_errors = 0, tx_errors = 0;
+  counter sent, received, sent_packets, received_packets, rx_errors, tx_errors, rx_dropped, tx_dropped;
   std::string link_status;
 };
 bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows, platform os = native_platform);
-node_ptr build_interface(const std::vector<interface_row> &rows, platform os = native_platform);
+node_ptr build_interface(const std::vector<interface_row> &rows);
 // NCPA's status of an interface: 0 up, 2 down, 3 when it is not known.
 long long interface_status(const std::string &link_status);
 

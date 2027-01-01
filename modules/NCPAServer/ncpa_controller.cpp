@@ -224,6 +224,7 @@ void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::for
     }
   }
   ncpa::tree_sources src = tree_sources(args);
+  src.path = path;
   src.units = ctx.opts.units;
   src.separator_token = boost::uuids::to_string(boost::uuids::random_generator()());
   ncpa::node_ptr root;

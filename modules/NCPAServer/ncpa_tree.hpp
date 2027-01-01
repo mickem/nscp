@@ -30,7 +30,8 @@ struct walk_context {
   // delta request reports zero.
   delta_store *deltas = nullptr;
   // The API path being served, which (with the peer address) keys the delta
-  // samples, exactly as NCPA keys its pickle files.
+  // samples, as NCPA keys its pickle files. A walk adds the nodes it goes
+  // through.
   std::string accessor;
   std::string remote_addr;
 };
@@ -69,10 +70,11 @@ class leaf_node : public node {
   // - because its methods return whichever Python type was handy, and the XI
   // wizard reads the result. Defaults to true for a single value.
   leaf_node &set_scalar(bool scalar);
-  // Marks a value that is already a per-second rate (everything the NSClient++
-  // 1 Hz collector publishes). `delta` on such a node appends "/s" to the unit
-  // and leaves the number alone instead of differencing two rates.
-  leaf_node &set_rate(bool rate);
+  // The per-second rates of the values, for a counter the agent's collector
+  // also measures the rate of. `delta` then shows these rather than the
+  // difference to the last request, so the first one has a value too and a
+  // threshold can be judged by the check that measured it.
+  leaf_node &set_rates(values_type rates);
 
   boost::json::value walk_body(const walk_context &ctx) const override;
   check_result run_check(const walk_context &ctx, const render_options &ropts) const override;
@@ -86,8 +88,8 @@ class leaf_node : public node {
  private:
   values_type values_;
   std::string unit_;
+  values_type rates_;
   bool scalar_ = true;
-  bool rate_ = false;
 };
 
 // A node with children and no check of its own: walking it walks everything

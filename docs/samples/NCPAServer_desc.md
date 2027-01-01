@@ -88,6 +88,7 @@ check_ncpa.py -H agent.example.com -t '<token>' -M system/uptime
 check_ncpa.py -H agent.example.com -t '<token>' -M user/count -w 5 -c 10
 check_ncpa.py -H agent.example.com -t '<token>' -M 'disk/logical/|' -w 70 -c 90
 check_ncpa.py -H agent.example.com -t '<token>' -M interface/eth0/bytes_sent -d -u M -w 10 -c 100
+check_ncpa.py -H agent.example.com -t '<token>' -M disk/physical/sda/write_bytes -d -u M -w 200
 check_ncpa.py -H agent.example.com -t '<token>' -M services -q 'service=ssh,status=running'
 check_ncpa.py -H agent.example.com -t '<token>' -M processes -q 'name=nscp' -c 1:
 check_ncpa.py -H agent.example.com -t '<token>' -M memory -l
@@ -99,6 +100,7 @@ OK: Memory usage was 20.10 % (Available: 12.55 GiB, Total: 15.71 GiB, Free: 12.5
 OK: Uptime was 49 minutes 1 second | 'uptime'=2941.00s;;;
 OK: Used disk space was 13.80 % (Used: 1.07 GiB, Free: 6.31 GiB, Total: 7.78 GiB) | 'used'=1.07GiB;;; 'free'=6.31GiB;;; 'total'=7.78GiB;;;
 OK: Bytes_sent was 0.06 MB/s | 'bytes_sent'=0.06;10;100;
+OK: Write_bytes was 0.03 MB/s | 'write_bytes'=0.03;200;;
 OK: ssh is running
 OK: Process count for processes named nscp was 1 
 Processes Matched
@@ -117,9 +119,10 @@ Total CPU: 0.25 %
 | `cpu/user`, `system`, `idle` | The share of each core's time spent in user code, in the kernel and idle          |
 | `cpu/count`               | The number of cores                                                                  |
 | `memory/virtual`          | Physical memory: `total`, `available`, `free`, `used`, `percent`                     |
-| `memory/swap`             | Swap (the page file on Windows): `total`, `free`, `used`, `percent`                  |
+| `memory/swap`             | Swap (the page file on Windows): `total`, `free`, `used`, `percent`, and off Windows `swapped_in` and `swapped_out`, the bytes swapped since boot |
 | `disk/logical/<mount>`    | A file system: `used_percent`, `used`, `free`, `total`, `device_name`, `fstype`, and off Windows the inode counts `inodes`, `inodes_used`, `inodes_free`, `inodes_used_percent` |
-| `interface/<name>`        | A network interface, named as NCPA names it: on Windows by its connection (`Ethernet`), not the adapter (`Intel(R) PRO/1000 MT Desktop Adapter`), which names only an adapter without a connection, with any `/` written `\|`. Its children: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv` (per second), `errin`, `errout` (per second on Windows, totals elsewhere), `status` (0 up, 2 down, 3 unknown) |
+| `disk/physical/<device>`  | Off Windows, a disk (`sda`, `nvme0n1`): `read_bytes`, `write_bytes`, `read_count`, `write_count`, `read_time`, `write_time` and on Linux `busy_time` (milliseconds), all since boot |
+| `interface/<name>`        | A network interface, named as NCPA names it: on Windows by its connection (`Ethernet`), not the adapter (`Intel(R) PRO/1000 MT Desktop Adapter`), which names only an adapter without a connection, with any `/` written `\|`. Its children: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv`, `errin`, `errout`, `dropin`, `dropout` (since boot, or with `delta` per second), `status` (0 up, 2 down, 3 unknown) |
 | `services`                | Each service and whether it is `running` or `stopped`; checked with `service=` (and `status=`, `match=`) |
 | `processes`               | The processes: `name`, `exe`, `cmd`, `pid`, `username`, `cpu_percent`, `mem_percent`, `mem_rss`, `mem_vms`; checked as a count, with the processes and their totals listed below the line. Selected with `name=`, `exe=`, `username=`, `cmd=` (and `match=`), `cpu_percent=`, `mem_percent=`, `mem_rss=`, `mem_vms=` (at least that much, the last two in `-u`) and `combiner=`; `short_output=1` leaves the list out |
 | `system`                  | `uptime`, `node`, `system`, `release` (`version` on Windows), `machine`, `processor`, `time`, `agent_version` |
@@ -148,12 +151,14 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 | `memory/virtual`                      | `check_memory type=available type=physical` (`type=physical` on Windows), judged on the available row | `type = 'available' and (used > 80%)` |
 | `memory/swap`                         | `check_pagefile`, its `total` row                     | `used > 80%`             |
 | `memory/*/used`, `total`, `free`      | as their parent, in bytes after `-u`                  | `used > 85899345920B` (`-u Gi`) |
+| `memory/swap/swapped_in`, `swapped_out` | `check_swap_io rates=false`                         | `swap_in_total_bytes > 85899345920` (`-u Gi`) |
 | `system/uptime`                       | `check_uptime`                                        | `uptime > 80`            |
 | `user/count`, `user/list`             | `check_users` (`CheckSecurity`)                       | `count > 80`             |
 | `disk/logical/<mount>`                | `check_drivesize` (`CheckDisk`), that drive alone     | `used > 80%`             |
 | `disk/logical/<mount>/used`, `free`, `total` | as their parent, in bytes after `-u` (`free` is `user_free`) | `used > 85899345920B` (`-u Gi`) |
-| `interface/<name>`, `bytes_sent`, `bytes_recv` | `check_network`, that interface alone (`sent`, `received`) | `sent > 80` (`sent > 80000000` with `-u M`) |
-| `interface/<name>/packets_sent`, `packets_recv`, `errin`, `errout` | `check_network` (`sent_packets`, `received_packets`, `rx_errors`, `tx_errors`; on Windows `packets_out`, `packets_in`, `errors_in`, `errors_out`) | `sent_packets > 80` |
+| `disk/physical/<device>/<value>`      | `check_disk_io` (`CheckDisk`), that disk alone (`read_bytes_total`, `reads_total`, `read_time_total`, ...); with `-d` `read_bytes_per_sec`, `reads_per_sec`, ... | `reads_total > 80` |
+| `interface/<name>/<value>`            | `check_network`, that interface alone (`sent_total`, `received_packets_total`, `rx_errors`, `tx_dropped`, ...) | `sent_total > 80000000` (`-u M`) |
+| `interface/<name>/<value>` with `-d`  | `check_network` (`sent`, `received`, `sent_packets`, `received_packets`, on Windows `packets_out`, `packets_in`; `errors_in`, `errors_out`, `discards_in`, `discards_out`) | `sent > 80000000` (`-u M`) |
 | `services`                            | `check_service`, the services named; `status=running` makes it `critical=` not running | - |
 | `processes`                           | `check_process delta=true`, the processes selected (`exe`, `filename` for `exe=`, `command_line` for `cmd=`, `cpu_pct`, `memory_pct`, `rss`, and for `mem_vms` `virtual`, on Windows `pagefile`) | `count > 80`             |
 
@@ -175,9 +180,9 @@ check's own message as UNKNOWN.
 *   The thresholds are judged by the check, on the value it measured: a memory percentage is compared unrounded
     (NCPA rounds to one decimal first), and the range syntax the check accepts is a little wider than NCPA's.
 *   Thresholds on a value NCPA changes before judging it - `aggregate=max`, `min` or `sum` on a `cpu` node, or
-    `delta` - and on `system/time`, which no check measures, answer UNKNOWN with a message saying so. Without
-    thresholds those options work as in NCPA. `aggregate=avg`, what the Nagios XI wizard sends, is judged on
-    `check_cpu`'s `total` row.
+    `delta` on anything but an interface or the bytes and counts of a disk - and on `system/time`, which no check
+    measures, answer UNKNOWN with a message saying so. Without thresholds those options work as in NCPA.
+    `aggregate=avg`, what the Nagios XI wizard sends, is judged on `check_cpu`'s `total` row.
 *   `system` has no `timezone`, no `os_release` (NCPA 3.5), and no `version` off Windows (no `release` on Windows):
     no check or fact holds the time zone, the os-release fields or the kernel build string. `processor` is the
     architecture; NCPA's is what `uname -p` prints, which is empty on Debian and Ubuntu, and on Windows the CPU's
@@ -186,15 +191,18 @@ check's own message as UNKNOWN.
     NCPA, also leaves the reclaimable cache out of its `used`, so on Linux the two can differ by a little. `percent`,
     `available` and `free` are the same as NCPA's: `available` is `MemAvailable` (`check_memory type=available`) and
     `free` is `MemFree` (`type=physical`).
-*   `memory/swap` has no `swapped_in` and `swapped_out`, and `user` has no `countlist`.
+*   `user` has no `countlist`.
 *   A literal `delta=False` (or `0`, `no`, `off`) is read as "no delta"; a real agent reads any value at all, that
     one included, as "delta". `check_ncpa.py` sends `delta=1` or nothing, which mean the same in both.
 *   A request without a token is answered with `{"error": "Incorrect credentials given."}`; a real agent redirects it
     to its login page. `check_ncpa.py` reports both as a failure.
 *   `system/agent_version` is the NSClient++ version, or `hidden` with `expose version = false`.
-*   The interface values are `check_network`'s, already per second, so `delta` (`-d`) changes nothing but the unit,
-    and a threshold on them still works with it. NCPA keeps the raw counters and works the rate out itself, so its
-    first `-d` check after a start reports 0. A disk's `used_percent` is used over total, the share
+*   With `delta` (`-d`) an interface value, or the bytes and counts of a disk, is the rate `check_network` or
+    `check_disk_io` measured over its last sample: a second for an interface (about twelve on Windows), ten for a
+    disk (`collection interval` under `/settings/disk`). NCPA works out the average since the last request for the
+    same value, so its first `-d` check after a start reports 0, and a burst between two polls that shows in its
+    average is not in the sample here.
+*   A disk's `used_percent` is used over total, the share
     `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
     reserved blocks it is a little higher.
 *   On Windows the loopback (`Loopback Pseudo-Interface 1`) is not listed under `interface`: `check_network` lists
@@ -203,8 +211,11 @@ check's own message as UNKNOWN.
 *   `disk/logical` lists the mounts NSClient++ can see. The packaged systemd unit runs it in a mount namespace of its
     own, where systemd's per-service credential mounts (`/run/credentials/<unit>`, `ramfs`, size 0) are not
     mounted, so the ones NCPA lists there are missing.
-*   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
-    and `dropout` have no source and are left out.
+*   `disk/physical` lists whole disks; NCPA on Linux lists the partitions, loop devices and device mapper volumes too.
+    On Windows it is empty: NCPA names the drives (`PhysicalDrive0`), where `check_disk_io` counts per volume.
+*   The time counters of a disk come from the Linux kernel as 32-bit milliseconds, so they start over after some 49
+    days of being busy.
+*   `disk/mount` and a disk's `opts`, `max_file_length` and `max_path_length` have no source and are left out.
 *   A process's CPU use is measured over one second, as a share of every core. Off Windows the request waits that
     second, for a check and for a walk of `processes`; NCPA takes the use since it last looked at the process, and
     so has 0 the first time. A walk of the root leaves `cpu_percent` out, so as not to wait, and on

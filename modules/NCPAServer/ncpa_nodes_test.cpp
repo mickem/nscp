@@ -3,7 +3,7 @@
 
 // The built-in NCPA nodes as the agent's checks and facts answer them. The
 // queries run against a stand-in that answers with what check_cpu,
-// check_memory, check_pagefile, check_uptime and check_users print for the
+// check_memory, check_pagefile, check_uptime, check_users and the rest print for the
 // arguments the tree sends; the expected JSON shapes and check lines are those
 // of a real NCPA 3.1.2 agent (tests/fixtures/ncpa-golden), with that host's
 // numbers replaced by the ones below.
@@ -53,6 +53,9 @@ std::string checked_process(const std::string &pid, const std::string &user, con
   return pid + sep + user + sep + cpu + sep + memory + sep + vms + sep + rss + sep + uid + sep + name;
 }
 
+// The fields of a record, separated.
+std::string record_of(const std::vector<std::string> &fields) { return boost::algorithm::join(fields, "\x1f"); }
+
 // What the checks print for the queries the tree sends. Out of order on
 // purpose: check_cpu lists core_10 before core_2.
 struct fake_agent {
@@ -90,23 +93,16 @@ struct fake_agent {
        "0\x1f"
        "0\x1f"
        "0"},
-      // name, sent, received, sent packets, received packets, rx errors, tx
-      // errors, link status
-      {"check_network",
-       "2:eth0\x1f"
-       "61440\x1f"
-       "2048\x1f"
-       "40\x1f"
-       "12\x1f"
-       "3\x1f"
-       "0\x1fup\x1e"
-       "lo\x1f"
-       "0\x1f"
-       "0\x1f"
-       "0\x1f"
-       "0\x1f"
-       "0\x1f"
-       "0\x1funknown"},
+      // name; bytes sent and received, packets sent and received, errors in and
+      // out, drops in and out since boot; the same per second; link status
+      {"check_network", "2:" +
+                            record_of({"eth0", "9000000", "500000", "7000", "3000", "5", "1", "9", "2",  //
+                                       "61440", "2048", "40", "12", "3", "0", "4", "0", "up"}) +
+                            "\x1e" + record_of({"lo", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "unknown"})},
+      // name; bytes read and written, reads, writes, time reading, writing and
+      // busy since boot; bytes and operations per second
+      {"check_disk_io", "1:" + record_of({"sda", "4096000", "8192000", "100", "200", "30", "40", "50", "1024", "2048", "3", "4"})},
+      {"check_swap_io", "409600|20480"},
       // name, active, sub state: a oneshot that exited counts as running.
       {"check_service",
        "4:cron\x1f"
@@ -146,6 +142,40 @@ struct fake_agent {
   }
 };
 
+// The same nodes answered by the Windows checks, which have other keywords.
+fake_agent windows_agent() {
+  fake_agent agent;
+  agent.os_platform = platform::windows;
+  // One row: Windows' free physical memory is what psutil calls available.
+  agent.messages["check_memory"] = bytes(16 * kGiB) + "|" + bytes(4 * kGiB) + "|" + bytes(12 * kGiB);
+  // drive, file system, size, used, free
+  agent.messages["check_drivesize"] =
+      "1:C:\\\x1f"
+      "NTFS\x1f"
+      "1000B\x1f"
+      "600B\x1f"
+      "400B";
+  // As elsewhere, with Win32_NetworkAdapter's NetConnectionStatus for the link
+  // status, and the connection.
+  agent.messages["check_network"] = "2:" +
+                                    record_of({"Intel(R) PRO/1000 MT Desktop Adapter", "9000000", "500000", "7000", "3000", "5", "1", "9", "2",  //
+                                               "61440", "2048", "40", "12", "3", "0", "4", "0", "2", "Ethernet"}) +
+                                    "\x1e" + record_of({"vEthernet", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "", ""});
+  agent.messages.erase("check_disk_io");
+  agent.messages.erase("check_swap_io");
+  agent.messages["check_service"] =
+      "2:Dnscache\x1frunning\x1e"
+      "Spooler\x1fstopped";
+  agent.messages["check_process"] =
+      "1:110\x1fNT AUTHORITY\\SYSTEM\x1f"
+      "1.50\x1f"
+      "0.10\x1f"
+      "2048B\x1f"
+      "1024B\x1fnscp.exe\x1f"
+      "C:\\nscp\\nscp.exe\x1f";
+  return agent;
+}
+
 walk_context gi() {
   walk_context ctx;
   ctx.opts.units = "Gi";
@@ -184,7 +214,9 @@ check_result check(fake_agent &agent, const std::vector<std::string> &path, walk
     return r;
   }
   int status = 0;
-  const node_ptr section = ncpa::build_section(path.front(), agent.sources(), &bound, status, error);
+  ncpa::tree_sources src = agent.sources();
+  src.path = path;
+  const node_ptr section = ncpa::build_section(path.front(), src, &bound, status, error);
   if (!bound.source.empty() && status == 3 && !error.empty()) {
     check_result r;
     r.returncode = 3;
@@ -302,6 +334,9 @@ TEST(ncpa_thresholds, each_checkable_node_is_judged_by_its_keyword) {
   // check_network's byte rates are plain numbers.
   opts.unit.clear();
   opts.units = "k";
+  ASSERT_TRUE(ncpa::bind_check({"interface", "eth0", "bytes_sent"}, opts, bound, error, ncpa::platform::posix));
+  EXPECT_EQ(bound.warning, "sent_total > 8000");
+  opts.delta = true;
   ASSERT_TRUE(ncpa::bind_check({"interface", "eth0", "bytes_sent"}, opts, bound, error, ncpa::platform::posix));
   EXPECT_EQ(bound.warning, "sent > 8000");
 }
@@ -541,9 +576,11 @@ TEST(ncpa_memory, walks_like_the_real_agent) {
   std::string error;
   const node_ptr memory = ncpa::build_section("memory", agent.sources(), nullptr, status, error);
   // golden memory.json, with `default_units = Gi` as a stock agent has it.
-  EXPECT_EQ(walk(memory, gi()),
-            golden(R"({"memory":{"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[2E0,"GiB"],"used":[4E0,"GiB"]},)"
-                   R"("swap":{"used":[1E0,"GiB"],"total":[4E0,"GiB"],"percent":[2.5E1,"%"],"free":[3E0,"GiB"]}}})"));
+  EXPECT_EQ(
+      walk(memory, gi()),
+      golden(
+          R"({"memory":{"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[2E0,"GiB"],"used":[4E0,"GiB"]},)"
+          R"("swap":{"used":[1E0,"GiB"],"swapped_out":[0E0,"GiB"],"swapped_in":[0E0,"GiB"],"total":[4E0,"GiB"],"percent":[2.5E1,"%"],"free":[3E0,"GiB"]}}})"));
   // Without units the values are whole bytes.
   EXPECT_EQ(walk(at(memory, {"virtual", "total"})), R"({"total":[17179869184,"B"]})");
   // Off Windows both rows are asked for in one query.
@@ -959,22 +996,197 @@ TEST(ncpa_disk, an_answer_that_is_not_the_list_is_passed_on) {
   EXPECT_EQ(r.stdout_text, "UNKNOWN: check_drivesize is not available: load the module that provides it");
 }
 
+// --------------------------------------------------------------------------
+// disk/physical and memory/swap/swapped_*: counters since boot
+// --------------------------------------------------------------------------
+
+namespace {
+std::vector<std::string> commands(const fake_agent &agent) {
+  std::vector<std::string> out;
+  for (const ncpa::query &q : agent.seen) out.push_back(q.command);
+  return out;
+}
+node_ptr walk_section(fake_agent &agent, const std::vector<std::string> &path) {
+  ncpa::tree_sources src = agent.sources();
+  src.path = path;
+  int status = 0;
+  std::string error;
+  return ncpa::build_section(path.front(), src, nullptr, status, error);
+}
+}  // namespace
+
+TEST(ncpa_physical, walks_like_the_real_agent) {
+  fake_agent agent;
+  // NCPA's order and units; busy_time last, which only Linux has.
+  EXPECT_EQ(walk(at(walk_section(agent, {"disk", "physical"}), {"physical"})),
+            R"({"physical":{"sda":{"read_time":[30,"ms"],"read_bytes":[4096000,"B"],"write_count":[200,"c"],"write_time":[40,"ms"],)"
+            R"("write_bytes":[8192000,"B"],"read_count":[100,"c"],"busy_time":[50,"ms"]}}})");
+  // The volumes are not asked for.
+  EXPECT_EQ(commands(agent), std::vector<std::string>{"check_disk_io"});
+  EXPECT_EQ(arg(last_query(agent), "filter="), "name != '_Total'");
+}
+
+TEST(ncpa_physical, a_platform_without_the_busy_time_leaves_it_out) {
+  fake_agent agent;
+  agent.messages["check_disk_io"] = "1:" + record_of({"disk0", "1", "2", "3", "4", "5", "6", "unknown", "7", "8", "9", "10"});
+  EXPECT_EQ(walk(at(walk_section(agent, {"disk", "physical"}), {"physical"})),
+            R"({"physical":{"disk0":{"read_time":[5,"ms"],"read_bytes":[1,"B"],"write_count":[4,"c"],"write_time":[6,"ms"],)"
+            R"("write_bytes":[2,"B"],"read_count":[3,"c"]}}})");
+}
+
+TEST(ncpa_physical, a_walk_of_the_disks_has_both_and_one_of_the_volumes_only_them) {
+  fake_agent agent;
+  const std::string both = walk(walk_section(agent, {"disk"}));
+  EXPECT_NE(both.find("\"used_percent\""), std::string::npos) << both;
+  EXPECT_NE(both.find("\"read_bytes\""), std::string::npos) << both;
+  agent.seen.clear();
+  walk_section(agent, {"disk", "logical", "|"});
+  EXPECT_EQ(commands(agent), std::vector<std::string>{"check_drivesize"});
+  // The I/O check not answering costs the volumes nothing.
+  agent.messages["check_disk_io"] = "The disk collector is not running";
+  const std::string rest = walk(walk_section(agent, {"disk"}));
+  EXPECT_NE(rest.find("\"used_percent\""), std::string::npos) << rest;
+  EXPECT_NE(rest.find("\"physical\":{}"), std::string::npos) << rest;
+  // Nor the volumes not being listed the disks.
+  fake_agent no_volumes;
+  no_volumes.messages["check_drivesize"] = "check_drivesize is not available";
+  const std::string disks = walk(walk_section(no_volumes, {"disk"}));
+  EXPECT_NE(disks.find("\"logical\":{}"), std::string::npos) << disks;
+  EXPECT_NE(disks.find("\"read_bytes\""), std::string::npos) << disks;
+}
+
+TEST(ncpa_physical, a_check_is_judged_by_check_disk_io) {
+  fake_agent agent;
+  agent.status["check_disk_io"] = 1;
+  walk_context ctx;
+  ctx.opts.warning = "4";
+  ctx.opts.units = "M";
+  check_result r = check(agent, {"disk", "physical", "sda", "read_bytes"}, ctx);
+  EXPECT_EQ(r.returncode, 1);
+  EXPECT_EQ(r.stdout_text, "WARNING: Read_bytes was 4.10 MB | 'read_bytes'=4.10MB;4;;");
+  EXPECT_EQ(arg(last_query(agent), "warning="), "read_bytes_total > 4000000");
+  EXPECT_EQ(arg(last_query(agent), "filter="), "name != '_Total' and name = 'sda'");
+  EXPECT_EQ(commands(agent), (std::vector<std::string>{"check_disk_io", "check_disk_io"}));
+
+  // With delta, on the rate.
+  ctx.opts.delta = true;
+  ctx.opts.units.clear();
+  r = check(agent, {"disk", "physical", "sda", "write_count"}, ctx);
+  EXPECT_EQ(arg(last_query(agent), "warning="), "writes_per_sec > 4");
+  EXPECT_EQ(r.stdout_text, "WARNING: Write_count was 4 c/s | 'write_count'=4c/s;4;;");
+  // Nothing measures the rate of the time.
+  r = check(agent, {"disk", "physical", "sda", "read_time"}, ctx);
+  EXPECT_EQ(r.returncode, 3);
+  EXPECT_NE(r.stdout_text.find("delta"), std::string::npos) << r.stdout_text;
+  ctx.opts.delta = false;
+  check(agent, {"disk", "physical", "sda", "read_time"}, ctx);
+  EXPECT_EQ(arg(last_query(agent), "warning="), "read_time_total > 4");
+  // The device itself has no check, as in NCPA.
+  EXPECT_EQ(check(agent, {"disk", "physical", "sda"}, ctx).returncode, 3);
+}
+
+TEST(ncpa_physical, a_device_that_is_not_there_is_a_missing_node) {
+  fake_agent agent;
+  ncpa::bound_check bound;
+  std::string error, failed;
+  int status = 0;
+  ASSERT_TRUE(ncpa::bind_check({"disk", "physical", "sdz", "read_bytes"}, thresholds("1", ""), bound, error, platform::posix));
+  std::vector<std::string> seen;
+  EXPECT_FALSE(ncpa::resolve(ncpa::build_section("disk", agent.sources(), &bound, status, error), {"physical", "sdz", "read_bytes"}, failed, &seen));
+  EXPECT_EQ(failed, "sdz");
+  EXPECT_NE(std::find(seen.begin(), seen.end(), "sda"), seen.end());
+}
+
+TEST(ncpa_physical, is_empty_on_windows) {
+  fake_agent agent = windows_agent();
+  EXPECT_EQ(walk(at(walk_section(agent, {"disk", "physical"}), {"physical"})), R"({"physical":{}})");
+  EXPECT_TRUE(agent.seen.empty());
+}
+
+TEST(ncpa_swapped, is_asked_for_only_when_it_is_shown) {
+  const auto asked = [](const std::vector<std::string> &path, const bool checked) {
+    fake_agent agent;
+    if (checked) {
+      check(agent, path, walk_context());
+    } else {
+      walk_section(agent, path);
+    }
+    const std::vector<std::string> c = commands(agent);
+    return std::count(c.begin(), c.end(), "check_swap_io");
+  };
+  EXPECT_EQ(asked({"memory"}, false), 1);
+  EXPECT_EQ(asked({"memory", "swap"}, false), 1);
+  EXPECT_EQ(asked({"memory", "swap", "swapped_in"}, false), 1);
+  EXPECT_EQ(asked({"memory", "swap", "swapped_in"}, true), 1);
+  EXPECT_EQ(asked({"memory", "virtual"}, false), 0);
+  EXPECT_EQ(asked({"memory", "swap", "total"}, false), 0);
+  // NCPA leaves them out of the line of the check on memory/swap.
+  EXPECT_EQ(asked({"memory", "swap"}, true), 0);
+}
+
+TEST(ncpa_swapped, a_check_is_judged_by_check_swap_io) {
+  fake_agent agent;
+  agent.status["check_swap_io"] = 2;
+  walk_context ctx;
+  ctx.opts.critical = "0.1";
+  ctx.opts.units = "Mi";
+  const check_result r = check(agent, {"memory", "swap", "swapped_in"}, ctx);
+  EXPECT_EQ(r.returncode, 2);
+  EXPECT_EQ(r.stdout_text, "CRITICAL: Swapped_in was 0.39 MiB | 'swapped_in'=0.39MiB;;0.1;");
+  ASSERT_FALSE(agent.seen.empty());
+  EXPECT_EQ(arg(agent.seen.front(), "critical="), "swap_in_total_bytes > 104858");
+  // One reading: the rates would take a second.
+  EXPECT_EQ(arg(agent.seen.front(), "rates="), "false");
+
+  agent.messages["check_swap_io"] = "Failed to read /proc/vmstat";
+  agent.status["check_swap_io"] = 3;
+  EXPECT_EQ(check(agent, {"memory", "swap", "swapped_in"}, ctx).stdout_text, "UNKNOWN: Failed to read /proc/vmstat");
+  // A walk goes on without them.
+  EXPECT_EQ(walk(at(walk_section(agent, {"memory"}), {"swap"})).find("swapped"), std::string::npos);
+}
+
+TEST(ncpa_swapped, windows_has_none_as_in_ncpa) {
+  fake_agent agent = windows_agent();
+  EXPECT_EQ(walk(at(walk_section(agent, {"memory"}), {"swap"})).find("swapped"), std::string::npos);
+  EXPECT_EQ(commands(agent), (std::vector<std::string>{"check_memory", "check_pagefile"}));
+}
+
 TEST(ncpa_interface, walks_like_the_real_agent) {
   fake_agent agent;
   int status = 0;
   std::string error;
   const node_ptr iface = ncpa::build_section("interface", agent.sources(), nullptr, status, error);
-  EXPECT_EQ(walk(at(iface, {"eth0"})), R"({"eth0":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],"errin":[3,"errors"],)"
-                                       R"("bytes_sent":[61440,"B"],"errout":[0,"errors"],"status":0}})");
+  EXPECT_EQ(walk(at(iface, {"eth0"})), R"({"eth0":{"packets_sent":[7000,"packets"],"dropin":[9,"packets"],"bytes_recv":[500000,"B"],)"
+                                       R"("packets_recv":[3000,"packets"],"errin":[5,"errors"],"dropout":[2,"packets"],)"
+                                       R"("bytes_sent":[9000000,"B"],"errout":[1,"errors"],"status":0}})");
   EXPECT_EQ(walk(at(iface, {"lo", "status"})), R"({"status":0})");
   EXPECT_EQ(arg(last_query(agent), "filter="), "is_total = 0");
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax="),
+            record_of({"%(name)", "%(sent_total)", "%(received_total)", "%(sent_packets_total)", "%(received_packets_total)", "%(rx_errors)", "%(tx_errors)",
+                       "%(rx_dropped)", "%(tx_dropped)", "%(sent)", "%(received)", "%(sent_packets)", "%(received_packets)", "%(errors_in)", "%(errors_out)",
+                       "%(discards_in)", "%(discards_out)", "%(link_status)"}));
+}
+
+// With delta it is what the collector measured per second, from the first
+// request on.
+TEST(ncpa_interface, delta_shows_the_measured_rates) {
+  fake_agent agent;
+  int status = 0;
+  std::string error;
+  walk_context ctx;
+  ctx.opts.delta = true;
+  const node_ptr iface = ncpa::build_section("interface", agent.sources(), nullptr, status, error);
+  EXPECT_EQ(walk(at(iface, {"eth0", "bytes_sent"}), ctx), R"({"bytes_sent":[61440,"B/s"]})");
+  EXPECT_EQ(walk(at(iface, {"eth0", "packets_recv"}), ctx), R"({"packets_recv":[12,"packets/s"]})");
+  EXPECT_EQ(walk(at(iface, {"eth0", "errin"}), ctx), R"({"errin":[3,"errors/s"]})");
+  EXPECT_EQ(walk(at(iface, {"eth0", "dropin"}), ctx), R"({"dropin":[4,"packets/s"]})");
 }
 
 TEST(ncpa_interface, the_wizards_bandwidth_check_takes_delta_and_thresholds) {
   fake_agent agent;
   walk_context ctx;
-  // -M 'interface/eth0/bytes_sent' -d -u M -w 10 -c 100: the rate is
-  // measured already, so delta leaves it alone and the thresholds hold.
+  // -M 'interface/eth0/bytes_sent' -d -u M -w 10 -c 100: check_network
+  // measures the rate, so it judges that.
   ctx.opts.units = "M";
   ctx.opts.delta = true;
   ctx.opts.warning = "10";
@@ -989,13 +1201,35 @@ TEST(ncpa_interface, the_wizards_bandwidth_check_takes_delta_and_thresholds) {
   EXPECT_EQ(arg(q, "critical="), "sent > 100000000");
 }
 
-TEST(ncpa_interface, delta_on_a_counter_with_thresholds_is_refused) {
-  ncpa::request_options opts = thresholds("1", "");
-  opts.delta = true;
+TEST(ncpa_interface, thresholds_are_on_the_counter_or_with_delta_on_its_rate) {
+  const auto warning = [](const std::string &child, const bool delta) {
+    ncpa::request_options opts = thresholds("1", "");
+    opts.delta = delta;
+    ncpa::bound_check bound;
+    std::string error;
+    EXPECT_TRUE(ncpa::bind_check({"interface", "eth0", child}, opts, bound, error, platform::posix)) << error;
+    return bound.warning;
+  };
+  EXPECT_EQ(warning("bytes_recv", false), "received_total > 1");
+  EXPECT_EQ(warning("packets_sent", false), "sent_packets_total > 1");
+  EXPECT_EQ(warning("packets_sent", true), "sent_packets > 1");
+  EXPECT_EQ(warning("errin", false), "rx_errors > 1");
+  EXPECT_EQ(warning("errin", true), "errors_in > 1");
+  EXPECT_EQ(warning("dropout", false), "tx_dropped > 1");
+  EXPECT_EQ(warning("dropout", true), "discards_out > 1");
+
   ncpa::bound_check bound;
   std::string error;
-  EXPECT_FALSE(ncpa::bind_check({"interface", "eth0", "errin"}, opts, bound, error, platform::posix));
   EXPECT_FALSE(ncpa::bind_check({"interface", "eth0", "status"}, thresholds("1", ""), bound, error));
+}
+
+// check_network failing to answer is one thing; an interface whose numbers
+// cannot be read is left out, not served as 0.
+TEST(ncpa_interface, a_row_with_an_unreadable_number_is_left_out) {
+  std::vector<ncpa::interface_row> rows;
+  ASSERT_TRUE(ncpa::parse_interfaces("1:" + record_of({"eth0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "-1", "up"}),
+                                     rows, platform::posix));
+  EXPECT_TRUE(rows.empty());
 }
 
 TEST(ncpa_interface, a_collector_without_data_is_passed_on) {
@@ -1260,52 +1494,6 @@ TEST(ncpa_processes, the_root_walk_does_not_wait_for_the_cpu_use) {
   EXPECT_TRUE(asked);
 }
 
-// The same nodes answered by the Windows checks, which have other keywords.
-fake_agent windows_agent() {
-  fake_agent agent;
-  agent.os_platform = platform::windows;
-  // One row: Windows' free physical memory is what psutil calls available.
-  agent.messages["check_memory"] = bytes(16 * kGiB) + "|" + bytes(4 * kGiB) + "|" + bytes(12 * kGiB);
-  // drive, file system, size, used, free
-  agent.messages["check_drivesize"] =
-      "1:C:\\\x1f"
-      "NTFS\x1f"
-      "1000B\x1f"
-      "600B\x1f"
-      "400B";
-  // name, sent, received, packets out, packets in, errors in, errors out,
-  // link status (Win32_NetworkAdapter's NetConnectionStatus), connection
-  agent.messages["check_network"] =
-      "2:Intel(R) PRO/1000 MT Desktop Adapter\x1f"
-      "61440\x1f"
-      "2048\x1f"
-      "40\x1f"
-      "12\x1f"
-      "3\x1f"
-      "0\x1f"
-      "2\x1f"
-      "Ethernet\x1e"
-      "vEthernet\x1f"
-      "0\x1f"
-      "0\x1f"
-      "0\x1f"
-      "0\x1f"
-      "0\x1f"
-      "0\x1f"
-      "\x1f";
-  agent.messages["check_service"] =
-      "2:Dnscache\x1frunning\x1e"
-      "Spooler\x1fstopped";
-  agent.messages["check_process"] =
-      "1:110\x1fNT AUTHORITY\\SYSTEM\x1f"
-      "1.50\x1f"
-      "0.10\x1f"
-      "2048B\x1f"
-      "1024B\x1fnscp.exe\x1f"
-      "C:\\nscp\\nscp.exe\x1f";
-  return agent;
-}
-
 TEST(ncpa_memory, windows_free_memory_is_both_free_and_available) {
   fake_agent agent = windows_agent();
   int status = 0;
@@ -1329,12 +1517,15 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
   EXPECT_EQ(section("disk"),
             golden(R"({"disk":{"mount":{},"logical":{"C:|":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["C:\\"],)"
                    R"("fstype":"NTFS","total":[1000,"B"]}},"physical":{}}})"));
-  EXPECT_EQ(section("interface"), R"({"interface":{"Ethernet":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],)"
-                                  R"("errin":[3,"errors"],"bytes_sent":[61440,"B"],"errout":[0,"errors"],"status":0},)"
-                                  R"("vEthernet":{"packets_sent":[0,"packets"],"bytes_recv":[0,"B"],"packets_recv":[0,"packets"],)"
-                                  R"("errin":[0,"errors"],"bytes_sent":[0,"B"],"errout":[0,"errors"],"status":3}}})");
+  EXPECT_EQ(section("interface"),
+            R"({"interface":{"Ethernet":{"packets_sent":[7000,"packets"],"dropin":[9,"packets"],"bytes_recv":[500000,"B"],"packets_recv":[3000,"packets"],)"
+            R"("errin":[5,"errors"],"dropout":[2,"packets"],"bytes_sent":[9000000,"B"],"errout":[1,"errors"],"status":0},)"
+            R"("vEthernet":{"packets_sent":[0,"packets"],"dropin":[0,"packets"],"bytes_recv":[0,"B"],"packets_recv":[0,"packets"],)"
+            R"("errin":[0,"errors"],"dropout":[0,"packets"],"bytes_sent":[0,"B"],"errout":[0,"errors"],"status":3}}})");
   EXPECT_EQ(arg(last_query(agent), "detail-syntax="),
-            "%(name)\x1f%(sent)\x1f%(received)\x1f%(packets_out)\x1f%(packets_in)\x1f%(errors_in)\x1f%(errors_out)\x1f%(link_status)\x1f%(net_connection_id)");
+            record_of({"%(name)", "%(sent_total)", "%(received_total)", "%(sent_packets_total)", "%(received_packets_total)", "%(rx_errors)", "%(tx_errors)",
+                       "%(rx_dropped)", "%(tx_dropped)", "%(sent)", "%(received)", "%(packets_out)", "%(packets_in)", "%(errors_in)", "%(errors_out)",
+                       "%(discards_in)", "%(discards_out)", "%(link_status)", "%(net_connection_id)"}));
   EXPECT_EQ(section("services"), R"({"services":{"Dnscache":"running","Spooler":"stopped"}})");
   // The command line of a protected process cannot be read: Unknown, as NCPA
   // has it.
@@ -1371,12 +1562,12 @@ TEST(ncpa_windows, thresholds_use_the_windows_keywords) {
     check(agent, {"interface", "vEthernet", child}, ctx);
     return agent.seen.empty() ? std::string("refused") : arg(last_query(agent), "warning=");
   };
-  EXPECT_EQ(warning("packets_sent", false), "packets_out > 10");
-  EXPECT_EQ(warning("packets_recv", false), "packets_in > 10");
-  EXPECT_EQ(warning("errin", false), "errors_in > 10");
-  EXPECT_EQ(warning("errout", false), "errors_out > 10");
-  // The error counts are rates there, so a threshold holds with delta too.
+  EXPECT_EQ(warning("packets_sent", false), "sent_packets_total > 10");
+  EXPECT_EQ(warning("packets_sent", true), "packets_out > 10");
+  EXPECT_EQ(warning("packets_recv", true), "packets_in > 10");
+  EXPECT_EQ(warning("errin", false), "rx_errors > 10");
   EXPECT_EQ(warning("errin", true), "errors_in > 10");
+  EXPECT_EQ(warning("dropin", true), "discards_in > 10");
 
   fake_agent agent = windows_agent();
   agent.params = {{"service", "Dnscache"}};
@@ -1501,16 +1692,9 @@ TEST(ncpa_windows, an_interface_is_named_by_its_connection_and_checked_by_its_ad
 
 TEST(ncpa_windows, an_adapter_without_a_connection_keeps_its_name_with_a_slash_written_as_a_bar) {
   std::vector<ncpa::interface_row> rows;
-  ASSERT_TRUE(
-      ncpa::parse_interfaces("1:WAN Miniport (IP/v6)\x1f"
-                             "0\x1f"
-                             "0\x1f"
-                             "0\x1f"
-                             "0\x1f"
-                             "0\x1f"
-                             "0\x1f"
-                             "7\x1f",
-                             rows, platform::windows));
+  ASSERT_TRUE(ncpa::parse_interfaces(
+      "1:" + record_of({"WAN Miniport (IP/v6)", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "7", ""}), rows,
+      platform::windows));
   ASSERT_EQ(rows.size(), 1u);
   EXPECT_EQ(rows[0].name, "WAN Miniport (IP|v6)");
   EXPECT_EQ(rows[0].id, "WAN Miniport (IP/v6)");

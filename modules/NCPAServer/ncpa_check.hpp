@@ -121,8 +121,9 @@ std::string elapsed_time(double seconds);
 check_result render_check(const values_type &vals, const std::string &unit, const request_options &opts, const render_options &ropts);
 
 // Previous samples for `delta`, keyed the way NCPA keys its pickle files: the
-// API accessor, the node name and the calling address, so two pollers watching
-// the same counter do not consume each other's samples.
+// API accessor (with the nodes a walk went through), the node name and the
+// calling address, so two pollers watching the same counter do not consume each
+// other's samples.
 //
 // NCPA persists these in temp files; this keeps them in memory, which is enough
 // for a polling interval and loses nothing but the first sample after a
