@@ -1059,9 +1059,10 @@ TEST(settings_ini, staging_keeps_an_edit_made_to_the_file_after_it_was_loaded) {
   EXPECT_EQ("old", s.get_real_string({"/foo", "hand"}).value());
 }
 
-// Staged, agent restarted, staged again: the first change is in no process's
-// memory any more, only in the staged file.
-TEST(settings_ini, staging_builds_on_what_an_earlier_process_staged) {
+// Staged, agent restarted, staged again: the second staging replaces the
+// first. What was staged and never installed is not carried along - the
+// status says a staged file is waiting, so that is known before saving.
+TEST(settings_ini, staging_replaces_what_an_earlier_process_staged) {
   temp_dir dir;
   auto file = dir.file("a.ini");
   auto staged = dir.file("a.ini.pending");
@@ -1077,8 +1078,9 @@ TEST(settings_ini, staging_builds_on_what_an_earlier_process_staged) {
   ASSERT_TRUE(second.save_pending_to(staged.string()));
 
   settings::INISettings would_be(&core, "staged", ini_context(staged));
-  EXPECT_EQ("one", would_be.get_string("/foo", "first").value());
+  EXPECT_FALSE(would_be.get_string("/foo", "first").is_initialized());
   EXPECT_EQ("two", would_be.get_string("/foo", "second").value());
+  EXPECT_EQ("baz", would_be.get_string("/foo", "bar").value());
 }
 
 // A change staged and then taken back in the same process is not staged the
@@ -1097,26 +1099,6 @@ TEST(settings_ini, staging_again_in_the_same_process_drops_a_change_that_was_tak
 
   settings::INISettings would_be(&core, "staged", ini_context(staged));
   EXPECT_EQ("baz", would_be.get_string("/foo", "bar").value());
-}
-
-// A staged file the configuration has overtaken is stale - installing it is
-// refused - so it is replaced, not built on.
-TEST(settings_ini, staging_replaces_a_staged_file_older_than_the_configuration) {
-  temp_dir dir;
-  auto file = dir.file("a.ini");
-  auto staged = dir.file("a.ini.pending");
-  write_file(staged, "[/foo]\nstale=yes\n");
-  write_file(file, "[/foo]\nbar=baz\n");
-  boost::filesystem::last_write_time(staged, std::time(nullptr) - 3600);
-  mock_settings_core core;
-  settings::INISettings s(&core, "test", ini_context(file));
-  s.set_string("/foo", "bar", "changed");
-  ASSERT_TRUE(s.save_pending_to(staged.string()));
-
-  settings::INISettings would_be(&core, "staged", ini_context(staged));
-  EXPECT_EQ("changed", would_be.get_string("/foo", "bar").value());
-  EXPECT_FALSE(would_be.get_string("/foo", "stale").is_initialized());
-  EXPECT_FALSE(boost::filesystem::exists(dir.file("a.ini.pending.partial")));
 }
 
 // A change to a key an include defines is kept in the include, so it is in
@@ -1138,112 +1120,6 @@ TEST(settings_ini, the_includes_with_changes_are_saved_on_their_own) {
   EXPECT_NE(std::string::npos, settings_test::read_file(include).find("new"));
   // This store's own change is not part of it.
   EXPECT_EQ(std::string::npos, settings_test::read_file(file).find("changed"));
-}
-
-// What tells a staged file that is still current from a stale one is what
-// the file says it was built on, not the clock: a replacement that keeps an
-// older modification time is a change all the same.
-TEST(settings_ini, staging_does_not_build_on_a_staged_file_built_on_another_configuration) {
-  temp_dir dir;
-  auto file = dir.file("a.ini");
-  auto staged = dir.file("a.ini.pending");
-  write_file(file, "[/foo]\nbar=baz\n");
-  mock_settings_core core;
-  {
-    settings::INISettings first(&core, "first", ini_context(file));
-    first.set_string("/foo", "first", "one");
-    ASSERT_TRUE(first.save_pending_to(staged.string()));
-  }
-  // Replaced, with a time that says it is older than the staged file.
-  write_file(file, "[/foo]\nbar=replaced\n");
-  boost::filesystem::last_write_time(file, std::time(nullptr) - 3600);
-
-  settings::INISettings second(&core, "second", ini_context(file));
-  second.set_string("/foo", "second", "two");
-  ASSERT_TRUE(second.save_pending_to(staged.string()));
-
-  settings::INISettings would_be(&core, "staged", ini_context(staged));
-  EXPECT_EQ("replaced", would_be.get_string("/foo", "bar").value());
-  EXPECT_EQ("two", would_be.get_string("/foo", "second").value());
-  EXPECT_FALSE(would_be.get_string("/foo", "first").is_initialized());
-}
-
-// What an agent staged before it was restarted is in nobody's memory any
-// more: the staged file is the only place it exists, however often the new
-// agent stages on top of it.
-TEST(settings_ini, staging_twice_after_a_restart_keeps_what_the_earlier_process_staged) {
-  temp_dir dir;
-  auto file = dir.file("a.ini");
-  auto staged = dir.file("a.ini.pending");
-  write_file(file, "[/foo]\nbar=baz\n");
-  mock_settings_core core;
-  {
-    settings::INISettings first(&core, "first", ini_context(file));
-    first.set_string("/foo", "first", "one");
-    ASSERT_TRUE(first.save_pending_to(staged.string()));
-  }
-  settings::INISettings second(&core, "second", ini_context(file));
-  second.set_string("/foo", "second", "two");
-  ASSERT_TRUE(second.save_pending_to(staged.string()));
-  second.set_string("/foo", "third", "three");
-  ASSERT_TRUE(second.save_pending_to(staged.string()));
-
-  settings::INISettings would_be(&core, "staged", ini_context(staged));
-  EXPECT_EQ("one", would_be.get_string("/foo", "first").value());
-  EXPECT_EQ("two", would_be.get_string("/foo", "second").value());
-  EXPECT_EQ("three", would_be.get_string("/foo", "third").value());
-}
-
-// Throwing this process's changes away does not throw away another's: the
-// staged file goes back to what the earlier process left.
-TEST(settings_ini, load_puts_back_what_an_earlier_process_staged) {
-  temp_dir dir;
-  auto file = dir.file("a.ini");
-  auto staged = dir.file("a.ini.pending");
-  write_file(file, "[/foo]\nbar=baz\n");
-  mock_settings_core core;
-  {
-    settings::INISettings first(&core, "first", ini_context(file));
-    first.set_string("/foo", "first", "one");
-    ASSERT_TRUE(first.save_pending_to(staged.string()));
-  }
-  const std::string as_left = settings_test::read_file(staged);
-
-  settings::INISettings second(&core, "second", ini_context(file));
-  second.set_string("/foo", "second", "two");
-  ASSERT_TRUE(second.save_pending_to(staged.string()));
-  ASSERT_NE(as_left, settings_test::read_file(staged));
-  second.load();
-
-  EXPECT_EQ(as_left, settings_test::read_file(staged));
-}
-
-// Nor does saving them: the file gets this process's changes, and the staged
-// file stays, as the earlier process's changes on top of the file just saved.
-TEST(settings_ini, save_keeps_what_an_earlier_process_staged_as_still_to_install) {
-  temp_dir dir;
-  auto file = dir.file("a.ini");
-  auto staged = dir.file("a.ini.pending");
-  write_file(file, "[/foo]\nbar=baz\n");
-  mock_settings_core core;
-  {
-    settings::INISettings first(&core, "first", ini_context(file));
-    first.set_string("/foo", "first", "one");
-    ASSERT_TRUE(first.save_pending_to(staged.string()));
-  }
-  settings::INISettings second(&core, "second", ini_context(file));
-  second.set_string("/foo", "second", "two");
-  ASSERT_TRUE(second.save_pending_to(staged.string()));
-  second.save(false);
-
-  EXPECT_NE(settings_test::read_file(file).find("second"), std::string::npos);
-  EXPECT_EQ(settings_test::read_file(file).find("first"), std::string::npos);
-  ASSERT_TRUE(boost::filesystem::exists(staged));
-  // Still installable, and what it would change is the earlier change alone.
-  const settings::pending::apply_result result = settings::pending::apply(staged.string(), file.string(), false, true);
-  ASSERT_TRUE(result.ok) << result.error;
-  ASSERT_EQ(1u, result.changes.size());
-  EXPECT_EQ("first", result.changes.front().key);
 }
 
 #ifndef WIN32

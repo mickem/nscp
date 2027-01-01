@@ -114,26 +114,21 @@ inline std::string without_built_on(const std::string &staged, std::string &buil
 }
 
 // A name from a file somebody else wrote, made safe to print: a control
-// character or an escape sequence in a key name could otherwise rewrite the
-// very listing an administrator is asked to review. UTF-8 passes, apart from
-// the C1 controls, which some terminals act on as well.
+// character, an escape sequence or a direction override in a key name could
+// otherwise rewrite the very listing an administrator is asked to review.
+// Printable ASCII passes, apart from the backslash that marks an escape;
+// every other byte is shown as \xNN, so what is printed is unambiguous.
 inline std::string printable(const std::string &text) {
   static const char *digits = "0123456789abcdef";
   std::string out;
-  const auto escape = [&](const unsigned char c) {
-    out += "\\x";
-    out += digits[c >> 4];
-    out += digits[c & 15];
-  };
-  for (std::size_t i = 0; i < text.size(); ++i) {
-    const unsigned char c = static_cast<unsigned char>(text[i]);
-    if (c < 0x20 || c == 0x7f) {
-      escape(c);
-    } else if (c == 0xc2 && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) >= 0x80 && static_cast<unsigned char>(text[i + 1]) <= 0x9f) {
-      escape(c);
-      escape(static_cast<unsigned char>(text[++i]));
+  for (const char ch : text) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    if (c >= 0x20 && c < 0x7f && c != '\\') {
+      out += ch;
     } else {
-      out += text[i];
+      out += "\\x";
+      out += digits[c >> 4];
+      out += digits[c & 15];
     }
   }
   return out;

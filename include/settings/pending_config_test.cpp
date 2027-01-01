@@ -39,9 +39,11 @@ TEST(pending_config, printable_escapes_what_a_terminal_would_act_on) {
   EXPECT_EQ("plain key", pending::printable("plain key"));
   EXPECT_EQ("a\\x0d\\x1b[2Kb", pending::printable("a\r\x1b[2Kb"));
   EXPECT_EQ("\\x7f", pending::printable("\x7f"));
-  // UTF-8 passes; a C1 control, which is a CSI to some terminals, does not.
-  EXPECT_EQ("r\xc3\xa4ksm\xc3\xb6rg\xc3\xa5s", pending::printable("r\xc3\xa4ksm\xc3\xb6rg\xc3\xa5s"));
-  EXPECT_EQ("\\xc2\\x9b", pending::printable("\xc2\x9b"));
+  // Anything outside printable ASCII is escaped, a direction override
+  // (U+202E) included, and so is the backslash that marks an escape.
+  EXPECT_EQ("r\\xc3\\xa4k", pending::printable("r\xc3\xa4k"));
+  EXPECT_EQ("\\xe2\\x80\\xae", pending::printable("\xe2\x80\xae"));
+  EXPECT_EQ("a\\x5cb", pending::printable("a\\b"));
 }
 
 TEST(pending_config, a_missing_file_is_writable_when_its_folder_is) {
