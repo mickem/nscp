@@ -474,11 +474,13 @@ default without appearing in the file. Set one explicitly when you need it.
 
 On Linux and macOS the packages install `nsclient.ini` so that the service
 account can read it and not write it. The commands above are run as root and
-are not affected; a save from the web UI or the REST API is, and fails unless
-the agent has been allowed to write the file:
+are not affected; a save from the web UI or the REST API is. The agent then
+writes the configuration to a file of its own instead, and root installs it:
 
 | Command | What it does |
 |---------|--------------|
+| `nscp settings --apply-pending` | Installs the configuration the agent staged, keeping the owner and mode of `nsclient.ini`. Lists the keys it changes, by name. `--dry-run` only lists; `--force` installs even though `nsclient.ini` was edited after the staging. |
+| `nscp settings --discard-pending` | Removes the staged configuration without installing it. |
 | `nscp settings --service-writable on` | Lets the service account write `nsclient.ini` from now on, across package upgrades. `off` takes it away again. |
 
 See [Saving configuration from the web UI](../setup/installing.md#saving-configuration-from-the-web-ui)

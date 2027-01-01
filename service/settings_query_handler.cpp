@@ -7,6 +7,7 @@
 #include <boost/unordered_set.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
 #include <nscapi/protobuf/settings.hpp>
+#include <settings/pending_config.hpp>
 #include <settings/settings_context.hpp>
 
 #include "../libs/settings_manager/settings_manager_impl.h"
@@ -56,6 +57,11 @@ void settings_query_handler::parse(PB::Settings::SettingsResponseMessage &respon
         rp->mutable_status()->set_read_only(!save.writable);
         rp->mutable_status()->set_read_only_file(save.file);
         rp->mutable_status()->set_read_only_reason(save.reason);
+        {
+          const std::string pending = settings_manager::get_core()->expand_path(settings::pending::default_location());
+          boost::system::error_code ec;
+          if (boost::filesystem::exists(settings::pending::fs_path(pending), ec)) rp->mutable_status()->set_pending_file(pending);
+        }
         // No plugin manager means no reloads either (the unit tests).
         if (const plugin_mgr_instance plugins = core_->get_plugin_manager()) {
           const reload_outcome reload = plugins->get_reload_status()->get();
@@ -375,6 +381,65 @@ void settings_query_handler::parse_update(const PB::Settings::SettingsRequestMes
   }
   rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
 }
+// Save the active store, or - when the agent may not write it - stage what
+// would have been saved where the agent can write, and say how to install it.
+//
+// Asked first rather than found out from the failure, which leaves the
+// pending changes half handed to the store.
+//
+// @return false when nothing was saved; the response then says why
+bool settings_query_handler::save_or_stage(PB::Settings::SettingsResponseMessage::Response *rp) {
+  const auto store = settings_manager::get_settings();
+  const settings::settings_interface::save_status status = store->get_save_status();
+  if (status.writable) {
+    // Removes what this process staged before, which the file has now
+    // overtaken (INISettings::save).
+    store->save(false);
+    return true;
+  }
+  // A change to a key that an include defines lives in the include, which
+  // the agent may well own (fleet.ini). It is in no staged file, so it is
+  // saved where it is - or named, when that cannot be done either.
+  std::string includes_message;
+  bool includes_saved = true;
+  try {
+    for (const std::string &include : store->save_changed_includes()) {
+      includes_saved = false;
+      includes_message += " The changes to " + include + " could not be saved either, and are not in the staged configuration.";
+    }
+  } catch (const std::exception &e) {
+    includes_saved = false;
+    includes_message += " Saving the included files failed: " + utf8::utf8_from_native(e.what()) + ".";
+  }
+  // Nothing of this store's own to save: the read-only file is not in the
+  // way of anything, and a staged copy of it would change no key.
+  if (!store->has_own_changes()) {
+    if (includes_saved) return true;
+    rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+    rp->mutable_result()->set_message("Not everything was saved." + includes_message);
+    return false;
+  }
+  PB::Settings::SettingsResponseMessage::Response::Control *control = rp->mutable_control();
+  control->set_read_only(true);
+  control->set_file(status.file);
+  control->set_reason(status.reason);
+  std::string message = "The agent may not write " + status.file + " (" + status.reason + "), so the changes to it were not saved." + includes_message;
+  const std::string pending = settings_manager::get_core()->expand_path(settings::pending::default_location());
+  try {
+    if (store->save_pending_to(pending)) {
+      control->set_pending_file(pending);
+      message += " The configuration was written to " + pending +
+                 " instead: run 'nscp settings --apply-pending' as an administrator to install it, then restart the service. To let the agent save its "
+                 "own configuration from now on, run 'nscp settings --service-writable on'.";
+    }
+  } catch (const std::exception &e) {
+    message += " Staging it failed as well: " + utf8::utf8_from_native(e.what());
+  }
+  rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+  rp->mutable_result()->set_message(message);
+  return false;
+}
+
 void settings_query_handler::parse_control(const PB::Settings::SettingsRequestMessage::Request::Control &p,
                                            PB::Settings::SettingsResponseMessage::Response *rp) {
   rp->mutable_control();
@@ -412,8 +477,8 @@ void settings_query_handler::parse_control(const PB::Settings::SettingsRequestMe
   } else if (p.command() == PB::Settings::Command::SAVE) {
     if (!p.context().empty())
       settings_manager::get_core()->migrate_to("master", p.context());
-    else
-      settings_manager::get_settings()->save(false);
+    else if (!save_or_stage(rp))
+      return;
     rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
   } else {
     rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);

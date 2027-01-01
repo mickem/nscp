@@ -9,7 +9,7 @@
 // the settings it just saved.
 import { useState } from "react";
 import { useGetSettingsStatusQuery, useSettingsCommandMutation } from "../../api/api.ts";
-import { apiErrorText, ReloadResult, useReloadAgent } from "../../api/reload.ts";
+import { apiErrorText, readOnlyRefusal, ReloadResult, useReloadAgent } from "../../api/reload.ts";
 
 export type StorePhase = "storing" | "reloading";
 
@@ -19,6 +19,9 @@ export function useStoreSettings() {
   const reloadAgent = useReloadAgent();
   const [phase, setPhase] = useState<StorePhase | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // What the agent answered when it may not write its configuration file
+  // and staged the changes for an administrator instead. Not a failure.
+  const [staged, setStaged] = useState<string | null>(null);
   // How the last reload went; null until one has been waited for.
   const [reloaded, setReloaded] = useState<ReloadResult | null>(null);
   // Resolves to how the reload went, or to null when storing or asking for
@@ -26,6 +29,7 @@ export function useStoreSettings() {
   const store = async (): Promise<ReloadResult | null> => {
     setPhase("storing");
     setError(null);
+    setStaged(null);
     setReloaded(null);
     try {
       await settingsCommand({ command: "save" }).unwrap();
@@ -34,7 +38,9 @@ export function useStoreSettings() {
       setReloaded(result);
       return result;
     } catch (e) {
-      setError(apiErrorText(e));
+      const refusal = readOnlyRefusal(e);
+      if (refusal?.pending_file) setStaged(refusal.message);
+      else setError(apiErrorText(e));
       return null;
     } finally {
       setPhase(null);
@@ -46,6 +52,7 @@ export function useStoreSettings() {
     busy: phase !== null,
     phase,
     error,
+    staged,
     reloaded,
   };
 }

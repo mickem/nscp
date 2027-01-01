@@ -189,6 +189,29 @@ class settings_interface {
   /// otherwise.
   virtual std::string get_store_file() { return ""; }
   //////////////////////////////////////////////////////////////////////////
+  /// Save the included stores that have unsaved changes, and only those:
+  /// what save() does for the includes, for when this store itself cannot be
+  /// saved. A change to a key an include defines is kept in that include,
+  /// so it is in no file save_pending_to() writes.
+  ///
+  /// @return the includes that have changes and could not be saved
+  virtual std::list<std::string> save_changed_includes() { return {}; }
+  /// Whether this store itself - its includes left out - has changes that
+  /// are not saved.
+  virtual bool has_own_changes() { return false; }
+  //////////////////////////////////////////////////////////////////////////
+  /// Write what save() would have written to `target` instead, and leave
+  /// everything else alone: the store on disk, the pending markers and the
+  /// includes. This is the way out when get_save_status() says no - the
+  /// agent stages the configuration where it can write, and somebody who may
+  /// write the real file installs it (`nscp settings --apply-pending`).
+  ///
+  /// @return false when this kind of store cannot do it
+  virtual bool save_pending_to(const std::string& target) {
+    (void)target;
+    return false;
+  }
+  //////////////////////////////////////////////////////////////////////////
   /// Load settings from the context.
   virtual void load() = 0;
 

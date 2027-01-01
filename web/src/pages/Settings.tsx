@@ -30,12 +30,14 @@ import Button from "@mui/material/Button";
 import SettingsList from "../components/SettingsList.tsx";
 import SettingsProblemsDialog from "../components/atoms/SettingsProblemsDialog.tsx";
 import { useMemo, useState } from "react";
-import { apiErrorText, reloadIssue, useReloadAgent } from "../api/reload.ts";
+import { apiErrorText, readOnlyRefusal, reloadIssue, useReloadAgent } from "../api/reload.ts";
 
 export default function Settings() {
   const dispatch = useAppDispatch();
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  // The message is the agent saying it staged the changes, not a failure.
+  const [staged, setStaged] = useState(false);
   const [filter, setFilter] = useState<string>("");
   const hideDefaults = useAppSelector((state) => state.dashboard.hideDefaults);
 
@@ -68,7 +70,11 @@ export default function Settings() {
     try {
       await settingsCommand({ command: "save" }).unwrap();
     } catch (error) {
-      setError(`Failed to save settings: ${apiErrorText(error)}`);
+      // An agent that may not write its configuration file staged the
+      // changes instead; its answer says where and what to run.
+      const refusal = readOnlyRefusal(error);
+      setError(refusal?.pending_file ? refusal.message : `Failed to save settings: ${apiErrorText(error)}`);
+      setStaged(!!refusal?.pending_file);
     }
     setBusy(false);
   };
@@ -92,7 +98,10 @@ export default function Settings() {
     }
     setBusy(false);
   };
-  const handleCloseError = () => setError(undefined);
+  const handleCloseError = () => {
+    setError(undefined);
+    setStaged(false);
+  };
 
   return (
     <Stack direction="column" spacing={3}>
@@ -161,8 +170,8 @@ export default function Settings() {
         emptyMessage={needle ? `No settings match “${filter}”.` : undefined}
       />
       <SettingsProblemsDialog open={problemsOpen} onClose={() => setProblemsOpen(false)} />
-      <Snackbar open={!!error} autoHideDuration={6000} onClose={handleCloseError}>
-        <Alert onClose={handleCloseError} severity="error">
+      <Snackbar open={!!error} autoHideDuration={staged ? null : 6000} onClose={handleCloseError}>
+        <Alert onClose={handleCloseError} severity={staged ? "info" : "error"}>
           {error}
         </Alert>
       </Snackbar>

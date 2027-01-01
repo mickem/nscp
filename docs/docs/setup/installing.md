@@ -203,10 +203,58 @@ the REST API - the agent takes them, and has nowhere to save them.
 
 The agent knows this without trying. `GET /api/v2/settings/status` reports
 `"writable": false` with the file and the reason, and the web UI says so before
-you change anything. A save then fails, and the changes last until the agent
-is restarted.
+you change anything. There are two ways to go from there.
 
-**To let the agent save**, if the web UI is how this host is meant to be
+**Stage the change, and install it as root.** *Save* in the web UI (the button
+reads *Stage for an administrator*) writes the whole configuration, with the
+changes in it, to `/var/lib/nsclient/nsclient.ini.pending` - a file only the
+service account can read - and tells you so. On the host:
+
+```bash
+sudo nscp settings --apply-pending --dry-run   # which keys it changes (names only)
+```
+
+```bash
+sudo nscp settings --apply-pending
+```
+
+```bash
+sudo systemctl restart nsclient
+```
+
+`--apply-pending` replaces `nsclient.ini` in one step and keeps its owner and
+mode. It refuses when `nsclient.ini` was edited after the configuration was
+staged, because the staged file is a whole configuration and would undo that
+edit; stage again, or add `--force`. Until it has been applied the changes exist
+only in the running agent's memory and in the staged file: a restart before
+then drops them from the agent, and the staged file stays.
+
+A few things worth knowing about the staged file:
+
+* It is built on `nsclient.ini` as it is on disk when you save, so an edit
+  made by hand while the agent was running is kept. Its first line records
+  which `nsclient.ini` that was, and `--apply-pending` refuses when the file
+  is no longer that one - whatever its modification time says.
+* Each save stages the whole configuration anew and replaces what was staged
+  before. That includes a configuration staged before the agent was
+  restarted and never installed: apply it before saving again, or its
+  changes are gone. The web UI says when a staged configuration is waiting.
+* *Load* in the web UI, which throws the unsaved changes away, removes what
+  was staged from them too.
+* A save with nothing to write to `nsclient.ini` stages nothing.
+* A key that an included file defines (`fleet.ini`, a file under
+  `[/includes]`) is saved in that file when the agent may write it, and the
+  answer says so when it may not; it is never in the staged file.
+* `sudo nscp settings --discard-pending` removes a staged configuration you
+  do not want. A save by the agent that succeeds removes what that agent
+  staged; a root `nscp` command that saves leaves the staged file, and
+  `--apply-pending` then refuses it as built on an older file.
+* Where `nsclient.ini` is a link, `--apply-pending` installs the
+  configuration in the file the link points to and leaves the link.
+* The same happens for anything that saves through the running agent - a
+  module, or a script calling `settings.save()` - not only the web UI.
+
+**Or let the agent save.** If the web UI is how this host is meant to be
 managed:
 
 ```bash
