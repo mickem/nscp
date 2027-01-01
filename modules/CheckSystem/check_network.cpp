@@ -100,24 +100,16 @@ long long network_interface::getUsageOutPct() const { return compute_usage_pct(B
 long long network_interface::getUsageTotalPct() const { return compute_usage_pct(BytesTotalPersec, SpeedBps); }
 
 void network_interface::read_prd(wmi_impl::row r, long long delta) {
-  // Some of these are 32-bit, depending on the Windows version: the total goes
-  // on when one starts over, unless the bytes say the adapter was reset.
-  const bool reset =
-      has_totals && (r.get_counter("BytesReceivedPersec").went_down(totals.bytes_received) || r.get_counter("BytesSentPersec").went_down(totals.bytes_sent));
-  const auto read = [&r, reset, this](const char *column, const long long previous) {
-    const wmi_impl::raw_counter c = r.get_counter(column);
-    return has_totals ? c.after(previous, reset) : c.first();
-  };
   network_counters now;
-  now.bytes_received = read("BytesReceivedPersec", totals.bytes_received);
-  now.bytes_sent = read("BytesSentPersec", totals.bytes_sent);
-  now.bytes_total = read("BytesTotalPersec", totals.bytes_total);
-  now.packets_received = read("PacketsReceivedPersec", totals.packets_received);
-  now.packets_sent = read("PacketsSentPersec", totals.packets_sent);
-  now.errors_received = read("PacketsReceivedErrors", totals.errors_received);
-  now.errors_sent = read("PacketsOutboundErrors", totals.errors_sent);
-  now.discards_received = read("PacketsReceivedDiscarded", totals.discards_received);
-  now.discards_sent = read("PacketsOutboundDiscarded", totals.discards_sent);
+  now.bytes_received = r.get_counter("BytesReceivedPersec");
+  now.bytes_sent = r.get_counter("BytesSentPersec");
+  now.bytes_total = r.get_counter("BytesTotalPersec");
+  now.packets_received = r.get_counter("PacketsReceivedPersec");
+  now.packets_sent = r.get_counter("PacketsSentPersec");
+  now.errors_received = r.get_counter("PacketsReceivedErrors");
+  now.errors_sent = r.get_counter("PacketsOutboundErrors");
+  now.discards_received = r.get_counter("PacketsReceivedDiscarded");
+  now.discards_sent = r.get_counter("PacketsOutboundDiscarded");
   update_counters(now, delta);
   has_prd = true;
 }

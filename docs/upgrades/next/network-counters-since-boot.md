@@ -16,7 +16,8 @@ there is now what they are taken from.
   CPU time (`system_cpu_user_seconds_total`) and the bytes swapped
   (`system_mem_swap_in_bytes_total`), so Prometheus can use `rate()` over any
   period. That is eight more series per interface and three per core; the
-  `metrics` settings leave sections out.
+  `metrics` settings leave sections out, and `prune metrics = duplicates`
+  leaves the traffic and CPU time out of a failure's snapshot.
 - **Windows: single errors count.** `errors_in`, `errors_out`, `discards_in` and
   `discards_out` were rounded down over a sample of some twelve seconds, so up to
   eleven errors read as 0. Any at all is now at least 1, on every platform, and a

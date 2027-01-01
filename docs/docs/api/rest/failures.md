@@ -144,6 +144,8 @@ and drops these:
 | `system.cpu.*.idle` | `100 - total` |
 | `system.cpu_frequency.*.frequency_pct` | `current_mhz / max_mhz` |
 | `system.network.*.BytesTotalPersec`, `system.network.*.total` | sent + received |
+| `system.network.*.received_bytes`, `sent_bytes`, `received_packets`, `sent_packets` | counters since boot; the rates say what the adapter was doing. Errors and drops since boot stay |
+| `system.cpu.*.user_seconds`, `kernel_seconds`, `idle_seconds` | the same for the CPU time |
 | `system.uptime.boot.raw`, `system.uptime.uptime` | the same as `ticks.raw`, the second human-readable |
 
 Instances are compared on the values as collected, before `zeros` and `empty`

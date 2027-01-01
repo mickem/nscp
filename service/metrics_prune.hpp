@@ -160,6 +160,16 @@ struct metrics_prune {
         // Network: sent + received (Windows and Unix spellings).
         "system.network.*.BytesTotalPersec",
         "system.network.*.total",
+        // Traffic and CPU time since boot, which the rates and shares are
+        // taken from: different for every adapter and core, so idle ones
+        // would never be duplicates. The errors and drops since boot stay.
+        "system.network.*.received_bytes",
+        "system.network.*.sent_bytes",
+        "system.network.*.received_packets",
+        "system.network.*.sent_packets",
+        "system.cpu.*.user_seconds",
+        "system.cpu.*.kernel_seconds",
+        "system.cpu.*.idle_seconds",
         // Uptime: boot.raw is ticks.raw, and uptime is it human-readable.
         "system.uptime.boot.raw",
         "system.uptime.uptime",

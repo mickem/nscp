@@ -141,7 +141,9 @@ boot, under the same names on every platform:
 
 They only grow, so a threshold on one stays exceeded until the machine is
 restarted: alert on the rates and graph the counters. On the first sample after
-an adapter appears there is nothing to compare with, and its rates are 0.
+an adapter appears there is nothing to compare with, and its rates are 0. The
+same goes for the sample in which a counter starts over, which those that
+Windows keeps in 32 bits do at 4294967296.
 
 #### Linux and macOS
 
