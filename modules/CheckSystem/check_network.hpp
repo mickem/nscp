@@ -5,6 +5,7 @@
 
 #include <boost/thread/shared_mutex.hpp>
 #include <boost/unordered_map.hpp>
+#include <cmath>
 #include <list>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -42,6 +43,12 @@ struct network_counters {
   long long discards_received = 0;
   long long discards_sent = 0;
 };
+
+// Two counters added up into one that starts over as they do. Each of two
+// 32-bit counters starts over on its own, which would take 4294967296 off a
+// plain sum and leave a large number behind: neither more traffic nor a
+// restart. Kept in 32 bits the sum does not notice it, and starts over itself.
+long long add_counters(long long first, long long second, bool is_32_bit);
 
 struct network_interface {
   std::string name;
@@ -88,18 +95,20 @@ struct network_interface {
   // says whether there is one.
   network_counters totals;
   bool has_totals = false;
-  long long BytesReceivedPersec;
-  long long BytesSentPersec;
-  long long BytesTotalPersec;
+  // The rates as measured. They are reported as whole numbers, rounded by the
+  // accessors: a sum is rounded once, and not added up from rounded parts.
+  double BytesReceivedPersec;
+  double BytesSentPersec;
+  double BytesTotalPersec;
   // Packet / error / discard rates, per second like the byte rates above (the
   // counters themselves are in `totals`). A healthy NIC reads ~0 errors and
   // discards per second and any sustained rate is an alertable signal.
-  long long PacketsReceivedPersec;
-  long long PacketsSentPersec;
-  long long PacketsReceivedErrors;
-  long long PacketsOutboundErrors;
-  long long PacketsReceivedDiscarded;
-  long long PacketsOutboundDiscarded;
+  double PacketsReceivedPersec;
+  double PacketsSentPersec;
+  double PacketsReceivedErrors;
+  double PacketsOutboundErrors;
+  double PacketsReceivedDiscarded;
+  double PacketsOutboundDiscarded;
 
   network_interface()
       : SpeedBps(0),
@@ -152,16 +161,16 @@ struct network_interface {
   std::string get_team() const { return team; }
   std::string get_team_status() const { return team_status; }
 
-  long long getBytesReceivedPersec() const { return BytesReceivedPersec; }
-  long long getBytesSentPersec() const { return BytesSentPersec; }
-  long long getBytesTotalPersec() const { return BytesTotalPersec; }
+  long long getBytesReceivedPersec() const { return std::llround(BytesReceivedPersec); }
+  long long getBytesSentPersec() const { return std::llround(BytesSentPersec); }
+  long long getBytesTotalPersec() const { return std::llround(BytesTotalPersec); }
 
-  long long getPacketsReceivedPersec() const { return PacketsReceivedPersec; }
-  long long getPacketsSentPersec() const { return PacketsSentPersec; }
-  long long getPacketsReceivedErrors() const { return PacketsReceivedErrors; }
-  long long getPacketsOutboundErrors() const { return PacketsOutboundErrors; }
-  long long getPacketsReceivedDiscarded() const { return PacketsReceivedDiscarded; }
-  long long getPacketsOutboundDiscarded() const { return PacketsOutboundDiscarded; }
+  long long getPacketsReceivedPersec() const { return std::llround(PacketsReceivedPersec); }
+  long long getPacketsSentPersec() const { return std::llround(PacketsSentPersec); }
+  long long getPacketsReceivedErrors() const { return std::llround(PacketsReceivedErrors); }
+  long long getPacketsOutboundErrors() const { return std::llround(PacketsOutboundErrors); }
+  long long getPacketsReceivedDiscarded() const { return std::llround(PacketsReceivedDiscarded); }
+  long long getPacketsOutboundDiscarded() const { return std::llround(PacketsOutboundDiscarded); }
   long long getReceivedTotal() const { return totals.bytes_received; }
   long long getSentTotal() const { return totals.bytes_sent; }
   long long getReceivedPacketsTotal() const { return totals.packets_received; }

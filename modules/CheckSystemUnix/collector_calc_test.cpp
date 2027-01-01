@@ -173,8 +173,19 @@ TEST(collector_calc, rates_are_rounded_to_the_nearest) {
   after["en0"].rx_packets = 4;
   after["en0"].tx_bytes = 1000;
   const network_check::nics_type nics = collector_calc::calculate_network(before, after, 1.0002);
-  EXPECT_EQ(nics.front().rx_packets_per_sec, 4);
-  EXPECT_EQ(nics.front().tx_bytes_per_sec, 1000);
+  EXPECT_EQ(nics.front().get_received_packets(), 4);
+  EXPECT_EQ(nics.front().get_sent(), 1000);
+}
+
+TEST(collector_calc, a_total_is_rounded_once) {
+  std::map<std::string, collector_source::net_sample> before, after;
+  before["en0"];
+  after["en0"].rx_packets = 1;
+  const network_check::network_interface nic = collector_calc::calculate_network(before, after, 2.0).front();
+  EXPECT_EQ(nic.get_received_packets(), 1);
+  network_check::network_interface total = network_check::make_total();
+  for (int i = 0; i < 4; ++i) total.add(nic);
+  EXPECT_EQ(total.get_received_packets(), 2);
 }
 
 TEST(collector_calc, the_first_sample_has_totals_and_no_rates) {

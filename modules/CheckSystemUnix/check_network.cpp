@@ -26,10 +26,10 @@ namespace po = boost::program_options;
 namespace network_check {
 
 std::string network_interface::get_received_human(parsers::where::evaluation_context context) const {
-  return str::format::format_byte_units(rx_bytes_per_sec, context->get_number_format());
+  return str::format::format_byte_units(get_received(), context->get_number_format());
 }
 std::string network_interface::get_sent_human(parsers::where::evaluation_context context) const {
-  return str::format::format_byte_units(tx_bytes_per_sec, context->get_number_format());
+  return str::format::format_byte_units(get_sent(), context->get_number_format());
 }
 std::string network_interface::get_total_human(parsers::where::evaluation_context context) const {
   return str::format::format_byte_units(get_total(), context->get_number_format());
@@ -181,8 +181,8 @@ namespace {
 void add_rates(const nscapi::metrics::instance_scope &nic, const network_interface &v) {
   // Rates, so no unit: a name ending in `_bytes` would say the sample is a
   // byte count, and `bytes per second` is not a unit OpenMetrics knows.
-  nic.metric("received").help("Bytes received per second").gauge(v.rx_bytes_per_sec);
-  nic.metric("sent").help("Bytes sent per second").gauge(v.tx_bytes_per_sec);
+  nic.metric("received").help("Bytes received per second").gauge(v.get_received());
+  nic.metric("sent").help("Bytes sent per second").gauge(v.get_sent());
   nic.metric("total").help("Bytes sent and received per second").gauge(v.get_total());
 }
 

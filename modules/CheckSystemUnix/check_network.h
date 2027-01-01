@@ -4,6 +4,7 @@
 #ifndef NSCP_CHECK_NETWORK_H
 #define NSCP_CHECK_NETWORK_H
 
+#include <cmath>
 #include <list>
 #include <memory>
 #include <nscapi/protobuf/command.hpp>
@@ -28,10 +29,12 @@ struct network_interface {
   // speed_bps > 0 before relying on the usage_* percentages.
   long long speed_bps;
 
-  long long rx_bytes_per_sec;
-  long long tx_bytes_per_sec;
-  long long rx_packets_per_sec;
-  long long tx_packets_per_sec;
+  // The rates as measured. They are reported as whole numbers, rounded by the
+  // accessors: a sum is rounded once, and not added up from rounded parts.
+  double rx_bytes_per_sec;
+  double tx_bytes_per_sec;
+  double rx_packets_per_sec;
+  double tx_packets_per_sec;
   // Cumulative error counters (since boot), as reported by /proc/net/dev.
   long long rx_errors;
   long long tx_errors;
@@ -44,10 +47,10 @@ struct network_interface {
   long long rx_packets_total = 0;
   long long tx_packets_total = 0;
   // What the error and drop counters grew by, per second.
-  long long rx_errors_per_sec = 0;
-  long long tx_errors_per_sec = 0;
-  long long rx_dropped_per_sec = 0;
-  long long tx_dropped_per_sec = 0;
+  double rx_errors_per_sec = 0;
+  double tx_errors_per_sec = 0;
+  double rx_dropped_per_sec = 0;
+  double tx_dropped_per_sec = 0;
   // The record `total=true` adds: the sum of the interfaces the filter keeps,
   // not an interface. See total_of().
   bool is_total = false;
@@ -72,11 +75,11 @@ struct network_interface {
   std::string get_mac() const { return mac; }
   long long get_speed_bps() const { return speed_bps; }
 
-  long long get_received() const { return rx_bytes_per_sec; }
-  long long get_sent() const { return tx_bytes_per_sec; }
-  long long get_total() const { return rx_bytes_per_sec + tx_bytes_per_sec; }
-  long long get_received_packets() const { return rx_packets_per_sec; }
-  long long get_sent_packets() const { return tx_packets_per_sec; }
+  long long get_received() const { return std::llround(rx_bytes_per_sec); }
+  long long get_sent() const { return std::llround(tx_bytes_per_sec); }
+  long long get_total() const { return std::llround(rx_bytes_per_sec + tx_bytes_per_sec); }
+  long long get_received_packets() const { return std::llround(rx_packets_per_sec); }
+  long long get_sent_packets() const { return std::llround(tx_packets_per_sec); }
   long long get_rx_errors() const { return rx_errors; }
   long long get_tx_errors() const { return tx_errors; }
   long long get_rx_dropped() const { return rx_dropped; }
@@ -85,10 +88,10 @@ struct network_interface {
   long long get_sent_total() const { return tx_bytes_total; }
   long long get_received_packets_total() const { return rx_packets_total; }
   long long get_sent_packets_total() const { return tx_packets_total; }
-  long long get_errors_in() const { return rx_errors_per_sec; }
-  long long get_errors_out() const { return tx_errors_per_sec; }
-  long long get_discards_in() const { return rx_dropped_per_sec; }
-  long long get_discards_out() const { return tx_dropped_per_sec; }
+  long long get_errors_in() const { return std::llround(rx_errors_per_sec); }
+  long long get_errors_out() const { return std::llround(tx_errors_per_sec); }
+  long long get_discards_in() const { return std::llround(rx_dropped_per_sec); }
+  long long get_discards_out() const { return std::llround(tx_dropped_per_sec); }
   long long get_is_total() const { return is_total ? 1 : 0; }
 
   // Add another interface's traffic to this one (a total). The link is up
@@ -123,8 +126,8 @@ struct network_interface {
   // Best-effort percent-of-link-speed. Reads as 0 when the link speed is
   // unknown so dashboards / `<`-style alerts behave naturally; filter on
   // speed_bps > 0 to distinguish "idle" from "speed unknown".
-  long long get_usage_in() const { return speed_bps <= 0 ? 0 : (rx_bytes_per_sec * 8 * 100) / speed_bps; }
-  long long get_usage_out() const { return speed_bps <= 0 ? 0 : (tx_bytes_per_sec * 8 * 100) / speed_bps; }
+  long long get_usage_in() const { return speed_bps <= 0 ? 0 : (get_received() * 8 * 100) / speed_bps; }
+  long long get_usage_out() const { return speed_bps <= 0 ? 0 : (get_sent() * 8 * 100) / speed_bps; }
   long long get_usage_total() const { return speed_bps <= 0 ? 0 : (get_total() * 8 * 100) / speed_bps; }
 
   std::string get_received_human(parsers::where::evaluation_context context) const;

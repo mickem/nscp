@@ -8,7 +8,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <cmath>
 
 #include "collector_source.h"
 #include "realtime_thread.hpp"
@@ -165,13 +164,12 @@ network_check::nics_type calculate_network(const std::map<std::string, collector
   network_check::nics_type result;
   if (dt <= 0) dt = 1.0;
   auto delta = [](unsigned long long cur, unsigned long long old) { return cur >= old ? cur - old : 0ull; };
-  // To the nearest whole number: cut off, 0.8 packets a second reads as none.
-  auto rate = [dt](unsigned long long amount) { return std::llround(static_cast<double>(amount) / dt); };
+  auto rate = [dt](unsigned long long amount) { return static_cast<double>(amount) / dt; };
   // Errors and drops are rare enough that one in a sample matters: any at all
   // is at least 1 per second, though the interval is a little over a second.
   auto event_rate = [&delta, &rate](unsigned long long cur, unsigned long long old) {
     const unsigned long long events = delta(cur, old);
-    return events == 0 ? 0LL : (std::max)(rate(events), 1LL);
+    return events == 0 ? 0.0 : (std::max)(rate(events), 1.0);
   };
 
   for (const auto &entry : new_c) {

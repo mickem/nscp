@@ -8,6 +8,7 @@
 #include <boost/program_options.hpp>
 #include <boost/thread/locks.hpp>
 #include <cctype>
+#include <cstdint>
 #include <map>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nsclient/nsclient_exception.hpp>
@@ -97,9 +98,14 @@ long long compute_usage_pct(long long bytes_per_sec, long long speed_bps) {
 }
 }  // namespace
 
-long long network_interface::getUsageInPct() const { return compute_usage_pct(BytesReceivedPersec, SpeedBps); }
-long long network_interface::getUsageOutPct() const { return compute_usage_pct(BytesSentPersec, SpeedBps); }
-long long network_interface::getUsageTotalPct() const { return compute_usage_pct(BytesTotalPersec, SpeedBps); }
+long long network_interface::getUsageInPct() const { return compute_usage_pct(getBytesReceivedPersec(), SpeedBps); }
+long long network_interface::getUsageOutPct() const { return compute_usage_pct(getBytesSentPersec(), SpeedBps); }
+long long network_interface::getUsageTotalPct() const { return compute_usage_pct(getBytesTotalPersec(), SpeedBps); }
+
+long long add_counters(const long long first, const long long second, const bool is_32_bit) {
+  const long long sum = first + second;
+  return is_32_bit ? static_cast<long long>(static_cast<std::uint32_t>(sum)) : sum;
+}
 
 void network_interface::read_prd(wmi_impl::row r, long long delta) {
   network_counters now;
@@ -108,8 +114,11 @@ void network_interface::read_prd(wmi_impl::row r, long long delta) {
   now.bytes_total = r.get_counter("BytesTotalPersec");
   // The packets that got through, as on Linux. PacketsReceivedPersec has the
   // discarded ones in it as well.
-  now.packets_received = r.get_counter("PacketsReceivedUnicastPersec") + r.get_counter("PacketsReceivedNonUnicastPersec");
-  now.packets_sent = r.get_counter("PacketsSentUnicastPersec") + r.get_counter("PacketsSentNonUnicastPersec");
+  const auto packets = [&r](const char *unicast, const char *non_unicast) {
+    return add_counters(r.get_counter(unicast), r.get_counter(non_unicast), r.is_32_bit(unicast) && r.is_32_bit(non_unicast));
+  };
+  now.packets_received = packets("PacketsReceivedUnicastPersec", "PacketsReceivedNonUnicastPersec");
+  now.packets_sent = packets("PacketsSentUnicastPersec", "PacketsSentNonUnicastPersec");
   now.errors_received = r.get_counter("PacketsReceivedErrors");
   now.errors_sent = r.get_counter("PacketsOutboundErrors");
   now.discards_received = r.get_counter("PacketsReceivedDiscarded");
@@ -120,14 +129,13 @@ void network_interface::read_prd(wmi_impl::row r, long long delta) {
 
 void network_interface::update_counters(const network_counters &now, const long long seconds) {
   const bool comparable = has_totals && seconds > 0;
-  // To the nearest whole number: cut off, 0.8 packets a second reads as none.
   const auto rate = [comparable, seconds](const long long current, const long long previous) {
-    return comparable && current >= previous ? (current - previous + seconds / 2) / seconds : 0LL;
+    return comparable && current >= previous ? static_cast<double>(current - previous) / static_cast<double>(seconds) : 0.0;
   };
   // Errors and discards are rare enough that one in an interval matters: any
   // at all is at least 1 per second, so that `errors_in > 0` sees it.
   const auto event_rate = [comparable, rate](const long long current, const long long previous) {
-    return comparable && current > previous ? (std::max)(rate(current, previous), 1LL) : 0LL;
+    return comparable && current > previous ? (std::max)(rate(current, previous), 1.0) : 0.0;
   };
   BytesReceivedPersec = rate(now.bytes_received, totals.bytes_received);
   BytesSentPersec = rate(now.bytes_sent, totals.bytes_sent);
@@ -183,18 +191,18 @@ void network_interface::build_rate_metrics(PB::Metrics::MetricsBundle *section) 
   const instance_scope nic = for_instance(section, name, "nic");
   // Per-second rates, so no unit: the sample is a rate, not a byte or packet
   // count, and a `_bytes` suffix would say otherwise.
-  nic.metric("BytesReceivedPersec").help("Bytes received per second").gauge(BytesReceivedPersec);
-  nic.metric("BytesSentPersec").help("Bytes sent per second").gauge(BytesSentPersec);
-  nic.metric("BytesTotalPersec").help("Bytes sent and received per second").gauge(BytesTotalPersec);
-  nic.metric("PacketsReceivedPersec").help("Packets received per second").gauge(PacketsReceivedPersec);
-  nic.metric("PacketsSentPersec").help("Packets sent per second").gauge(PacketsSentPersec);
+  nic.metric("BytesReceivedPersec").help("Bytes received per second").gauge(getBytesReceivedPersec());
+  nic.metric("BytesSentPersec").help("Bytes sent per second").gauge(getBytesSentPersec());
+  nic.metric("BytesTotalPersec").help("Bytes sent and received per second").gauge(getBytesTotalPersec());
+  nic.metric("PacketsReceivedPersec").help("Packets received per second").gauge(getPacketsReceivedPersec());
+  nic.metric("PacketsSentPersec").help("Packets sent per second").gauge(getPacketsSentPersec());
   // WMI hands these four over as running totals, but read_prd() has already
   // turned them into per-second rates like the five above - so they are
   // gauges, not counters, however much their names read like counts.
-  nic.metric("PacketsReceivedErrors").help("Inbound packets per second that could not be received because of an error").gauge(PacketsReceivedErrors);
-  nic.metric("PacketsOutboundErrors").help("Outbound packets per second that could not be sent because of an error").gauge(PacketsOutboundErrors);
-  nic.metric("PacketsReceivedDiscarded").help("Inbound packets per second discarded although no error was found").gauge(PacketsReceivedDiscarded);
-  nic.metric("PacketsOutboundDiscarded").help("Outbound packets per second discarded although no error was found").gauge(PacketsOutboundDiscarded);
+  nic.metric("PacketsReceivedErrors").help("Inbound packets per second that could not be received because of an error").gauge(getPacketsReceivedErrors());
+  nic.metric("PacketsOutboundErrors").help("Outbound packets per second that could not be sent because of an error").gauge(getPacketsOutboundErrors());
+  nic.metric("PacketsReceivedDiscarded").help("Inbound packets per second discarded although no error was found").gauge(getPacketsReceivedDiscarded());
+  nic.metric("PacketsOutboundDiscarded").help("Outbound packets per second discarded although no error was found").gauge(getPacketsOutboundDiscarded());
 }
 
 std::vector<const network_interface *> metrics_adapters(const nics_type &data) {

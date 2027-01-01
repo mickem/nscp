@@ -28,10 +28,10 @@ void disk_io::build_metrics(PB::Metrics::MetricsBundle *section) const {
   const instance_scope io = for_instance(section, name, "disk");
   // The eight rates carry no unit: they are already per-second values, and a
   // name ending in `_bytes` would claim the sample is a byte count.
-  io.metric("read_bytes_per_sec").help("Bytes read per second").gauge(read_bytes_per_sec);
-  io.metric("write_bytes_per_sec").help("Bytes written per second").gauge(write_bytes_per_sec);
-  io.metric("reads_per_sec").help("Read operations per second").gauge(reads_per_sec);
-  io.metric("writes_per_sec").help("Write operations per second").gauge(writes_per_sec);
+  io.metric("read_bytes_per_sec").help("Bytes read per second").gauge(get_read_bytes_per_sec());
+  io.metric("write_bytes_per_sec").help("Bytes written per second").gauge(get_write_bytes_per_sec());
+  io.metric("reads_per_sec").help("Read operations per second").gauge(get_reads_per_sec());
+  io.metric("writes_per_sec").help("Write operations per second").gauge(get_writes_per_sec());
   io.metric("queue_length").help("Requests queued on the disk").gauge(queue_length);
   io.metric("percent_disk_time").help("Share of the interval the disk was busy").gauge(percent_disk_time);
   io.metric("percent_idle_time").help("Share of the interval the disk was idle").gauge(percent_idle_time);

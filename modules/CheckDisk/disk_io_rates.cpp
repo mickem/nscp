@@ -45,10 +45,10 @@ disks_type from_counters(const sample &previous, const sample &current, const un
       const unsigned long long writes = delta(now.writes, old.writes);
       const unsigned long long read_ns = delta(now.read_ns, old.read_ns);
       const unsigned long long write_ns = delta(now.write_ns, old.write_ns);
-      d.reads_per_sec = per_second(reads, seconds);
-      d.writes_per_sec = per_second(writes, seconds);
-      d.read_bytes_per_sec = per_second(delta(now.bytes_read, old.bytes_read), seconds);
-      d.write_bytes_per_sec = per_second(delta(now.bytes_written, old.bytes_written), seconds);
+      d.reads_per_sec = static_cast<double>(reads) / seconds;
+      d.writes_per_sec = static_cast<double>(writes) / seconds;
+      d.read_bytes_per_sec = static_cast<double>(delta(now.bytes_read, old.bytes_read)) / seconds;
+      d.write_bytes_per_sec = static_cast<double>(delta(now.bytes_written, old.bytes_written)) / seconds;
       if (reads > 0) d.read_latency = static_cast<double>(read_ns) / NS_PER_MS / static_cast<double>(reads);
       if (writes > 0) d.write_latency = static_cast<double>(write_ns) / NS_PER_MS / static_cast<double>(writes);
       if (reads + writes > 0) d.total_latency = static_cast<double>(read_ns + write_ns) / NS_PER_MS / static_cast<double>(reads + writes);
