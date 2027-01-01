@@ -422,13 +422,25 @@ dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
 
     // The readiness log line precedes full recovery; retry until the health
     // check answers (or give up and fall back to the contract assertions).
+    // An answer is not the end of recovery either: msdb can still be
+    // RECOVERING and the startup sessions can still block each other, so keep
+    // waiting for both to clear. `live` is set by the answer alone: a server
+    // that never settles must fail the tests below, not relax them.
     const deadline = Date.now() + 120_000;
     let out = "";
+    let settled = false;
     while (Date.now() < deadline) {
-      out = await query("check_mssql", ["timeout=5"]);
-      if (/^OK/m.test(out)) {
-        live = true;
-        break;
+      if (!live) {
+        out = await query("check_mssql", ["timeout=5"]);
+        live = /^OK/m.test(out);
+      }
+      if (live) {
+        out = await query("check_mssql_databases", ["timeout=5"]);
+        if (/^OK.*databases are ONLINE/m.test(out)) {
+          out = await query("check_mssql_blocking", ["timeout=5"]);
+          settled = /^OK.*No blocked sessions/m.test(out);
+        }
+        if (settled) break;
       }
       // IM002 (driver not found) is the one permanently fatal case: this host
       // has no usable ODBC driver, so retrying cannot help - give up now and
@@ -437,9 +449,11 @@ dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
       // login timeouts) and must keep being retried until the deadline;
       // bailing out on those silently downgraded the entire live block to
       // "expect a connect failure", which is how a real threshold bug shipped.
-      if (/IM002/.test(out)) break;
+      if (!live && /IM002/.test(out)) break;
       await new Promise((r) => setTimeout(r, 3_000));
     }
+    if (live && !settled)
+      console.warn(`[checkmssql] SQL Server answered but never finished starting up: ${out}`);
     if (!live && liveRequired)
       throw new Error(`NSCP_TEST_MSSQL=1 but the SQL Server container never answered: ${out}`);
     if (!live)
