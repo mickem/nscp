@@ -236,17 +236,22 @@ A few things worth knowing about the staged file:
   which `nsclient.ini` that was, and `--apply-pending` refuses when the file
   is no longer that one - whatever its modification time says.
 * A save after a restart adds to what is already staged instead of replacing
-  it, as long as `nsclient.ini` has not changed since.
+  it, as long as `nsclient.ini` has not changed since - however many times
+  the restarted agent saves.
 * *Load* in the web UI, which throws the unsaved changes away, removes what
-  was staged from them too.
+  was staged from them too. What was staged before the agent was restarted
+  is not its to throw away, and is put back.
 * A save with nothing to write to `nsclient.ini` stages nothing.
 * A key that an included file defines (`fleet.ini`, a file under
   `[/includes]`) is saved in that file when the agent may write it, and the
   answer says so when it may not; it is never in the staged file.
 * `sudo nscp settings --discard-pending` removes a staged configuration you
   do not want. A save by the agent that succeeds removes what that agent
-  staged; a root `nscp` command that saves leaves it, and `--apply-pending`
-  then refuses it as built on an older file.
+  staged, and keeps what was staged before it was restarted as still to be
+  installed; a root `nscp` command that saves leaves the staged file, and
+  `--apply-pending` then refuses it as built on an older file.
+* Where `nsclient.ini` is a link, `--apply-pending` installs the
+  configuration in the file the link points to and leaves the link.
 * The same happens for anything that saves through the running agent - a
   module, or a script calling `settings.save()` - not only the web UI.
 

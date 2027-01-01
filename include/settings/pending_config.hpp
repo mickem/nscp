@@ -113,6 +113,32 @@ inline std::string without_built_on(const std::string &staged, std::string &buil
   return staged.substr(0, start) + (end < staged.size() ? staged.substr(end + 1) : std::string());
 }
 
+// A name from a file somebody else wrote, made safe to print: a control
+// character or an escape sequence in a key name could otherwise rewrite the
+// very listing an administrator is asked to review. UTF-8 passes, apart from
+// the C1 controls, which some terminals act on as well.
+inline std::string printable(const std::string &text) {
+  static const char *digits = "0123456789abcdef";
+  std::string out;
+  const auto escape = [&](const unsigned char c) {
+    out += "\\x";
+    out += digits[c >> 4];
+    out += digits[c & 15];
+  };
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    if (c < 0x20 || c == 0x7f) {
+      escape(c);
+    } else if (c == 0xc2 && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) >= 0x80 && static_cast<unsigned char>(text[i + 1]) <= 0x9f) {
+      escape(c);
+      escape(static_cast<unsigned char>(text[++i]));
+    } else {
+      out += text[i];
+    }
+  }
+  return out;
+}
+
 struct probe_result {
   bool writable = true;
   std::string reason;
@@ -366,7 +392,24 @@ struct apply_result {
 /// would silently undo an edit made by hand in between.
 ///
 /// `dry_run` stops after working out what would change.
-inline apply_result apply(const std::string &staged, const std::string &target, const bool force, const bool dry_run) {
+inline apply_result apply(const std::string &staged, const std::string &target_name, const bool force, const bool dry_run) {
+  // A configuration that is a link - to a file configuration management
+  // keeps elsewhere, or on a shared volume - is installed where the link
+  // points. Renaming over the name would leave a regular file in its place
+  // and the file everybody else reads unchanged.
+  std::string target = target_name;
+  {
+    boost::system::error_code link_ec;
+    if (boost::filesystem::is_symlink(fs_path(target_name), link_ec)) {
+      const boost::filesystem::path real = boost::filesystem::canonical(fs_path(target_name), link_ec);
+      if (link_ec) {
+        apply_result broken;
+        broken.error = target_name + " is a link that cannot be followed: " + utf8::utf8_from_native(link_ec.message());
+        return broken;
+      }
+      target = real.string();
+    }
+  }
   apply_result result;
   std::string content;
   const std::string read_error = read_staged_file(staged, content);

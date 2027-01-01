@@ -33,6 +33,17 @@ TEST(pending_config, changed_keys_names_what_differs_and_nothing_else) {
   EXPECT_EQ(pending::key_change::kind::added, by_name.at("/b.added"));
 }
 
+// Names from the staged file are printed to the terminal of whoever installs
+// it, and the staged file is not theirs.
+TEST(pending_config, printable_escapes_what_a_terminal_would_act_on) {
+  EXPECT_EQ("plain key", pending::printable("plain key"));
+  EXPECT_EQ("a\\x0d\\x1b[2Kb", pending::printable("a\r\x1b[2Kb"));
+  EXPECT_EQ("\\x7f", pending::printable("\x7f"));
+  // UTF-8 passes; a C1 control, which is a CSI to some terminals, does not.
+  EXPECT_EQ("r\xc3\xa4ksm\xc3\xb6rg\xc3\xa5s", pending::printable("r\xc3\xa4ksm\xc3\xb6rg\xc3\xa5s"));
+  EXPECT_EQ("\\xc2\\x9b", pending::printable("\xc2\x9b"));
+}
+
 TEST(pending_config, a_missing_file_is_writable_when_its_folder_is) {
   temp_dir dir;
   EXPECT_TRUE(pending::probe_writable(dir.file("nope.ini").string()).writable);
@@ -236,6 +247,27 @@ TEST(pending_config, apply_installs_when_the_target_is_what_the_staged_file_was_
 
   const settings::pending::apply_result result = settings::pending::apply(staged, target, false, false);
   EXPECT_TRUE(result.ok) << result.error;
+  boost::filesystem::remove_all(dir);
+}
+
+// A configuration that is a link is installed where the link points: the
+// link stays a link, and the file behind it is the one that changes.
+TEST(pending_config, apply_follows_a_linked_target_and_leaves_the_link) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-pending-%%%%%%%%");
+  boost::filesystem::create_directories(dir / "managed");
+  const std::string staged = (dir / "staged.ini").string();
+  const boost::filesystem::path real = dir / "managed" / "real.ini";
+  const boost::filesystem::path link = dir / "nsclient.ini";
+  const std::string original = "[/foo]\nbar=baz\n";
+  ASSERT_EQ("", settings::pending::write_private_file(real.string(), original));
+  boost::filesystem::create_symlink(real, link);
+  ASSERT_EQ("", settings::pending::write_private_file(
+                    staged, settings::pending::with_built_on("[/foo]\nbar=changed\n", settings::pending::fingerprint(original))));
+
+  const settings::pending::apply_result result = settings::pending::apply(staged, link.string(), false, false);
+  ASSERT_TRUE(result.ok) << result.error;
+  EXPECT_TRUE(boost::filesystem::is_symlink(link));
+  EXPECT_NE(read_file(real).find("changed"), std::string::npos);
   boost::filesystem::remove_all(dir);
 }
 #endif

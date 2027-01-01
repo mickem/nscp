@@ -386,7 +386,7 @@ int nsclient_core::settings_client::apply_pending(const bool force, const bool d
     // the service account, and a terminal is neither.
     for (const settings::pending::key_change &change : result.changes) {
       const char *sign = change.what == settings::pending::key_change::kind::added ? "+" : change.what == settings::pending::key_change::kind::removed ? "-" : "~";
-      std::cout << "  " << sign << " [" << change.path << "] " << change.key << std::endl;
+      std::cout << "  " << sign << " [" << settings::pending::printable(change.path) << "] " << settings::pending::printable(change.key) << std::endl;
     }
     if (!result.ok) {
       std::cerr << result.error << std::endl;

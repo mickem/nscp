@@ -1168,6 +1168,108 @@ TEST(settings_ini, staging_does_not_build_on_a_staged_file_built_on_another_conf
   EXPECT_FALSE(would_be.get_string("/foo", "first").is_initialized());
 }
 
+// What an agent staged before it was restarted is in nobody's memory any
+// more: the staged file is the only place it exists, however often the new
+// agent stages on top of it.
+TEST(settings_ini, staging_twice_after_a_restart_keeps_what_the_earlier_process_staged) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  {
+    settings::INISettings first(&core, "first", ini_context(file));
+    first.set_string("/foo", "first", "one");
+    ASSERT_TRUE(first.save_pending_to(staged.string()));
+  }
+  settings::INISettings second(&core, "second", ini_context(file));
+  second.set_string("/foo", "second", "two");
+  ASSERT_TRUE(second.save_pending_to(staged.string()));
+  second.set_string("/foo", "third", "three");
+  ASSERT_TRUE(second.save_pending_to(staged.string()));
+
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("one", would_be.get_string("/foo", "first").value());
+  EXPECT_EQ("two", would_be.get_string("/foo", "second").value());
+  EXPECT_EQ("three", would_be.get_string("/foo", "third").value());
+}
+
+// Throwing this process's changes away does not throw away another's: the
+// staged file goes back to what the earlier process left.
+TEST(settings_ini, load_puts_back_what_an_earlier_process_staged) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  {
+    settings::INISettings first(&core, "first", ini_context(file));
+    first.set_string("/foo", "first", "one");
+    ASSERT_TRUE(first.save_pending_to(staged.string()));
+  }
+  const std::string as_left = settings_test::read_file(staged);
+
+  settings::INISettings second(&core, "second", ini_context(file));
+  second.set_string("/foo", "second", "two");
+  ASSERT_TRUE(second.save_pending_to(staged.string()));
+  ASSERT_NE(as_left, settings_test::read_file(staged));
+  second.load();
+
+  EXPECT_EQ(as_left, settings_test::read_file(staged));
+}
+
+// Nor does saving them: the file gets this process's changes, and the staged
+// file stays, as the earlier process's changes on top of the file just saved.
+TEST(settings_ini, save_keeps_what_an_earlier_process_staged_as_still_to_install) {
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  {
+    settings::INISettings first(&core, "first", ini_context(file));
+    first.set_string("/foo", "first", "one");
+    ASSERT_TRUE(first.save_pending_to(staged.string()));
+  }
+  settings::INISettings second(&core, "second", ini_context(file));
+  second.set_string("/foo", "second", "two");
+  ASSERT_TRUE(second.save_pending_to(staged.string()));
+  second.save(false);
+
+  EXPECT_NE(settings_test::read_file(file).find("second"), std::string::npos);
+  EXPECT_EQ(settings_test::read_file(file).find("first"), std::string::npos);
+  ASSERT_TRUE(boost::filesystem::exists(staged));
+  // Still installable, and what it would change is the earlier change alone.
+  const settings::pending::apply_result result = settings::pending::apply(staged.string(), file.string(), false, true);
+  ASSERT_TRUE(result.ok) << result.error;
+  ASSERT_EQ(1u, result.changes.size());
+  EXPECT_EQ("first", result.changes.front().key);
+}
+
+#ifndef WIN32
+// A file the agent could read when it started and cannot any more: the
+// staged configuration is still the whole one, from what the agent read.
+TEST(settings_ini, staging_a_file_that_can_no_longer_be_read_stages_the_whole_configuration) {
+  if (::geteuid() == 0) GTEST_SKIP() << "needs an unprivileged account";
+  temp_dir dir;
+  auto file = dir.file("a.ini");
+  auto staged = dir.file("a.ini.pending");
+  write_file(file, "[/foo]\nbar=baz\n");
+  mock_settings_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+  ASSERT_EQ("baz", s.get_string("/foo", "bar").value());
+  ASSERT_EQ(0, ::chmod(file.string().c_str(), 0));
+
+  s.set_string("/foo", "added", "value");
+  ASSERT_TRUE(s.save_pending_to(staged.string()));
+  ::chmod(file.string().c_str(), 0600);
+
+  settings::INISettings would_be(&core, "staged", ini_context(staged));
+  EXPECT_EQ("baz", would_be.get_string("/foo", "bar").value());
+  EXPECT_EQ("value", would_be.get_string("/foo", "added").value());
+}
+#endif
+
 // Throwing the unsaved changes away throws away what was staged from them,
 // and so does saving them after all. A file another process staged is left.
 TEST(settings_ini, load_and_save_remove_what_this_process_staged_and_nothing_else) {
