@@ -119,7 +119,7 @@ never rounded down to nothing: a single one in the sample reads as 1 per second.
 
 | Variable       | Description                            |
 |----------------|----------------------------------------|
-| `packets_in`   | Packets received per second.           |
+| `packets_in`   | Packets delivered per second.          |
 | `packets_out`  | Packets sent per second.               |
 | `errors_in`    | Inbound packet errors per second.      |
 | `errors_out`   | Outbound packet errors per second.     |
@@ -131,6 +131,10 @@ check_network "filter=name = 'Ethernet 1'" \
               "warning=errors_in > 0 or errors_out > 0" \
               "critical=discards_in > 10 or discards_out > 10"
 ```
+
+`packets_in` and `received_packets_total` count the packets that were handed on,
+unicast and non-unicast. Discarded and damaged ones are not among them, where
+the performance counter `Packets Received/sec` has the discarded ones in it.
 
 The counters those rates are taken from are there as well, as they stand since
 boot, under the same names on every platform:

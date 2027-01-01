@@ -34,10 +34,12 @@ std::string helper::nif_query =
 // We use PerfRawData (not PerfFormattedData) so we can control the sampling interval
 // and compute the per-second rate ourselves in read_prd().
 std::string helper::prd_query =
-    "select Name, BytesReceivedPersec, BytesSentPersec, BytesTotalPersec, PacketsReceivedPersec, PacketsSentPersec, PacketsReceivedErrors, "
+    "select Name, BytesReceivedPersec, BytesSentPersec, BytesTotalPersec, PacketsReceivedUnicastPersec, PacketsReceivedNonUnicastPersec, "
+    "PacketsSentUnicastPersec, PacketsSentNonUnicastPersec, PacketsReceivedErrors, "
     "PacketsOutboundErrors, PacketsReceivedDiscarded, PacketsOutboundDiscarded from Win32_PerfRawData_Tcpip_NetworkInterface";
 std::string helper::prd_adapter_query =
-    "select Name, BytesReceivedPersec, BytesSentPersec, BytesTotalPersec, PacketsReceivedPersec, PacketsSentPersec, PacketsReceivedErrors, "
+    "select Name, BytesReceivedPersec, BytesSentPersec, BytesTotalPersec, PacketsReceivedUnicastPersec, PacketsReceivedNonUnicastPersec, "
+    "PacketsSentUnicastPersec, PacketsSentNonUnicastPersec, PacketsReceivedErrors, "
     "PacketsOutboundErrors, PacketsReceivedDiscarded, PacketsOutboundDiscarded from Win32_PerfRawData_Tcpip_NetworkAdapter";
 
 std::string helper::parse_nif_name(std::string name) { return name; }
@@ -104,8 +106,10 @@ void network_interface::read_prd(wmi_impl::row r, long long delta) {
   now.bytes_received = r.get_counter("BytesReceivedPersec");
   now.bytes_sent = r.get_counter("BytesSentPersec");
   now.bytes_total = r.get_counter("BytesTotalPersec");
-  now.packets_received = r.get_counter("PacketsReceivedPersec");
-  now.packets_sent = r.get_counter("PacketsSentPersec");
+  // The packets that got through, as on Linux. PacketsReceivedPersec has the
+  // discarded ones in it as well.
+  now.packets_received = r.get_counter("PacketsReceivedUnicastPersec") + r.get_counter("PacketsReceivedNonUnicastPersec");
+  now.packets_sent = r.get_counter("PacketsSentUnicastPersec") + r.get_counter("PacketsSentNonUnicastPersec");
   now.errors_received = r.get_counter("PacketsReceivedErrors");
   now.errors_sent = r.get_counter("PacketsOutboundErrors");
   now.discards_received = r.get_counter("PacketsReceivedDiscarded");
@@ -116,13 +120,14 @@ void network_interface::read_prd(wmi_impl::row r, long long delta) {
 
 void network_interface::update_counters(const network_counters &now, const long long seconds) {
   const bool comparable = has_totals && seconds > 0;
+  // To the nearest whole number: cut off, 0.8 packets a second reads as none.
   const auto rate = [comparable, seconds](const long long current, const long long previous) {
-    return comparable && current >= previous ? (current - previous) / seconds : 0LL;
+    return comparable && current >= previous ? (current - previous + seconds / 2) / seconds : 0LL;
   };
   // Errors and discards are rare enough that one in an interval matters: any
   // at all is at least 1 per second, so that `errors_in > 0` sees it.
-  const auto event_rate = [comparable, seconds](const long long current, const long long previous) {
-    return comparable && current > previous ? (std::max)((current - previous) / seconds, 1LL) : 0LL;
+  const auto event_rate = [comparable, rate](const long long current, const long long previous) {
+    return comparable && current > previous ? (std::max)(rate(current, previous), 1LL) : 0LL;
   };
   BytesReceivedPersec = rate(now.bytes_received, totals.bytes_received);
   BytesSentPersec = rate(now.bytes_sent, totals.bytes_sent);

@@ -487,13 +487,26 @@ TEST(NetworkCounters, ASingleErrorOrDiscardIsNotRoundedAway) {
   ++c.discards_received;
   ++c.discards_sent;
   n.update_counters(c, 12);
-  EXPECT_EQ(0, n.getPacketsReceivedPersec());
+  EXPECT_EQ(0, n.getPacketsReceivedPersec());  // 1 in 12 s
   EXPECT_EQ(1, n.getPacketsReceivedErrors());
   EXPECT_EQ(1, n.getPacketsOutboundErrors());
   EXPECT_EQ(1, n.getPacketsReceivedDiscarded());
   EXPECT_EQ(1, n.getPacketsOutboundDiscarded());
   n.update_counters(c, 12);
   EXPECT_EQ(0, n.getPacketsReceivedErrors());
+}
+
+TEST(NetworkCounters, RatesAreRoundedToTheNearest) {
+  network_check::network_interface n;
+  network_check::network_counters c = reading(1000);
+  n.update_counters(c, 1);
+  c.packets_received += 10;
+  c.packets_sent += 5;
+  c.bytes_received += 47;
+  n.update_counters(c, 12);
+  EXPECT_EQ(1, n.getPacketsReceivedPersec());
+  EXPECT_EQ(0, n.getPacketsSentPersec());
+  EXPECT_EQ(4, n.getBytesReceivedPersec());
 }
 
 TEST(NetworkCounters, NoTimeOrACounterThatWentBackwardsIsNoTraffic) {
