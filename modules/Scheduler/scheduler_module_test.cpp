@@ -12,8 +12,6 @@
 // on a timer. schedules_handler_test.cpp covers the schedule objects on their
 // own.
 
-#include "Scheduler.h"
-
 #include <gtest/gtest.h>
 
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -21,6 +19,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "Scheduler.h"
 
 // Test binaries have no generated module glue, so the plugin singleton
 // (normally provided by NSC_WRAP_DLL()) must be defined here.
@@ -266,6 +266,33 @@ TEST_F(SchedulerModule, TheReportModeFiltersWhatIsSubmitted) {
   EXPECT_EQ(message_of(run({})), "Ran 1 schedule(s): cpu");
   EXPECT_EQ(core().queries().size(), 1u);
   EXPECT_TRUE(core().submissions().empty());
+}
+
+// A response with several payloads (check_multi, one line per instance) is
+// filtered payload by payload: what reaches the channel is only what the
+// report mode matched, not the whole answer because one payload matched.
+TEST_F(SchedulerModule, TheReportModeFiltersEachPayload) {
+  core().set_setting(kDefault, "report", "critical");
+  schedules({{"multi", "check_multi"}});
+  PB::Commands::QueryResponseMessage reply;
+  PB::Commands::QueryResponseMessage::Response *fine = reply.add_payload();
+  fine->set_command("check_multi");
+  fine->set_result(PB::Common::ResultCode::OK);
+  fine->add_lines()->set_message("fine");
+  PB::Commands::QueryResponseMessage::Response *bad = reply.add_payload();
+  bad->set_command("check_multi");
+  bad->set_result(PB::Common::ResultCode::CRITICAL);
+  bad->add_lines()->set_message("bad");
+  core().set_query_response("check_multi", reply);
+
+  ASSERT_TRUE(load());
+  EXPECT_EQ(message_of(run({})), "Ran 1 schedule(s): multi");
+  ASSERT_EQ(core().submissions().size(), 1u);
+  const PB::Commands::SubmitRequestMessage &s = core().submissions()[0];
+  ASSERT_EQ(s.payload_size(), 1);
+  EXPECT_EQ(s.payload(0).result(), PB::Common::ResultCode::CRITICAL);
+  ASSERT_EQ(s.payload(0).lines_size(), 1);
+  EXPECT_EQ(s.payload(0).lines(0).message(), "bad");
 }
 
 TEST_F(SchedulerModule, TheDropChannelDiscardsTheResult) {

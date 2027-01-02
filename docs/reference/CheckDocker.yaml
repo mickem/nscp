@@ -3,6 +3,33 @@ common:
     description: Check docker containers (state, health) and the docker daemon itself.
     title: CheckDocker
   paths:
+    /settings/docker/diagnostics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        containers:
+          advanced: false
+          default_value: 'false'
+          description: 'Produce the docker.containers diagnostics table: every container the daemon knows,
+            the ones in trouble first - its names (the same value check_docker calls `names`), image,
+            state and the daemon''s status line, how often it has been restarted, how it last exited and
+            whether that was an out-of-memory kill, and when it last started. Never a command line, environment
+            or mount. Read on a thread of its own every ''containers interval'': one listing plus one
+            inspect per container, at most 100 inspects a round, the containers that are not running first.
+            Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks]
+            capture diagnostics is on. Container names, images and states leave the host with it.'
+          sample: false
+          title: DOCKER CONTAINERS DIAGNOSTICS
+        containers interval:
+          advanced: false
+          default_value: 30s
+          description: How often the containers are read while 'containers' is on. Duration, at least
+            10s, e.g. 30s.
+          sample: false
+          title: DOCKER CONTAINERS DIAGNOSTICS INTERVAL
     /settings/docker/facts:
       info:
         advanced: false

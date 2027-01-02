@@ -3,18 +3,21 @@
 
 #include "CheckDocker.h"
 
+#include <chrono>
 #include <ctime>
 #include <net/http/client.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <sstream>
+#include <str/format.hpp>
 #include <str/utf8.hpp>
 
 #include "check_docker_df.hpp"
 #include "check_docker_restarts.hpp"
 #include "check_docker_stats.hpp"
 #include "docker_client.hpp"
+#include "docker_diagnostics.hpp"
 #include "docker_endpoint.hpp"
 #include "docker_facts.hpp"
 
@@ -48,7 +51,7 @@ docker_checks::fetcher make_daemon_fetcher(const std::string &endpoint, const in
 }
 }  // namespace
 
-bool CheckDocker::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
+bool CheckDocker::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   try {
     sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
     settings.set_alias(alias, "docker");
@@ -89,6 +92,25 @@ bool CheckDocker::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    bool diagnostics_containers = false;
+    std::string diagnostics_interval;
+    // clang-format off
+    settings.alias().add_key_to_settings("diagnostics")
+      .add_bool("containers", sh::bool_key(&diagnostics_containers, false),
+        "DOCKER CONTAINERS DIAGNOSTICS",
+        "Produce the docker.containers diagnostics table: every container the daemon knows, the ones in trouble first - its names (the same value "
+        "check_docker calls `names`), image, state and the daemon's status line, how often it has been restarted, how it last exited and whether "
+        "that was an out-of-memory kill, and when it last started. Never a command line, environment or mount. Read on a thread of its own "
+        "every 'containers interval': one listing plus one inspect per container, at most " + std::to_string(docker_diagnostics::max_inspected) +
+        " inspects a round, the containers that are not running first. Kept with a failed check and served on /api/v2/diagnostics while "
+        "[/settings/core/failed checks] capture diagnostics is on. Container names, images and states leave the host with it.")
+      .add_string("containers interval", sh::string_key(&diagnostics_interval, std::to_string(docker_diagnostics::default_interval_seconds) + "s"),
+        "DOCKER CONTAINERS DIAGNOSTICS INTERVAL",
+        "How often the containers are read while 'containers' is on. Duration, at least " + std::to_string(docker_diagnostics::min_interval_seconds) +
+        "s, e.g. 30s.")
+      ;
+    // clang-format on
+
     settings.register_all();
     settings.notify();
     defaults_.set(fresh);
@@ -99,6 +121,36 @@ bool CheckDocker::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     facts_daemon_.store(facts_daemon);
     facts_containers_.store(facts_containers);
     facts_images_.store(facts_images);
+
+    // The diagnostics reader is stopped and replaced on every load; off means
+    // no thread at all and no section. The endpoint is the configured one,
+    // held to the same rule as the checks (see is_local_docker_endpoint).
+    const std::shared_ptr<docker_diagnostics::collector> previous = std::atomic_load(&diagnostics_);
+    if (previous) previous->stop();
+    std::shared_ptr<docker_diagnostics::collector> reader;
+    if (diagnostics_containers && mode != NSCAPI::dontStart) {
+      const std::string endpoint = fresh.endpoint.empty() ? docker_checks::default_docker_endpoint() : fresh.endpoint;
+      std::string endpoint_error;
+      if (!docker_checks::is_local_docker_endpoint(endpoint, endpoint_error)) {
+        NSC_LOG_ERROR("Not producing the docker.containers diagnostics table: " + endpoint_error);
+      } else {
+        std::chrono::seconds interval(docker_diagnostics::default_interval_seconds);
+        try {
+          const long long seconds = str::format::stox_as_time_sec<long long>(diagnostics_interval, "s");
+          if (seconds < docker_diagnostics::min_interval_seconds)
+            throw std::invalid_argument("must be at least " + std::to_string(docker_diagnostics::min_interval_seconds) + " seconds");
+          if (seconds > docker_diagnostics::max_interval_seconds) throw std::invalid_argument("must be at most 1 day");
+          interval = std::chrono::seconds(seconds);
+        } catch (const std::exception &e) {
+          NSC_LOG_ERROR("Invalid containers interval (using the default " + std::to_string(docker_diagnostics::default_interval_seconds) +
+                        "s): " + std::string(e.what()));
+        }
+        reader = std::make_shared<docker_diagnostics::collector>(make_daemon_fetcher(endpoint, fresh.timeout), endpoint, interval);
+        if (previous) reader->seed(previous->get());
+        reader->start();
+      }
+    }
+    std::atomic_store(&diagnostics_, reader);
   } catch (const std::exception &e) {
     NSC_LOG_ERROR_EXR("loading: ", e);
     return false;
@@ -109,7 +161,20 @@ bool CheckDocker::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
   return true;
 }
 
-bool CheckDocker::unloadModule() { return true; }
+bool CheckDocker::unloadModule() {
+  const std::shared_ptr<docker_diagnostics::collector> reader = std::atomic_load(&diagnostics_);
+  if (reader) reader->stop();
+  std::atomic_store(&diagnostics_, std::shared_ptr<docker_diagnostics::collector>());
+  return true;
+}
+
+void CheckDocker::fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response) {
+  // Copies the last refresh; nothing while the section is off, which is how
+  // the core learns it was switched off.
+  const std::shared_ptr<docker_diagnostics::collector> reader = std::atomic_load(&diagnostics_);
+  if (!reader) return;
+  docker_diagnostics::add_section(response, reader->get());
+}
 
 void CheckDocker::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {
   docker_facts::selection what;

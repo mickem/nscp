@@ -19,5 +19,6 @@
 		"check_docker_restarts"	: { "description" : "Detect container restart loops and out-of-memory kills.", "experimental" : true },
 		"check_docker_df"		: { "description" : "Check docker disk usage: images, containers, volumes, build cache and reclaimable space.", "experimental" : true }
 	},
-	"facts" : true
+	"facts" : true,
+	"diagnostics" : "produce"
 }

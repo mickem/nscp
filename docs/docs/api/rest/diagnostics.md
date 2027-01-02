@@ -58,6 +58,12 @@ errors = true
 [/settings/disk/diagnostics]
 growth spots = true
 growth spots interval = 10m
+
+; Both: every container the docker daemon knows, the ones in trouble first,
+; read every containers interval (CheckDocker).
+[/settings/docker/diagnostics]
+containers = true
+containers interval = 30s
 ```
 
 With `capture diagnostics` on and no table switched on in any module, the
@@ -78,6 +84,7 @@ their own:
 | `services`, `errors` (CheckEventLog) | One thread with its own event log subscriptions (System for the service events; Application and System for the errors). They are separate from the [real-time filters](../../reference/windows/CheckEventLog.md), so they work whether or not `real-time` is enabled. |
 | `services`, `errors` (CheckSystemUnix) | One thread that runs `systemctl` every 30 seconds - reading the services that look troubled each time, and every running service (for its restart count) once in five minutes, so a restart of a service that is running again can take that long to appear in `services.problems` - and reads the journal with `journalctl` every 10 seconds, from where the last read stopped. Each run is bounded to 10 seconds. The build does not link libsystemd. |
 | `growth spots` (CheckDisk) | One thread that measures the growth spots 15 seconds after it starts and then every `growth spots interval` (default `10m`, at least `10s`; a settings reload keeps the last round and its schedule rather than measuring again): one directory at a time with a half-second pause between them, at background priority (thread background mode on Windows; the idle I/O class and nice 19 on Linux), at most 30 seconds per directory and 2 minutes of walking per round. |
+| `containers` (CheckDocker) | One thread that reads the containers when it starts and then every `containers interval` (default `30s`, at least `10s`): one listing of every container (`/containers/json?all=true`) and one inspect per container, the containers that are not running first and at most 100 inspects a round, over the daemon's `endpoint` with its `timeout`. A settings reload keeps the last round until the new thread's first. |
 
 An event table starts from one backward read of the last ten minutes of its
 logs, so a check that fails soon after the agent started - or after a
@@ -103,6 +110,7 @@ failure would add load at the worst moment.
 | `services.events` | CheckEventLog (Windows), CheckSystemUnix (Linux) | `services` | `time`, `service`, `id`, `message` |
 | `eventlog.errors` | CheckEventLog (Windows), CheckSystemUnix (Linux) | `errors` | `time`, `log`, `source`, `id`, `level`, `message` |
 | `disk.growth_spots` | CheckDisk | `growth spots` | `path`, `kind`, `size` (bytes), `note` |
+| `docker.containers` | CheckDocker | `containers` | `name`, `image`, `state`, `status`, `restart_count`, `exit_code`, `oom_killed`, `started` (timestamp) |
 
 * **`failures.recent`** is the last failed checks from the
   [failed-check log](failures.md), newest first: when, which command, its
@@ -181,6 +189,27 @@ failure would add load at the worst moment.
     needs an elevated agent - the query failed. `captured_at` is when the last
     round finished, so this table can be up to an interval older than the
     rest of the snapshot; a settings reload keeps it until the next round.
+* **`docker.containers`** is every container the daemon knows, the ones in
+  trouble first - for whoever reads a failed `check_docker` or a check whose
+  subject runs in a container. A container is its `name` (the same value
+  `check_docker` calls `names`, joined with `, ` when it has several), the
+  `image` it runs, its `state` (`running`, `exited`, `restarting`, `dead`,
+  ...) and the daemon's own `status` line (`Up 3 hours`, `Exited (1) 5 minutes
+  ago`); the inspect adds `restart_count`, how it last exited (`exit_code`,
+  and `oom_killed` when the kernel killed it for memory) and `started`, when
+  its current or last run began. **Never a command line, environment or
+  mount.** The order is: killed for memory, then restarting or dead, then
+  exited with an error, then restarted at least once, then everything else
+  that is not running, then the running ones - within a rank the most
+  restarted first, then the most recently started. Every round inspects at
+  most 100 containers (the ones not running first), so on a larger host the
+  rows past that keep `restart_count`, `exit_code`, `oom_killed` and `started`
+  as `null`; a container that has never started has `started` `null` too. A
+  container that vanishes between the listing and its inspect is dropped from
+  that round. When the daemon cannot be reached, or answers an inspect with
+  anything but 404, the table carries an `error` naming the endpoint and no
+  rows. `captured_at` is when the last round finished, so the table can be up
+  to a `containers interval` older than the rest of the snapshot.
 
 On Linux the three service and log tables need systemd: a host without it
 (`/run/systemd/system`) produces none of them, macOS included.

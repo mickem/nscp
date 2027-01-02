@@ -12,16 +12,18 @@
 // is a unix socket path that does not exist (POSIX only), so nothing leaves
 // the process and no docker installation is needed.
 
-#include "CheckDocker.h"
-#include "docker_facts.hpp"
-
 #include <gtest/gtest.h>
 
+#include <boost/thread/thread.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/diagnostics.hpp>
 #include <nscapi/protobuf/facts.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <vector>
+
+#include "CheckDocker.h"
+#include "docker_facts.hpp"
 
 // Test binaries have no generated module glue, so the plugin singleton
 // (normally provided by NSC_WRAP_DLL()) must be defined here.
@@ -113,6 +115,88 @@ TEST_F(CheckDockerModule, EveryFactsPartIsOffByDefault) {
   EXPECT_EQ(core().default_for(facts, "docker.containers"), "false");
   EXPECT_EQ(core().default_for(facts, "docker.images"), "false");
 }
+
+TEST_F(CheckDockerModule, TheDiagnosticsTableIsOffByDefault) {
+  ASSERT_TRUE(load());
+
+  const std::string diagnostics = std::string(kRoot) + "/diagnostics";
+  EXPECT_EQ(core().default_for(diagnostics, "containers"), "false");
+  EXPECT_EQ(core().default_for(diagnostics, "containers interval"), "30s");
+}
+
+// ============================================================================
+// Diagnostics
+// ============================================================================
+
+// Off is no section at all: that is how the core learns the table was
+// switched off.
+TEST_F(CheckDockerModule, NoDiagnosticsSectionWhileTheTableIsOff) {
+  ASSERT_TRUE(load());
+
+  PB::Diagnostics::DiagnosticsMessage message;
+  module_.fetchDiagnostics(&message);
+  EXPECT_EQ(message.sections_size(), 0);
+}
+
+// The reader is a thread, and loading with dontStart starts no threads: the
+// setting is read and accepted, but nothing is produced.
+TEST_F(CheckDockerModule, TheReaderIsNotStartedWhenLoadingWithoutStarting) {
+  core().set_setting(std::string(kRoot) + "/diagnostics", "containers", "true");
+  ASSERT_TRUE(load());
+
+  PB::Diagnostics::DiagnosticsMessage message;
+  module_.fetchDiagnostics(&message);
+  EXPECT_EQ(message.sections_size(), 0);
+}
+
+#ifndef WIN32
+// Started for real against a socket that does not exist: the first refresh
+// is immediate and the table reports that the daemon could not be read, by
+// its endpoint, rather than an empty host.
+TEST_F(CheckDockerModule, AnUnreachableDaemonIsReportedAsTheSectionsError) {
+  core().set_setting(kRoot, "endpoint", kMissingSocket);
+  core().set_setting(std::string(kRoot) + "/diagnostics", "containers", "true");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::normalStart));
+
+  PB::Diagnostics::DiagnosticsMessage message;
+  for (int i = 0; i < 200 && message.sections_size() == 0; ++i) {
+    boost::this_thread::sleep_for(boost::chrono::milliseconds(25));
+    message.Clear();
+    module_.fetchDiagnostics(&message);
+  }
+  ASSERT_EQ(message.sections_size(), 1) << "the first refresh did not happen";
+  EXPECT_EQ(message.sections(0).name(), "docker.containers");
+  EXPECT_EQ(message.sections(0).error().find(std::string("Failed to connect to docker daemon at '") + kMissingSocket + "'"), 0u) << message.sections(0).error();
+  EXPECT_EQ(message.sections(0).rows_size(), 0);
+}
+
+// A reload replaces the reader; the table does not go blank in between.
+TEST_F(CheckDockerModule, AReloadKeepsTheLastSampleUntilTheNextRefresh) {
+  core().set_setting(kRoot, "endpoint", kMissingSocket);
+  core().set_setting(std::string(kRoot) + "/diagnostics", "containers", "true");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::normalStart));
+  PB::Diagnostics::DiagnosticsMessage message;
+  for (int i = 0; i < 200 && message.sections_size() == 0; ++i) {
+    boost::this_thread::sleep_for(boost::chrono::milliseconds(25));
+    message.Clear();
+    module_.fetchDiagnostics(&message);
+  }
+  ASSERT_EQ(message.sections_size(), 1);
+
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  message.Clear();
+  module_.fetchDiagnostics(&message);
+  ASSERT_EQ(message.sections_size(), 1);
+  EXPECT_EQ(message.sections(0).name(), "docker.containers");
+
+  // And switching it off is a reload that drops the section.
+  core().set_setting(std::string(kRoot) + "/diagnostics", "containers", "false");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  message.Clear();
+  module_.fetchDiagnostics(&message);
+  EXPECT_EQ(message.sections_size(), 0);
+}
+#endif
 
 // ============================================================================
 // Which daemon the checks talk to
