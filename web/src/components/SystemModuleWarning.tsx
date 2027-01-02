@@ -55,7 +55,7 @@ export default function SystemModuleWarning() {
       }
     >
       CheckSystem is not loaded. It is what tells discovery which services run and which software is installed, so
-      without it discovery finds next to nothing and has nothing to suggest modules from.
+      without it discovery finds next to nothing and has nothing to base suggestions on.
       {failed && ` ${failed}`}
     </Alert>
   );

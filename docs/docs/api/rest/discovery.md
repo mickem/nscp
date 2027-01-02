@@ -153,7 +153,7 @@ Which modules are worth enabling on this host, from what is installed and
 running. The agent runs the two presence probes, `host.services` and
 `host.software`, and matches them against a short list of things it
 recognises, then adds the basic health modules every host wants. The web UI
-shows the answer on the *Suggestions* page, where a suggested module can be
+shows the answer on the *Modules* tab of the *Suggestions* page, where a suggested module can be
 loaded and enabled with one click, and marks what was found *Found on this
 host* in the module list.
 
@@ -282,7 +282,23 @@ The presence probes also answer a second question: which checks are worth
 adding on this host. No module proposes a check: the modules report what is
 on the host, and one table of rules in the agent turns that into checks,
 each saying what it was proposed for. `nscp discovery --suggest-checks`
-prints them and writes nothing; there is no REST endpoint for it yet.
+prints them and writes nothing; over REST they are:
+
+| Key       | Value                       |
+|-----------|-----------------------------|
+| Verb      | GET                         |
+| Address   | /api/v2/discovery/checks    |
+| Privilege | discovery.run               |
+
+The web UI shows them on the *Checks* tab of the *Suggestions* page, where a
+check can be run and added as an alias under its `id`, in
+`[/settings/check helpers/alias]`.
+
+The command loads the modules that report the volumes and the scheduled tasks
+(CheckDisk, CheckTaskSched) for its run. The endpoint changes nothing and
+asks only the modules that are loaded: without CheckDisk it proposes no check
+per volume, and without CheckTaskSched none per task. That is not an error
+and gives no note.
 
 !!! warning "Experimental"
     The rules, the ids and the output may still change.
@@ -328,7 +344,9 @@ get nothing: the rules only speak for what they recognise. A proposed check
 runs on the command's default thresholds, and an event check looks 24 hours
 back, so it stays critical for a day after the event.
 
-`nscp discovery --suggest-checks --json` prints the list:
+`GET /api/v2/discovery/checks` and `nscp discovery --suggest-checks --json`
+answer `{"checks": [...], "notes": [...]}`. `notes` holds one line per
+presence probe that could not be asked, and why; each check has:
 
 | Field       | Meaning                                                                                   |
 |-------------|-------------------------------------------------------------------------------------------|
@@ -357,8 +375,7 @@ modules the configuration enables, asks, and exits.
 | `nscp discovery --enable-suggested`                 | Enables every suggested module that is not enabled yet, and saves the configuration. |
 
 `--json` prints what the REST API answers instead of text (a listed probe has
-no `url`), for `--list`, `--run` and `--suggest`; for `--suggest-checks` it
-prints `{"checks": [...], "notes": [...]}`, which has no REST endpoint yet. The exit code is 0, or 1
+no `url`), for `--list`, `--run`, `--suggest` and `--suggest-checks`. The exit code is 0, or 1
 when the command could not be answered. For `--run` that is a probe nothing
 answers, one that failed, or one that several modules answer and no
 `--module` picked; with `--json` the refusal goes to stderr, so stdout is

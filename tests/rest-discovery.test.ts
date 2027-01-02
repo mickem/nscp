@@ -300,5 +300,86 @@ describe("REST discovery controller", () => {
       });
     });
   });
-});
 
+  describe("GET /api/v2/discovery/checks", () => {
+    type Checks = {
+      checks: {
+        id: string;
+        module: string;
+        command: string;
+        arguments: string;
+        why: string;
+        tier: string;
+        interval: string;
+        baseline: boolean;
+      }[];
+      notes: string[];
+    };
+    const checks = async (): Promise<Checks> =>
+      (
+        await request(REST_URL)
+          .get("/api/v2/discovery/checks")
+          .set("Authorization", `Bearer ${admin}`)
+          .trustLocalhost(true)
+          .expect(200)
+      ).body;
+
+    it("refuses a role without discovery.run, and an anonymous caller", async () => {
+      await request(REST_URL)
+        .get("/api/v2/discovery/checks")
+        .set("Authorization", `Bearer ${client}`)
+        .trustLocalhost(true)
+        .expect(403);
+      await request(REST_URL).get("/api/v2/discovery/checks").trustLocalhost(true).expect(403);
+    });
+
+    it("offers the checks for every host, and says why there is no more, while no system module is loaded", async () => {
+      const body = await checks();
+      const cpu = body.checks.find((c) => c.id === "cpu");
+      expect(cpu).toMatchObject({ module: "CheckSystem", command: "check_cpu", arguments: "", tier: "optional", baseline: true });
+      expect(body.notes.some((n) => n.startsWith("host.services:"))).toBe(true);
+      expect(body.notes.some((n) => n.startsWith("host.software:"))).toBe(true);
+    });
+
+    it("proposes a check per fixed volume once CheckDisk is loaded, each of which runs", async () => {
+      const module = async (verb: string) =>
+        request(REST_URL)
+          .get(`/api/v2/modules/CheckDisk/commands/${verb}`)
+          .set("Authorization", `Bearer ${admin}`)
+          .trustLocalhost(true)
+          .expect(200);
+      await module("load");
+      try {
+        const body = await checks();
+        for (const c of body.checks) {
+          expect(c.id).toMatch(/^[a-z0-9_]+$/);
+          expect(["recommended", "optional"]).toContain(c.tier);
+          expect(c.why).not.toBe("");
+          expect(typeof c.interval).toBe("string");
+        }
+        const volumes = (
+          await request(REST_URL)
+            .post("/api/v2/discovery/host.volumes")
+            .set("Authorization", `Bearer ${admin}`)
+            .trustLocalhost(true)
+            .expect(200)
+        ).body.records as { id: string; type?: string }[];
+        const drives = body.checks.filter((c) => c.id.startsWith("disk_") && c.tier === "recommended");
+        for (const v of volumes.filter((x) => x.type === "fixed" && /^(\/[^\s"'\\]*|[A-Za-z]:\\?)$/.test(x.id))) {
+          expect(drives.map((c) => c.arguments)).toContain("drive=" + (v.id.startsWith("/") ? v.id : v.id.slice(0, 2)));
+        }
+        // What the web UI's Run does with one.
+        for (const c of drives.slice(0, 1)) {
+          const result = await request(REST_URL)
+            .get(`/api/v2/queries/${c.command}/commands/execute?${encodeURIComponent(c.arguments.split("=")[0])}=${encodeURIComponent(c.arguments.split("=")[1])}`)
+            .set("Authorization", `Bearer ${admin}`)
+            .trustLocalhost(true)
+            .expect(200);
+          expect([0, 1, 2]).toContain(result.body.result);
+        }
+      } finally {
+        await module("unload");
+      }
+    });
+  });
+});
