@@ -12,9 +12,19 @@ Linux packages were not affected. The package now carries the defaults as
 there is none, and the uninstaller keeps `nsclient.ini` unless `--purge` is
 given.
 
-If you upgraded a macOS install between earlier versions, check that
-`nsclient.ini` still holds your settings: an upgrade before this one will have
-reset it. Upgrading to this version from any earlier one keeps the file.
+**Upgrading to this version with the `.pkg` from an earlier one still resets the
+file, one last time**: the installer removes files the newer package no longer
+carries. Back up `nsclient.ini` first, and put it back afterwards:
+
+```bash
+sudo cp -p /usr/local/etc/nsclient/nsclient.ini /usr/local/etc/nsclient/nsclient.ini.backup
+# install the new package, then:
+sudo cp -p /usr/local/etc/nsclient/nsclient.ini.backup /usr/local/etc/nsclient/nsclient.ini
+sudo launchctl kickstart -k system/com.nsclient.nscp
+```
+
+Later upgrades keep the file. If you already upgraded a macOS install between
+earlier versions, check that `nsclient.ini` still holds your settings.
 
 A first install from the tarball now has to create the file itself:
 
