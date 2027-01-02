@@ -45,7 +45,7 @@ inline void parse_result_v2(const ::google::protobuf::RepeatedPtrField<PB::Regis
   for (const PB::Registry::RegistryResponseMessage::Response &r : payload) {
     // TODO: FIXME: If more then one return a list.
     if (r.has_result() && r.result().code() == PB::Common::Result::STATUS_ERROR) {
-      response.setCode(HTTP_SERVER_ERROR, REASON_SERVER_ERROR);
+      response.setCode(HTTP_SERVER_ERROR);
       node["result"] = r.result().code();
       node["message"] = "Failed to " + task;
     } else if (r.has_result() && r.result().code() == PB::Common::Result::STATUS_WARNING) {
@@ -57,7 +57,7 @@ inline void parse_result_v2(const ::google::protobuf::RepeatedPtrField<PB::Regis
       node["result"] = r.result().code();
       node["message"] = "Success " + task;
     } else {
-      response.setCode(HTTP_SERVER_ERROR, REASON_SERVER_ERROR);
+      response.setCode(HTTP_SERVER_ERROR);
       node["result"] = "unknown";
       node["message"] = "Failed to " + task;
     }

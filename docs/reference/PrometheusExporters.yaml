@@ -1,0 +1,153 @@
+module: PrometheusExporters
+namespace: client
+platforms:
+- unix
+unix:
+  info:
+    description: Serves the metrics of other Prometheus exporters (node_exporter, windows_exporter, ...)
+      through the agent's web server, behind its TLS, users and allowed hosts. The exporters run as services
+      of their own.
+    experimental: true
+    title: PrometheusExporters
+  paths:
+    /settings/exporters:
+      info:
+        advanced: false
+        description: Exporters the agent serves through its web server, at /api/v2/exporters/<name>/metrics.
+        subkey: false
+        title: Prometheus exporters
+    /settings/exporters/targets:
+      info:
+        advanced: false
+        description: 'One line per exporter, `<name> = <url>`, named as it appears in the URL: /api/v2/exporters/<name>/metrics.
+          An exporter that needs a timeout of its own gets a section instead.'
+        subkey: true
+        title: Exporters
+      sample:
+        keys:
+          alias:
+            advanced: true
+            default_value: ''
+            description: The alias (service name) to report to server
+            sample: false
+            title: ALIAS
+          is template:
+            advanced: true
+            default_value: 'false'
+            description: Declare this object as a template (this means it will not be available as a separate
+              object)
+            sample: false
+            title: IS TEMPLATE
+          parent:
+            advanced: true
+            default_value: default
+            description: The parent the target inherits from
+            sample: false
+            title: PARENT
+          timeout:
+            advanced: true
+            default_value: '10'
+            description: How many seconds a scrape waits for the exporter to connect and for each read
+              of its answer, 1 to 300.
+            sample: true
+            title: SCRAPE TIMEOUT
+          url:
+            advanced: false
+            default_value: ''
+            description: 'Where the exporter serves its metrics, for example http://127.0.0.1:9100/metrics.
+              Plain http only: the exporter is expected to listen on the loopback interface, and a scraper
+              reaches it through the agent''s web server, which adds the TLS, the login and the allowed
+              hosts. The agent does not start the exporter: it runs as a service of its own.'
+            sample: true
+            title: METRICS URL
+  queries:
+    check_exporter:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: up = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${scrape_result}'
+        empty-state: unknown
+        empty-syntax: No exporters are configured
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: scrape_time > 5000
+      fields:
+      - generic: false
+        long_description: Why the scrape failed, empty when it did not
+        name: error
+        short_description: ''
+      - generic: false
+        long_description: 'How many lines the scrape returned that are neither blank nor comments. The
+          answer is not parsed: this says how much came back, not that it is valid'
+        name: lines
+        short_description: ''
+      - generic: false
+        long_description: 'The exporter''s name: its name in the settings and in the URL it is served
+          at'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: 'The scrape in words: how many lines arrived in how long, or why it failed'
+        name: scrape_result
+        short_description: ''
+      - generic: false
+        long_description: How long the scrape took, in milliseconds
+        name: scrape_time
+        short_description: ''
+      - generic: false
+        long_description: 1 when the exporter answered the scrape, 0 when it did not
+        name: up
+        short_description: ''
+      - generic: false
+        long_description: Where the agent reads the exporter's metrics
+        name: url
+        short_description: ''
+      info:
+        description: Check that each exporter the agent fronts answers a scrape.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Only check the named exporter (repeatable). The default is every configured
+          exporter.
+        name: exporter
+        repeatable: false
+        required: false
+        short_description: Only check the named exporter (repeatable). The default is every configured
+          exporter.

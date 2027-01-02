@@ -49,6 +49,7 @@ import CollectdClient from "./CollectdClient/index.ts";
 import GearmanClient from "./GearmanClient/index.ts";
 import GraphiteClient from "./GraphiteClient/index.ts";
 import NRDPClient from "./NRDPClient/index.ts";
+import PrometheusExporters from "./PrometheusExporters/index.ts";
 import NRPEClient from "./NRPEClient/index.ts";
 import NSCAClient from "./NSCAClient/index.ts";
 import NSCANgClient from "./NSCANgClient/index.ts";
@@ -95,6 +96,7 @@ export const MODULE_PAGES: ReadonlyArray<ModulePage> = [
   NSClientServer,
   NSCPClient,
   Op5Client,
+  PrometheusExporters,
   PythonScript,
   Scheduler,
   SimpleCache,

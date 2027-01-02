@@ -330,6 +330,8 @@ const CHECKS: Record<string, Entry> = {
   submit_icinga: ["submit"],
   submit_smtp: ["submit"],
   submit_syslog: ["submit"],
+  // PrometheusExporters
+  check_exporter: ["web", "network"],
 };
 
 export const DEFAULT_CHECK_ICON: SvgIconComponent = PlaylistAddCheckIcon;

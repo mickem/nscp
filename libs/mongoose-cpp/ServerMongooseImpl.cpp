@@ -329,7 +329,7 @@ void ServerMongooseImpl::stop() {
     pool_->cv.notify_all();
     for (const job &queued : abandoned) {
       StreamResponse unavailable;
-      unavailable.setCode(HTTP_SERVICE_UNAVAILABLE, REASON_SERVICE_UNAVAILABLE);
+      unavailable.setCode(HTTP_SERVICE_UNAVAILABLE);
       unavailable.append("Server is stopping");
       hand_back(*pool_, queued, render(unavailable, queued.is_ssl));
     }
@@ -428,32 +428,6 @@ void ServerMongooseImpl::hand_back(worker_pool &pool, const job &finished, reply
 }
 
 namespace {
-// The reason phrase for the status lines this server writes itself (mongoose
-// keeps its own table private). Any phrase is valid to a client; these are the
-// conventional ones for the codes a controller can return.
-const char *reason_phrase(const int code) {
-  switch (code) {
-    case HTTP_OK:
-      return REASON_OK;
-    case HTTP_NOT_MODIFIED:
-      return REASON_NOT_MODIFIED;
-    case HTTP_BAD_REQUEST:
-      return REASON_BAD_REQUEST;
-    case HTTP_FORBIDDEN:
-      return REASON_FORBIDDEN;
-    case HTTP_NOT_FOUND:
-      return REASON_NOT_FOUND;
-    case HTTP_PAYLOAD_TOO_LARGE:
-      return REASON_PAYLOAD_TOO_LARGE;
-    case HTTP_SERVER_ERROR:
-      return REASON_SERVER_ERROR;
-    case HTTP_SERVICE_UNAVAILABLE:
-      return REASON_SERVICE_UNAVAILABLE;
-    default:
-      return "Status";
-  }
-}
-
 // What mg_http_reply() does once the answer is written: the connection may
 // take its next request. Mongoose 7.24 moved that "response in progress"
 // marker from the is_resp bit to pfn_data (set to the connection when a
@@ -487,7 +461,7 @@ void write_answer(mg_connection *connection, const int code, const char *headers
     mg_http_reply(connection, code, headers, "%s", body.c_str());
     return;
   }
-  mg_printf(connection, "HTTP/1.1 %d %s\r\n%sContent-Length: %lu\r\n\r\n", code, reason_phrase(code), headers, static_cast<unsigned long>(body.size()));
+  mg_printf(connection, "HTTP/1.1 %d %s\r\n%sContent-Length: %lu\r\n\r\n", code, Mongoose::reason_for(code), headers, static_cast<unsigned long>(body.size()));
   mark_answered(connection);
 }
 

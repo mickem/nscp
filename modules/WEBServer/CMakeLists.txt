@@ -56,6 +56,7 @@ set(SRCS
     metrics_controller.cpp
     openmetrics_controller.cpp
     openmetrics_renderer.cpp
+    exporters_controller.cpp
     metadata_controller.cpp
     events_controller.cpp
     web_installer.cpp
@@ -106,6 +107,7 @@ if(WIN32)
         metrics_controller.hpp
         openmetrics_controller.hpp
         openmetrics_renderer.hpp
+        exporters_controller.hpp
         metadata_controller.hpp
         results_controller.hpp
         result_store.hpp
@@ -182,6 +184,7 @@ NSCP_CREATE_TEST(
         login_controller.cpp
         metrics_controller.cpp
         openmetrics_controller.cpp
+        exporters_controller.cpp
         results_controller.cpp
         tags_controller.cpp
         # The ones that change or run something. simple_client.cpp, behind the
