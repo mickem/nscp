@@ -40,6 +40,9 @@ struct options {
   // PEM files with release public keys, replacing the compiled-in ones.
   std::vector<std::string> public_key_files;
   std::string ca;
+  // `ca` is the bundle exported from the platform's store (${ca-path}), not
+  // one the caller chose: on Windows it may be refreshed from that store.
+  bool ca_is_platform_bundle = false;
   std::string tls_version = "tlsv1.2+";
   std::string verify_mode = "peer";
   unsigned int timeout_seconds = 60;

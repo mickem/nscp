@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <list>
 #include <net/http/client.hpp>
 #include <onboarding/sync.hpp>
 #include <sstream>
@@ -16,9 +17,16 @@
 #include <update/update.hpp>
 
 #ifdef WIN32
+// windows.h first: the headers after it need its types.
+// clang-format off
+#include <windows.h>
+#include <msi.h>
 #include <sddl.h>
 #include <shlobj.h>
-#include <windows.h>
+#include <winhttp.h>
+// clang-format on
+
+#include "windows_ca_store.hpp"
 #else
 #include <sys/stat.h>
 #include <unistd.h>
@@ -50,9 +58,72 @@ struct update_error : std::runtime_error {
 
 std::string user_agent(const std::string &running_version) { return "NSClient++/" + running_version + " nscp-update"; }
 
+#ifdef WIN32
+// Windows keeps only some root certificates on disk and fetches the rest the
+// first time something needs them, so on a fresh server the bundle exported
+// from its store (${ca-path}) may not hold the root the release server's
+// certificate chains to. Asking Windows itself to connect makes it fetch that
+// root; the bundle is then exported again. Best effort: false when nothing
+// could be refreshed, and the caller reports the original failure.
+bool refresh_windows_trust(const std::string &host, const unsigned short port, const std::string &bundle) {
+  const std::wstring whost = utf8::cvt<std::wstring>(host);
+  if (const HINTERNET session = WinHttpOpen(L"NSClient++", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)) {
+    WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
+    if (const HINTERNET connection = WinHttpConnect(session, whost.c_str(), port, 0)) {
+      if (const HINTERNET request =
+              WinHttpOpenRequest(connection, L"HEAD", L"/", nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)) {
+        if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) WinHttpReceiveResponse(request, nullptr);
+        WinHttpCloseHandle(request);
+      }
+      WinHttpCloseHandle(connection);
+    }
+    WinHttpCloseHandle(session);
+  }
+  // Exported next to the bundle and moved over it, so a failed export never
+  // leaves the agent's bundle empty.
+  const std::string fresh = bundle + ".update";
+  std::list<std::string> errors;
+  boost::system::error_code ec;
+  if (nsclient::windows_ca::export_root_store(fresh, errors) == 0) {
+    fs::remove(fresh, ec);
+    return false;
+  }
+  fs::rename(fresh, bundle, ec);
+  if (ec) {
+    fs::remove(fresh, ec);
+    return false;
+  }
+  return true;
+}
+#endif
+
 struct transport {
   const update_cli::options &opts;
   std::string agent;
+  // Windows: whether the trust bundle has been refreshed once already.
+  mutable bool trust_refreshed = false;
+
+  // Whether a failed request is worth one more try: on Windows, a
+  // certificate that did not verify against the platform bundle, once.
+  bool retry_after_refreshing_trust(const std::string &url, const std::string &message) const {
+#ifdef WIN32
+    if (trust_refreshed || !opts.ca_is_platform_bundle || message.find("certificate verify failed") == std::string::npos) return false;
+    trust_refreshed = true;
+    try {
+      const http::parsed_url parsed = http::parse_url(url);
+      if (parsed.protocol != "https") return false;
+      unsigned short port = 443;
+      if (!parsed.port.empty() && parsed.port.find_first_not_of("0123456789") == std::string::npos) port = static_cast<unsigned short>(std::stoi(parsed.port));
+      return refresh_windows_trust(parsed.host, port, opts.ca);
+    } catch (const std::exception &) {
+      return false;
+    }
+#else
+    (void)url;
+    (void)message;
+    return false;
+#endif
+  }
 
   http::http_client_options client_options(const http::parsed_url &url) const {
     if (url.host.empty() || (url.protocol != "https" && url.protocol != "http")) throw update_error("not an http(s) url");
@@ -61,8 +132,14 @@ struct transport {
     return o;
   }
 
-  http::request request(const http::parsed_url &url, const std::string &accept) const {
+  http::request request(const http::parsed_url &url, const std::string &accept, const bool http_1_1) const {
     http::request rq("GET", url.host, url.path);
+    // HTTP/1.1 for the documents: an HTTP/1.0 answer has no chunking to
+    // frame it, and the GitHub API then sends one it has not cached without
+    // a length, ended by closing the connection - sometimes early. The
+    // package stays on HTTP/1.0: it is streamed, which the chunked decoding
+    // in fetch() is not, and its length is checked against the manifest.
+    if (http_1_1) rq.version_ = http::request::version::http_1_1;
     rq.add_header("Accept", accept);
     // The GitHub API refuses a request without one.
     rq.add_header("User-Agent", agent);
@@ -86,7 +163,7 @@ struct transport {
         http::http_client_options o = client_options(parsed);
         o.max_response_bytes_ = max_document_bytes;
         http::simple_client client(o);
-        const http::response resp = client.fetch(parsed.host, parsed.port, request(parsed, accept));
+        const http::response resp = client.fetch(parsed.host, parsed.port, request(parsed, accept, true));
         if (is_redirect(resp.status_code_)) {
           url = next_hop(url, resp);
           continue;
@@ -96,6 +173,11 @@ struct transport {
       } catch (const update_error &e) {
         throw update_error(std::string(e.what()) + " from " + url);
       } catch (const std::exception &e) {
+        // Not counted as a hop: the same url is asked again.
+        if (retry_after_refreshing_trust(url, e.what())) {
+          --hop;
+          continue;
+        }
         throw update_error(utf8::utf8_from_native(e.what()) + " (" + url + ")");
       }
     }
@@ -110,7 +192,7 @@ struct transport {
       try {
         const http::parsed_url parsed = http::parse_url(url);
         http::simple_client client(client_options(parsed));
-        client.connect_and_send(parsed.host, parsed.port, request(parsed, "application/octet-stream"));
+        client.connect_and_send(parsed.host, parsed.port, request(parsed, "application/octet-stream", false));
         boost::asio::streambuf buffer;
         const http::response resp = client.read_result(buffer);
         if (is_redirect(resp.status_code_)) {
@@ -150,6 +232,11 @@ struct transport {
       } catch (const update_error &e) {
         throw update_error(std::string(e.what()) + " from " + url);
       } catch (const std::exception &e) {
+        // Not counted as a hop: the same url is asked again.
+        if (retry_after_refreshing_trust(url, e.what())) {
+          --hop;
+          continue;
+        }
         throw update_error(utf8::utf8_from_native(e.what()) + " (" + url + ")");
       }
     }
@@ -265,12 +352,44 @@ std::wstring quote(const std::string &arg) {
   return L"\"" + w + L"\"";
 }
 
-// The folder this agent is installed in: where nscp.exe is.
-std::string install_folder() {
+// This program's own nscp.exe.
+fs::path self_exe() {
   std::vector<wchar_t> buffer(32768);
   const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
   if (length == 0 || length >= buffer.size()) throw update_error("cannot tell where nscp.exe is installed");
-  return fs::path(std::wstring(buffer.data(), length)).parent_path().string();
+  return fs::path(std::wstring(buffer.data(), length));
+}
+
+// The folder this agent is installed in: where nscp.exe is.
+std::string install_folder() { return self_exe().parent_path().string(); }
+
+// Where Windows Installer has the agent's nscp.exe, by the component the
+// installer registers it under (NSCPEXE in installers/installer-NSCP/
+// Product.wxs); empty when no MSI installed one.
+fs::path msi_installed_exe() {
+  std::vector<wchar_t> buffer(32768);
+  DWORD length = static_cast<DWORD>(buffer.size());
+  const INSTALLSTATE state = MsiLocateComponentW(L"{5C45463A-4AE9-4325-96DB-6E239C034F93}", buffer.data(), &length);
+  if (state != INSTALLSTATE_LOCAL && state != INSTALLSTATE_SOURCE) return fs::path();
+  return fs::path(std::wstring(buffer.data(), length));
+}
+
+// Whether this nscp.exe is the one the installer put there. An unpacked copy
+// must not run the installer: it would be told to install into the copy's
+// folder, and the installed agent would be moved there without its settings.
+bool installed_from_msi(std::string &why) {
+  const fs::path installed = msi_installed_exe();
+  const fs::path self = self_exe();
+  if (installed.empty()) {
+    why = "This agent was not installed with the NSClient++ installer: it was unpacked from an archive or built from source. Not installing over it.";
+    return false;
+  }
+  boost::system::error_code ec;
+  if (!fs::equivalent(installed, self, ec) || ec) {
+    why = "This is " + self.string() + ", but the installed agent is " + installed.string() + ". Run the update from the installed agent.";
+    return false;
+  }
+  return true;
 }
 
 // Start the installer and let go of it. It cannot be waited for: it replaces
@@ -302,7 +421,7 @@ void start_detached(const std::vector<std::string> &argv) {
 }
 #endif
 
-fs::path prepare_directory(const update_cli::options &opts, bool &is_temporary) {
+fs::path prepare_directory(const update_cli::options &opts, const bool installing, bool &is_temporary) {
   boost::system::error_code ec;
   if (!opts.directory.empty()) {
     is_temporary = false;
@@ -317,6 +436,14 @@ fs::path prepare_directory(const update_cli::options &opts, bool &is_temporary) 
   is_temporary = true;
   const fs::path dir = fs::temp_directory_path() / fs::unique_path("nscp-update-%%%%-%%%%-%%%%-%%%%");
 #ifdef WIN32
+  // Only what gets installed needs guarding from other accounts, and only an
+  // administrator gets that far. A download alone may be an ordinary user's,
+  // who could not write into a folder for SYSTEM and Administrators; theirs
+  // is an ordinary folder in their own temporary directory.
+  if (!installing) {
+    if (!fs::create_directory(dir, ec) || ec) throw update_error("cannot create " + dir.string() + (ec ? ": " + utf8::utf8_from_native(ec.message()) : ""));
+    return dir;
+  }
   // Created with its access list rather than restricted afterwards, and
   // protected so it takes nothing from the temporary folder it is in: full
   // control for SYSTEM and Administrators, nobody else.
@@ -488,7 +615,12 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       err << asset_name << " is not an installable package. Use --download-only to fetch it." << std::endl;
       return 1;
     }
-#ifndef WIN32
+#ifdef WIN32
+    if (installing && kind == self_update::package_kind::msi && !installed_from_msi(error)) {
+      err << error << std::endl;
+      return 1;
+    }
+#else
     if (installing && !installed_from_package(kind)) {
       err << "This host has no installed 'nscp' package for " << asset_name
           << " to upgrade: the agent was built from source or unpacked from an archive. Not installing a second copy next to it." << std::endl;
@@ -501,7 +633,7 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       return 1;
     }
 
-    directory = prepare_directory(opts, temporary_directory);
+    directory = prepare_directory(opts, installing, temporary_directory);
     const fs::path file = directory / asset_name;
     // Under another name until it is verified: a file with the package's
     // name in the download directory is always one that passed.

@@ -24,7 +24,10 @@ nscp update             # Windows: from an elevated prompt
 
 `nscp update` exits 0 when the host is already up to date or the update was
 installed, and 1 on any failure - so a scheduler that reports failed jobs tells
-you when an update did not go through.
+you when an update did not go through. Windows is the exception for the last
+step: there the command exits 0 once the installer has been started, and a
+failure inside the installer is only in its log and in the version the agent
+reports afterwards (see [What it does](#what-it-does)).
 
 ## What it does
 
@@ -103,7 +106,10 @@ options live on the command line of the scheduled job.
   derivative you know to be compatible, e.g.
   `--asset ubuntu-24.04-amd64.deb`.
 - **An agent not installed from a package.** On Linux, a build from source or
-  an unpacked archive has no `nscp` package to upgrade, and is refused.
+  an unpacked archive has no `nscp` package to upgrade, and is refused. On
+  Windows the command must be run from the `nscp.exe` the installer put in
+  place: an unpacked copy is refused, whether or not an installed agent is
+  also on the host.
 - **A release without a signed manifest.** That is every release older than
   this feature; install those by hand.
 - **Installs managed by something else.** If winget, Chocolatey, Scoop, a
@@ -170,14 +176,14 @@ where `nscp` is installed, and load it with `sudo launchctl bootstrap system
 |--------|---------|
 | `--check` | Only report whether a newer release exists. Needs no privileges, installs nothing. |
 | `--download-only` | Download the package and verify it against the signed manifest, but do not install it. |
-| `--dir <path>` | Download the package here and leave it. Default: a private temporary directory. |
+| `--dir <path>` | Download the package here and leave it. Default: a temporary directory - one only administrators can enter when the package is to be installed. |
 | `--to <version>` | Update to this version instead of the latest. |
 | `--allow-downgrade` | With `--to`: install a version older than the running one. Not on Windows, where the installer refuses it. |
 | `--prerelease` | Also consider pre-releases. |
 | `--asset <suffix>` | The package to take, as the part of its file name after `NSCP-<version>-`. |
 | `--url <url>` | Where releases are listed: a GitHub-style releases API url. Default `https://api.github.com/repos/mickem/nscp/releases`. |
 | `--public-key <file>` | PEM file with the Ed25519 public key release manifests must be signed by, instead of the key built into the agent. Repeatable. |
-| `--ca`, `--tls-version`, `--verify` | TLS settings for the download. Default: verify against the platform CA bundle, TLS 1.2 or later. |
+| `--ca`, `--tls-version`, `--verify` | TLS settings for the download. Default: verify against the platform CA bundle, TLS 1.2 or later. On Windows that bundle is a copy of the Windows root store; if the server's certificate does not verify against it, `nscp update` has Windows contact the server, which makes it fetch a root certificate it had not needed before, copies the store again and tries once more. |
 | `--timeout <seconds>` | How long a single read or write to the server may take. Default 60. |
 
 ## Using a mirror

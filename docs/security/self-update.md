@@ -33,8 +33,9 @@ can influence what it downloads, so this is what it will and will not accept.
 - **The service account cannot steer it.** Neither the key nor the download
   location is read from `nsclient.ini`, which the service account may be
   allowed to write; both come from the build and from the command line of the
-  job that runs the update. The package is downloaded into a directory only
-  the account running the update can enter.
+  job that runs the update. A package that is to be installed is downloaded into a
+  directory only root can enter, or on Windows only SYSTEM and
+  Administrators.
 - **It is opt-in.** The service never updates itself. Nothing runs
   `nscp update` unless an administrator does, or schedules it; neither the
   installer nor the packages create a scheduled job.

@@ -32,6 +32,7 @@ describe("nscp update (self-update CLI)", () => {
   let baseUrl: string;
   let requests: string[];
   let userAgents: string[];
+  let httpVersions: string[];
   /** The manifest bytes of the release published last. */
   let lastManifest: Buffer;
   // What the fake server answers a path with: data, not a handler, so a
@@ -149,6 +150,7 @@ describe("nscp update (self-update CLI)", () => {
     server = http.createServer((req, res) => {
       requests.push(req.url ?? "");
       userAgents.push(String(req.headers["user-agent"]));
+      httpVersions.push(req.httpVersion);
       const route = routes.get(req.url ?? "");
       if (route) {
         res.writeHead(route.status, route.headers);
@@ -170,6 +172,7 @@ describe("nscp update (self-update CLI)", () => {
   beforeEach(() => {
     requests = [];
     userAgents = [];
+    httpVersions = [];
     routes = new Map();
   });
 
@@ -184,6 +187,19 @@ describe("nscp update (self-update CLI)", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(`Update available: ${running} -> ${newer}`);
     expect(requests).toEqual(["/releases/latest"]);
+  });
+
+  it("reads a release listing the server sends in chunks", async () => {
+    // What the GitHub API does with an answer it has not cached: no length,
+    // the body in chunks. Asked with HTTP/1.0 such an answer is only ended
+    // by the connection closing, and arrives cut short.
+    publish({ version: newer });
+    const listing = routes.get("/releases/latest")!;
+    routes.set("/releases/latest", { status: 200, headers: { "Content-Type": "application/json" }, body: listing.body });
+    const result = await update(["--check"]);
+    expect(output(result)).toContain(`Update available: ${running} -> ${newer}`);
+    expect(result.exitCode).toBe(0);
+    expect(httpVersions).toEqual(["1.1"]);
   });
 
   it("reports up to date when the latest release is the running version", async () => {

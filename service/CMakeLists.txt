@@ -238,6 +238,15 @@ if(OPENSSL_FOUND)
         onboarding
         nscp_update
     )
+    if(WIN32)
+        # update_cli: MsiLocateComponent (is this the installed agent?) and
+        # WinHTTP (has Windows fetched the release server's root certificate?).
+        set(EXTRA_LIBS
+            ${EXTRA_LIBS}
+            msi
+            winhttp
+        )
+    endif()
     # The sync itself, stepped by hand against a scripted fleet server (see
     # fleet_seams). It needs what the service links for it: the http client's
     # library, and boost::chrono for the interruptible sleep.

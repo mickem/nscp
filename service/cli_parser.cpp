@@ -1349,7 +1349,10 @@ int cli_parser::parse_update(int argc, char *argv[]) {
     }
     // Same trust anchor the check modules default to: the exported Windows
     // ROOT bundle, or the distribution CA bundle on Linux.
-    if (options.ca.empty()) options.ca = core_->get_path()->expand_path("${ca-path}");
+    if (options.ca.empty()) {
+      options.ca = core_->get_path()->expand_path("${ca-path}");
+      options.ca_is_platform_bundle = true;
+    }
     return update_cli::run(options, STRPRODUCTVER, std::cout, std::cerr);
   } catch (const std::exception &e) {
     std::cerr << "Update failed: " << utf8::utf8_from_native(e.what()) << std::endl;
