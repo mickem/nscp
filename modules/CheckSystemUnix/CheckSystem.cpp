@@ -41,6 +41,7 @@
 #include "check_os_version.h"
 #include "check_pagefile.h"
 #include "check_pending_reboot.h"
+#include "check_pressure.h"
 #include "check_process.h"
 #include "check_process_history.h"
 #include "check_sensors.h"
@@ -349,6 +350,9 @@ void CheckSystem::check_kernel_stats(const PB::Commands::QueryRequestMessage::Re
 }
 void CheckSystem::check_swap_io(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   swap_io_check::check_swap_io(request, response);
+}
+void CheckSystem::check_pressure(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  pressure_check::check_pressure(request, response);
 }
 void CheckSystem::check_uptime(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   checks::check_uptime(request, response, timezone_);
