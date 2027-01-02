@@ -34,7 +34,7 @@ describe("nscp update (self-update CLI)", () => {
   let userAgents: string[];
   /** The manifest bytes of the release published last. */
   let lastManifest: Buffer;
-  let routes: Record<string, (res: http.ServerResponse) => void>;
+  let routes: Map<string, (res: http.ServerResponse) => void>;
   let running: string;
   let newer: string;
   let older: string;
@@ -94,17 +94,17 @@ describe("nscp update (self-update CLI)", () => {
       assets.push({ name: `${manifestName}.sig`, browser_download_url: `${baseUrl}/download/${manifestName}.sig` });
     }
     const listing = JSON.stringify({ tag_name: o.version, draft: false, prerelease: !!o.prerelease, assets });
-    routes[o.tagged ? `/releases/tags/${o.version}` : "/releases/latest"] = send(listing, "application/json");
-    routes["/releases"] = send(`[${listing}]`, "application/json");
-    routes[`/download/${manifestName}`] = send(manifest);
-    routes[`/download/${manifestName}.sig`] = send(o.signature ?? sign(manifest, o.signWith));
+    routes.set(o.tagged ? `/releases/tags/${o.version}` : "/releases/latest", send(listing, "application/json"));
+    routes.set("/releases", send(`[${listing}]`, "application/json"));
+    routes.set(`/download/${manifestName}`, send(manifest));
+    routes.set(`/download/${manifestName}.sig`, send(o.signature ?? sign(manifest, o.signWith)));
     // Like GitHub: the download url answers with a redirect to where the
     // bytes actually are.
-    routes[`/download/${assetName}`] = (res) => {
+    routes.set(`/download/${assetName}`, (res) => {
       res.writeHead(302, { Location: `/blob/${assetName}` });
       res.end();
-    };
-    routes[`/blob/${assetName}`] = send(payload);
+    });
+    routes.set(`/blob/${assetName}`, send(payload));
     return payload;
   }
 
@@ -144,11 +144,10 @@ describe("nscp update (self-update CLI)", () => {
     server = http.createServer((req, res) => {
       requests.push(req.url ?? "");
       userAgents.push(String(req.headers["user-agent"]));
-      // Own routes only: a path such as /toString must not find a method
-      // the object inherited.
-      const url = req.url ?? "";
-      const route = Object.prototype.hasOwnProperty.call(routes, url) ? routes[url] : undefined;
-      if (typeof route === "function") {
+      // A Map, not an object: a path such as /toString must not find a
+      // method an object would have inherited.
+      const route = routes.get(req.url ?? "");
+      if (route) {
         route(res);
       } else {
         res.writeHead(404, { "Content-Type": "application/json" });
@@ -167,7 +166,7 @@ describe("nscp update (self-update CLI)", () => {
   beforeEach(() => {
     requests = [];
     userAgents = [];
-    routes = {};
+    routes = new Map();
   });
 
   /** A fresh, empty download directory per case. */
@@ -222,7 +221,7 @@ describe("nscp update (self-update CLI)", () => {
     publish({ version: newer });
     // Re-sign the served manifest the way any other use of the key would.
     const manifestName = `NSCP-${newer}-manifest.json`;
-    routes[`/download/${manifestName}.sig`] = send(crypto.sign(null, lastManifest, privateKey).toString("base64"));
+    routes.set(`/download/${manifestName}.sig`, send(crypto.sign(null, lastManifest, privateKey).toString("base64")));
     const result = await update(["--download-only", "--dir", downloadDir()]);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("not signed by the release key");
