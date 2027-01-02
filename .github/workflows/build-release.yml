@@ -139,6 +139,18 @@ jobs:
     uses: ./.github/workflows/build-macos.yml
     with:
       version: ${{ needs.detect.outputs.version }}
+      # Off until the repository variable MACOS_SIGN is set to "true": the
+      # Developer ID signing is switched on once a hand-run build has shown the
+      # certificates and the notarization key work, not by a release finding
+      # out. A variable, because `with:` cannot read secrets.
+      sign: ${{ vars.MACOS_SIGN == 'true' }}
+    secrets:
+      MACOS_CERTIFICATES_P12: ${{ secrets.MACOS_CERTIFICATES_P12 }}
+      MACOS_CERTIFICATES_P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATES_P12_PASSWORD }}
+      MACOS_INSTALLER_P12: ${{ secrets.MACOS_INSTALLER_P12 }}
+      MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
   build-web:
     needs: detect
     if: needs.detect.outputs.release == 'true'

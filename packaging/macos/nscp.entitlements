@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  SPDX-FileCopyrightText: 2004-2026 Michael Medin
+  SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+  Entitlements for the nscp executable when it is signed with a Developer ID
+  and the hardened runtime, which notarization requires. Applied to nscp only:
+  the check_* command line tools load nothing but their own libraries.
+
+  The hardened runtime refuses two things the agent does on purpose.
+-->
+<plist version="1.0">
+<dict>
+    <!--
+      Library validation only lets a process load libraries signed by Apple or
+      by the same team. The agent loads code that is neither: the .NET runtime
+      (DotnetPlugins), a Python or Lua the operator installed, and modules an
+      operator builds themselves.
+    -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+    <!-- The .NET runtime hosted by DotnetPlugins compiles to memory it then executes. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+</dict>
+</plist>
