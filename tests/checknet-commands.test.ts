@@ -15,6 +15,7 @@
  * setupQueryNscp). Every check *target* is a separate Node listener on loopback,
  * so a check never re-enters nscp's own WEB server (which would deadlock).
  */
+import { execFileSync } from "child_process";
 import * as dgram from "dgram";
 import * as http from "http";
 import * as https from "https";
@@ -35,6 +36,7 @@ import {
   perfOf,
   perfValue,
   setupQueryNscp,
+  itOnDarwin,
 } from "@fixtures/index";
 
 jest.setTimeout(120_000);
@@ -1744,6 +1746,83 @@ describe("CheckNet commands", () => {
     const m = messageOf(q).match(/^tcp\/LISTEN=(\d+)$/);
     expect(m).not.toBeNull();
     expect(Number(m?.[1])).toBeGreaterThan(0);
+  });
+
+  itOnDarwin("check_connections agrees with netstat on macOS", async () => {
+    // The macOS reader walks the kernel's pcblist_n export, whose layout is in
+    // Apple's private headers: the two offsets it reads are spelled out in the
+    // code rather than taken from the SDK. netstat reads the same export with
+    // Apple's own structures, so it is the reference - if a macOS release
+    // moves a field, or the reader goes back to a list that leaves out the
+    // userspace network stack's connections, the two stop agreeing here.
+    //
+    // Sockets come and go between the two reads, so netstat is sampled before
+    // and after the check and each count has to land between the two samples,
+    // give or take a couple; a busy moment gets another try.
+    interface Counts {
+      tcp4: number;
+      tcp6: number;
+      udp4: number;
+      udp6: number;
+      listen: number;
+      established: number;
+    }
+    const netstat = (): Counts => {
+      const c: Counts = { tcp4: 0, tcp6: 0, udp4: 0, udp6: 0, listen: 0, established: 0 };
+      for (const proto of ["tcp", "udp"] as const) {
+        const out = execFileSync("netstat", ["-an", "-p", proto], { encoding: "utf8" });
+        for (const line of out.split("\n")) {
+          // "tcp4", "tcp6" or "tcp46": the last is a dual-stack socket, which
+          // the check counts as IPv6.
+          const m = line.match(/^(tcp|udp)(4|6|46)\s/);
+          if (!m) continue;
+          const key = `${m[1]}${m[2] === "4" ? "4" : "6"}` as "tcp4" | "tcp6" | "udp4" | "udp6";
+          c[key]++;
+          if (m[1] !== "tcp") continue;
+          const state = line.trim().split(/\s+/).pop();
+          if (state === "LISTEN") c.listen++;
+          if (state === "ESTABLISHED") c.established++;
+        }
+      }
+      return c;
+    };
+    const agent = async (): Promise<Counts> => {
+      const q = await executeQuery(key, "check_connections", {
+        filter: "none",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "${protocol}/${state}=${connections}",
+      });
+      expect(q.result).toBe(OK);
+      const rows = new Map<string, number>();
+      for (const part of messageOf(q).split(", ")) {
+        const m = part.match(/^(\S+)=(\d+)$/);
+        if (m) rows.set(m[1], Number(m[2]));
+      }
+      expect(rows.has("tcp/all")).toBe(true);
+      return {
+        tcp4: rows.get("tcp/all") ?? 0,
+        tcp6: rows.get("tcp6/all") ?? 0,
+        udp4: rows.get("udp/all") ?? 0,
+        udp6: rows.get("udp6/all") ?? 0,
+        listen: rows.get("tcp/LISTEN") ?? 0,
+        established: rows.get("tcp/ESTABLISHED") ?? 0,
+      };
+    };
+
+    const slack = 2;
+    const keys: (keyof Counts)[] = ["tcp4", "tcp6", "udp4", "udp6", "listen", "established"];
+    let report = "";
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const before = netstat();
+      const seen = await agent();
+      const after = netstat();
+      const off = keys.filter((k) => seen[k] < Math.min(before[k], after[k]) - slack || seen[k] > Math.max(before[k], after[k]) + slack);
+      if (off.length === 0) return;
+      report = off.map((k) => `${k}: check_connections=${seen[k]} netstat=${before[k]}..${after[k]}`).join("; ");
+    }
+    throw new Error(`check_connections disagrees with netstat: ${report}`);
   });
 
   it("check_connections with a filter that matches nothing reports no data", async () => {
