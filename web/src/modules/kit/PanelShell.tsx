@@ -20,6 +20,7 @@ import { applyToStored, SettingChange } from "./changes.ts";
 import { listsIni } from "./listsIni.ts";
 import { PageFrameContext } from "./pageFrame.ts";
 import ConfigDialog from "./ConfigDialog.tsx";
+import EnvOverriddenField, { useEnvOverride } from "./EnvOverride.tsx";
 import SaveBar, { PanelTest } from "./SaveBar.tsx";
 import SecretField from "./SecretField.tsx";
 import type { Panel } from "./usePanel.ts";
@@ -65,7 +66,18 @@ interface KeyFieldProps {
 // One key of the page's table, with a Default / Local switch where the agent
 // can inherit it.
 export function KeyField({ panel, path, k, label, kind, help }: KeyFieldProps) {
+  const override = useEnvOverride(path, k);
   const state = panel.get(path, k);
+  // Set by an environment variable of the agent: shown, not edited.
+  if (override?.overridden_by) {
+    return (
+      <EnvOverriddenField
+        label={label}
+        variable={override.overridden_by}
+        value={override.value ?? ""}
+      />
+    );
+  }
   const onScopeChange = state.scope
     ? (s: "default" | "local") => panel.setScope(path, k, s)
     : undefined;

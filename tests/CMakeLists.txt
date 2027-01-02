@@ -907,6 +907,7 @@ NSCP_CREATE_TEST(
     SOURCES
         ${NSCP_INCLUDEDIR}/settings/settings_value_test.cpp
         ${NSCP_INCLUDEDIR}/settings/settings_interface_impl_test.cpp
+        ${NSCP_INCLUDEDIR}/settings/settings_env_test.cpp
         ${NSCP_INCLUDEDIR}/settings/pending_config_test.cpp
         ${NSCP_INCLUDEDIR}/settings/impl/settings_dummy_test.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp

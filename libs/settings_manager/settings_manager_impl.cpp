@@ -389,8 +389,27 @@ void NSCSettingsImpl::change_context(const std::string &context) {
 
 bool init_settings(provider_interface *provider, const std::string &context) {
   try {
-    install(std::make_shared<NSCSettingsImpl>(provider));
+    const std::shared_ptr<NSCSettingsImpl> impl = std::make_shared<NSCSettingsImpl>(provider);
+    // The agent honours NSCP_SETTINGS_* overrides; the installer, which
+    // init_installer_settings() serves, does not. It reads a configuration in
+    // order to write it out again, and on Windows a variable set machine-wide
+    // for the service is in the installing user's environment as well.
+    //
+    // Before boot(), so the very first read already sees the environment, and
+    // here rather than lazily because taking the variables also removes them
+    // from the environment (settings_env.hpp says why), which wants doing
+    // once, early, on the thread that starts the agent. Names only in the
+    // log: a variable is how a secret gets here.
+    const std::shared_ptr<const settings::env_overlay> overlay = settings::capture_process_environment();
+    impl->set_env_overlay(overlay);
+    install(impl);
     get_core()->set_base(provider->expand_path("${base-path}"));
+    if (!overlay->empty()) {
+      std::string names;
+      for (const settings::env_overlay::variables_type::value_type &v : overlay->variables()) names += (names.empty() ? "" : ", ") + v.first;
+      get_core()->get_logger()->debug("settings", __FILE__, __LINE__,
+                                      "Settings overridden from the environment (" + str::xtos(overlay->variables().size()) + "): " + names);
+    }
     get_core()->boot(context);
     get_core()->set_ready();
   } catch (const settings::settings_exception &e) {
@@ -426,6 +445,7 @@ bool init_installer_settings(provider_interface *provider, const std::string &co
   return true;
 }
 
+void set_env_overlay(std::shared_ptr<const settings::env_overlay> overlay) { internal_get()->set_env_overlay(std::move(overlay)); }
 void change_context(const std::string &context) { internal_get()->change_context(context); }
 void set_boot_ini_primary(const std::string &context) { internal_get()->set_primary(context); }
 

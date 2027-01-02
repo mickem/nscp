@@ -174,6 +174,39 @@ TEST_F(SettingsControllerTest, DescriptionsMergeTheConfiguredValueWithTheDeclara
   EXPECT_TRUE(g_core.settings[1].payload(0).query().redact_sensitive());
 }
 
+
+TEST_F(SettingsControllerTest, DescriptionsNameTheEnvironmentVariableThatOverridesAKey) {
+  grant("settings.get");
+  g_core.on_settings = [](const settings_request &request, settings_response &out) {
+    settings_response::Response *payload = out.add_payload();
+    if (request.payload(0).has_query()) {
+      // The store holds `port` only; `hosts` exists in the environment alone.
+      add_node(*payload, "/settings/a", "port", "9000");
+      return true;
+    }
+    for (const std::string key : {"port", "hosts"}) {
+      settings_response::Response::Inventory *item = payload->add_inventory();
+      item->mutable_node()->set_path("/settings/a");
+      item->mutable_node()->set_key(key);
+      item->mutable_info()->set_default_value("the-default");
+      if (key == "hosts") {
+        item->mutable_node()->set_value("from-the-environment");
+        item->mutable_info()->set_overridden_by("NSCP_SETTINGS_A_HOSTS");
+      }
+    }
+    return true;
+  };
+
+  const json::value keys = parse(*send(controller, "GET", "/api/v2/settings/descriptions/settings/a"));
+  ASSERT_EQ(keys.as_array().size(), 2u);
+  EXPECT_EQ(keys.at(0).at("value"), "9000");
+  EXPECT_EQ(keys.at(0).as_object().count("overridden_by"), 0u);
+  // The value the inventory read by name, not the default the listing of
+  // stored keys would leave it with.
+  EXPECT_EQ(keys.at(1).at("value"), "from-the-environment");
+  EXPECT_EQ(keys.at(1).at("overridden_by"), "NSCP_SETTINGS_A_HOSTS");
+}
+
 TEST_F(SettingsControllerTest, PutWritesOneKeyOrABatch) {
   grant("settings.put");
   answer_with(settings_response::Response());

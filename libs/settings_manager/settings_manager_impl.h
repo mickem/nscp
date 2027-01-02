@@ -142,6 +142,10 @@ void destroy_settings();
 bool init_settings(provider_interface *provider, const std::string &context = "");
 bool init_installer_settings(provider_interface *provider, const std::string &context, std::string tls_version, std::string tls_verify_mode,
                              std::string tls_ca);
+// Replace the environment overrides of the active core (settings_env.hpp).
+// init_settings() installs the ones the process was started with; this is for
+// the tests, which cannot start a process of their own.
+void set_env_overlay(std::shared_ptr<const settings::env_overlay> overlay);
 void change_context(const std::string &context);
 void set_boot_ini_primary(const std::string &context);
 bool has_boot_conf();

@@ -168,6 +168,11 @@ export interface NscpInstanceOptions {
    * or add more keys (`module-path`, `scripts-path`, …) on top.
    */
   pathOverrides?: Record<string, string>;
+  /**
+   * Environment variables for the background agent (`start()`), on top of
+   * the test runner's own. One-shot `run()` calls take theirs per call.
+   */
+  env?: Record<string, string>;
 }
 
 export type NscpRunOptions = {
@@ -181,6 +186,8 @@ export type NscpRunOptions = {
    * way. Without it stdin is inherited.
    */
   input?: string;
+  /** Environment variables for this run, on top of the test runner's own. */
+  env?: Record<string, string>;
 };
 
 export type NscpRunResult = ExecaReturnValue;
@@ -202,6 +209,7 @@ export class NscpInstance {
   /** Resolved `--path-override` map (caller overrides merged on top of defaults). */
   readonly pathOverrides: Record<string, string>;
   private readonly extraTestArgs: string[];
+  private readonly env: Record<string, string>;
   private readonly logOutput: boolean;
   private proc?: ExecaChildProcess;
   private stopping = false;
@@ -215,6 +223,7 @@ export class NscpInstance {
     fs.mkdirSync(this.workDir, { recursive: true });
     this.settingsFile = opts.settingsFile ?? path.join(this.workDir, "nsclient.ini");
     this.extraTestArgs = opts.extraTestArgs ?? [];
+    this.env = opts.env ?? {};
     this.logOutput = opts.logOutput ?? false;
     if (!fs.existsSync(this.settingsFile)) {
       fs.writeFileSync(this.settingsFile, "");
@@ -315,7 +324,7 @@ export class NscpInstance {
         reject: !opts.allowFailure,
         all: true,
         ...(opts.input === undefined ? {} : { input: opts.input }),
-        env: process.env,
+        env: { ...process.env, ...opts.env },
       },
     );
   }
@@ -351,7 +360,7 @@ export class NscpInstance {
         // back the stdout pipe — without this we never see any output
         // until shutdown.
         stdin: "ignore",
-        env: process.env,
+        env: { ...process.env, ...this.env },
       },
     );
     this.proc.stdout?.on("data", (b: Buffer) => {
@@ -595,6 +604,6 @@ export async function nscp(args: string[], opts: NscpRunOptions = {}): Promise<N
     timeout: opts.timeout ?? 30_000,
     reject: !opts.allowFailure,
     all: true,
-    env: process.env,
+    env: { ...process.env, ...opts.env },
   });
 }

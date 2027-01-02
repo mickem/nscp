@@ -71,6 +71,21 @@ Returns the same nodes plus their static metadata (title, description,
 `type`, `default_value`, whether the key is advanced, sample, template,
 sub-key, etc.) merged with the current value.
 
+A key whose value comes from an
+[environment variable of the agent](../../concepts/settings.md#overriding-a-setting-from-the-environment)
+also has `overridden_by`, the name of the variable, and its `value` is the
+variable's - masked like any other when the key holds a secret. The field is
+absent otherwise:
+
+```json
+{
+  "path": "/settings/NRPE/server",
+  "key": "allowed hosts",
+  "value": "10.0.0.0/8",
+  "overridden_by": "NSCP_SETTINGS_NRPE_SERVER_ALLOWED_HOSTS"
+}
+```
+
 ## Write
 
 ### Update a single key
@@ -92,6 +107,11 @@ update was queued.
 
 If the core could not make a change the answer is `500` with the reason. In a
 batch the other changes may still have been made.
+
+A key that an environment variable overrides (`overridden_by` in the
+descriptions) cannot be written: the variable would still win, so the agent
+refuses with `500` and the name of the variable rather than store a value that
+changes nothing. Deleting the stored value of such a key is allowed.
 
 > **Note:** writes are queued in memory. Call
 > `POST /api/v2/settings/command` with `{"command": "save"}` to persist

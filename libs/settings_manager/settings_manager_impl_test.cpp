@@ -968,6 +968,57 @@ TEST_F(SettingsDefaultsTest, UpdateDefaultsLeavesAnOperatorsValueAlone) {
   EXPECT_EQ(impl_->get()->get_string("/sec", "k", ""), "operator-value");
 }
 
+TEST_F(SettingsDefaultsTest, UpdateDefaultsWritesTheDefaultNotTheEnvironmentOverride) {
+  // --add-defaults writes values back to the store. A key the environment
+  // overrides reads as the variable says, and the variable is how a secret is
+  // handed over: it must not be what lands in the file.
+  impl_->register_path(0xffff, "/settings/sec", "S", "", false, false, true);
+  impl_->register_key(0xffff, "/settings/sec", "k", "string", "", "", "the-default", false, false, true);
+  impl_->set_env_overlay(std::make_shared<const settings::env_overlay>(settings::env_overlay::variables_type{{"NSCP_SETTINGS_SEC_K", "from-the-environment"}}));
+
+  impl_->update_defaults();
+
+  EXPECT_EQ(impl_->get()->get_stored_string("/settings/sec", "k").value(), "the-default");
+  EXPECT_EQ(impl_->get()->get_string("/settings/sec", "k", ""), "from-the-environment");
+}
+
+TEST_F(SettingsDefaultsTest, UpdateDefaultsKeepsTheStoredValueOfAnOverriddenKey) {
+  impl_->register_path(0xffff, "/settings/sec", "S", "", false, false, true);
+  impl_->register_key(0xffff, "/settings/sec", "k", "string", "", "", "the-default", false, false, true);
+  impl_->get()->set_string("/settings/sec", "k", "operator-value");
+  impl_->set_env_overlay(std::make_shared<const settings::env_overlay>(settings::env_overlay::variables_type{{"NSCP_SETTINGS_SEC_K", "from-the-environment"}}));
+
+  impl_->update_defaults();
+
+  EXPECT_EQ(impl_->get()->get_stored_string("/settings/sec", "k").value(), "operator-value");
+}
+
+TEST_F(SettingsDefaultsTest, RemoveDefaultsGoesByTheStoredValueNotTheEnvironmentOverride) {
+  // The variable happens to say what the default is; the file says something
+  // else, and that is what decides whether the file keeps the key.
+  impl_->register_path(0xffff, "/settings/sec", "S", "", false, false, true);
+  impl_->register_key(0xffff, "/settings/sec", "k", "string", "", "", "the-default", false, false, true);
+  impl_->get()->set_string("/settings/sec", "k", "operator-value");
+  impl_->set_env_overlay(std::make_shared<const settings::env_overlay>(settings::env_overlay::variables_type{{"NSCP_SETTINGS_SEC_K", "the-default"}}));
+
+  impl_->remove_defaults();
+
+  EXPECT_EQ(impl_->get()->get_stored_string("/settings/sec", "k").value(), "operator-value");
+}
+
+TEST_F(SettingsDefaultsTest, ValidateReportsAnEnvironmentVariableThatOverridesNothing) {
+  impl_->register_path(0xffff, "/settings/sec", "S", "", false, false, true);
+  impl_->register_key(0xffff, "/settings/sec", "k", "string", "", "", "", false, false, true);
+  impl_->set_env_overlay(std::make_shared<const settings::env_overlay>(
+      settings::env_overlay::variables_type{{"NSCP_SETTINGS_SEC_K", "used"}, {"NSCP_SETTINGS_SEC_OTHER", "nobody's"}}));
+
+  const settings::validation_result findings = impl_->validate();
+
+  ASSERT_EQ(findings.size(), 1u);
+  EXPECT_EQ(findings.front().source, "environment");
+  EXPECT_EQ(findings.front().key, "NSCP_SETTINGS_SEC_OTHER");
+}
+
 TEST_F(SettingsDefaultsTest, UpdateDefaultsCreatesRegisteredSectionsWithoutKeys) {
   impl_->register_path(0xffff, "/empty-sec", "S", "", false, false, true);
 

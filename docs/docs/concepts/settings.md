@@ -546,6 +546,100 @@ of it. The web UI shows the same report (see
 and `GET /api/v2/settings/problems` returns it as JSON (see the
 [Settings API](../api/rest/settings.md#problems)).
 
+## Overriding a setting from the environment
+
+A key under `/settings` can be given its value in an environment variable of
+the agent instead of in the settings store. This is meant for containers and
+service units, where handing a process a variable is easier than templating a
+file, and for secrets an orchestrator injects.
+
+The variable is named after the key: `NSCP_`, then the path and the key in
+upper case, with everything that is not a letter or a digit written as one
+underscore.
+
+| Section                      | Key               | Variable                                    |
+|------------------------------|-------------------|---------------------------------------------|
+| `/settings/NRPE/server`      | `allowed hosts`   | `NSCP_SETTINGS_NRPE_SERVER_ALLOWED_HOSTS`   |
+| `/settings/default`          | `password`        | `NSCP_SETTINGS_DEFAULT_PASSWORD`            |
+| `/settings/external scripts` | `allow arguments` | `NSCP_SETTINGS_EXTERNAL_SCRIPTS_ALLOW_ARGUMENTS` |
+| `/settings/WEB/server`       | `port`            | `NSCP_SETTINGS_WEB_SERVER_PORT`             |
+
+```ini
+# /etc/systemd/system/nsclient.service.d/override.conf
+[Service]
+Environment=NSCP_SETTINGS_NRPE_SERVER_ALLOWED_HOSTS=10.0.0.0/8
+EnvironmentFile=/etc/nsclient/secrets.env
+```
+
+```shell
+docker run -e NSCP_SETTINGS_DEFAULT_PASSWORD=... -e NSCP_SETTINGS_WEB_SERVER_PORT=8443 ...
+```
+
+How it behaves:
+
+* **The variable wins.** It is read before the store, so it overrides what
+  `nsclient.ini`, the registry, a remote store or an included file says, and
+  supplies a key that none of them has. A variable that is set but empty
+  overrides with an empty value.
+* **It is read once, when the agent starts.** Changing a variable means
+  restarting the agent; a settings reload reads the same values again.
+* **Only keys that are read by name.** The name is derived from the key,
+  never the other way round - a variable's name cannot tell a space from a
+  slash or a dash. So a variable overrides a key a module asks for, including
+  a key of an entry that already exists (the `command` of a script the file
+  defines), but it cannot *add* an entry to a section that is read by listing
+  it: a module to load, a script, an alias, a target, a schedule. Those stay
+  in the settings store.
+* **Only `/settings`.** `/modules`, `/includes`, `/paths` and `/attachments`
+  cannot be overridden, and neither can `boot.ini`.
+* **It is never written to the store.** Saving the configuration,
+  `nscp settings --generate`, `--add-defaults`, `--update` and a migration to
+  another store all write what the store holds, not what the variable says.
+* **It cannot be changed through the agent.** The web UI shows an overridden
+  key read-only with the name of the variable, `GET
+  /api/v2/settings/descriptions` reports the name as `overridden_by`, and a
+  `PUT` of the key is refused. A secret is masked there exactly as one read
+  from the file.
+* **The agent's children do not see it.** The agent takes the
+  `NSCP_SETTINGS_*` variables out of its own environment when it starts, so
+  external scripts and anything else it launches do not inherit them.
+* **Two keys can share a name.** `allowed hosts` and `allowed-hosts` in the
+  same section, or `/settings/default` `password` and `/settings` `default
+  password`, come out as the same variable, which then overrides both. No
+  shipped module has such a pair.
+
+On Windows a variable set machine-wide is also seen by the installer, which
+ignores it: it reads the configuration in order to write it back. Variable
+names are not case sensitive there; on Linux and macOS the name is upper case.
+
+A variable that overrides nothing does nothing, silently, like a misspelled
+key in a file. The agent lists the variables it took at `debug` level when it
+starts - names only, never values - and
+[`nscp settings --validate`](#checking-the-configuration) and the startup
+report treat them like keys in a file: a variable that is a typo away from a
+key in the same section is a warning, and one that no loaded module reads is
+`info`.
+
+```text
+$ NSCP_SETTINGS_EXTERNAL_SCRIPTS_ALOW_ARGUMENTS=true nscp settings --validate
+environment:
+  warning: Environment variable NSCP_SETTINGS_EXTERNAL_SCRIPTS_ALOW_ARGUMENTS overrides no setting. Did you mean NSCP_SETTINGS_EXTERNAL_SCRIPTS_ALLOW_ARGUMENTS?
+1 warning(s), 0 info
+```
+
+`nscp settings --validate` reports on the environment it is run in, which is
+not the service's unless you give it the same variables; the running agent's
+own report is in its log and in the web UI.
+
+!!! warning "Who can set the agent's environment controls the agent"
+
+    A variable can turn on `allow arguments`, replace the password and change
+    which hosts may connect. That is the same trust the configuration file
+    already carries, so protect the place the variables are set - the unit
+    file, the `EnvironmentFile`, the container definition - the way you
+    protect `nsclient.ini`. See the
+    [security notice](../security/notices.md#settings-can-be-overridden-from-the-agents-environment).
+
 ## Overriding settings store
 
 The default way for NSClient++ to find your settings files is via the boot.ini file.

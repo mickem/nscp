@@ -35,6 +35,11 @@ option optimize_for = LITE_RUNTIME;
 		// as a list of roles or queries - without making it an object
 		// collection the way `subkey` does. The validator reads it.
 		bool user_keys = 16;
+		// Set on a key whose value comes from the environment instead of
+		// the store: the name of the variable (NSCP_SETTINGS_...). The
+		// value reported beside it is the variable's, and the key cannot
+		// be changed through an Update while it is set.
+		string overridden_by = 17;
 	};
 	enum Command {
 		DUMMY	= 0;

@@ -30,6 +30,7 @@ import { EnumOption, resolveEnumOptions } from "./fieldEnums.ts";
 import { findFieldWidget } from "../../modules/registry.ts";
 import { NO_AUTOFILL, NO_PASSWORD_AUTOFILL } from "../../modules/kit/noAutofill.ts";
 import { WEB_ROLES_PATH } from "../../modules/WEBServer/index.ts";
+import EnvOverriddenField from "../../modules/kit/EnvOverride.tsx";
 
 interface Props {
   path: string;
@@ -109,6 +110,17 @@ export default function SettingsField({
       <HelpOutlineIcon fontSize="small" sx={{ color: "text.secondary" }} />
     </Tooltip>
   ) : null;
+
+  // Set by an environment variable of the agent: shown, not edited.
+  if (description.overridden_by) {
+    return (
+      <EnvOverriddenField
+        label={label}
+        variable={description.overridden_by}
+        value={description.value ?? ""}
+      />
+    );
+  }
 
   // A widget declared by the module page that owns this path.
   const widget = findFieldWidget(path, description.key);

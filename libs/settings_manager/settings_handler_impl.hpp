@@ -36,6 +36,11 @@ class settings_handler_impl : public settings_core {
   reg_paths_type registred_paths_;
   tpl_desc_type registered_tpls_;
   nsclient::logging::logger_instance logger_;
+  // Settings overridden from the environment. Empty until boot() hands over
+  // what the process was started with; replaced whole, never edited, so a
+  // reader holds a snapshot and needs no lock beyond the one on the pointer.
+  std::shared_ptr<const env_overlay> env_overlay_;
+  boost::shared_mutex env_mutex_;
   bool ready_flag;
   bool dirty_flag;
   bool reload_flag;
@@ -94,6 +99,20 @@ class settings_handler_impl : public settings_core {
   boost::filesystem::path get_base() { return base_path_; }
 
   settings::validation_result validate(bool complete_registry = false) override;
+
+  void set_env_overlay(std::shared_ptr<const env_overlay> overlay) {
+    boost::unique_lock<boost::shared_mutex> lock(env_mutex_);
+    env_overlay_ = std::move(overlay);
+  }
+  std::shared_ptr<const env_overlay> get_env_overlay() {
+    boost::shared_lock<boost::shared_mutex> lock(env_mutex_);
+    return env_overlay_;
+  }
+  boost::optional<env_override> get_env_override(const std::string &path, const std::string &key) override {
+    const std::shared_ptr<const env_overlay> overlay = get_env_overlay();
+    if (!overlay) return boost::none;
+    return overlay->find(path, key);
+  }
 
   void house_keeping();
 

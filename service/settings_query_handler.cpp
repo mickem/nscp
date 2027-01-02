@@ -114,6 +114,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
     rpp->mutable_info()->set_type(desc.type);
     rpp->mutable_info()->set_title(desc.title);
     rpp->mutable_info()->set_description(desc.description);
+    report_override(q.node().path(), q.node().key(), rpp->mutable_info());
   } else {
     bool fetch_samples = q.fetch_samples();
     if (q.recursive_fetch()) {
@@ -144,6 +145,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
             rpp->mutable_info()->set_default_value(redact_default(path, key, desc.default_value, q.redact_sensitive()));
             settings::settings_interface::op_string val = settings_manager::get_settings()->get_string(path, key);
             if (val) rpp->mutable_node()->set_value(redact_value(path, key, val.value(), q.redact_sensitive()));
+            report_override(path, key, rpp->mutable_info());
             settings_add_plugin_data(desc.plugins, rpp->mutable_info());
           }
           if (!plugin_id) {
@@ -161,6 +163,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
                 rpp->mutable_info()->set_default_value("");
                 settings::settings_interface::op_string val = settings_manager::get_settings()->get_string(path, key);
                 if (val) rpp->mutable_node()->set_value(redact_value(path, key, val.value(), q.redact_sensitive()));
+                report_override(path, key, rpp->mutable_info());
               }
             }
           }
@@ -207,6 +210,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
             rpp->mutable_node()->set_value(redact_value(path, key, settings_manager::get_settings()->get_string(path, key, ""), q.redact_sensitive()));
           } catch (settings::settings_exception &) {
           }
+          report_override(path, key, rpp->mutable_info());
           settings_add_plugin_data(desc.plugins, rpp->mutable_info());
         }
         if (!plugin_id) {
@@ -223,6 +227,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
               rpp->mutable_info()->set_sample(false);
               settings::settings_interface::op_string val = settings_manager::get_settings()->get_string(path, key);
               if (val) rpp->mutable_node()->set_value(redact_value(path, key, val.value(), q.redact_sensitive()));
+              report_override(path, key, rpp->mutable_info());
             }
           }
         }
@@ -265,6 +270,16 @@ std::string settings_query_handler::redact_value(const std::string &path, const 
   } catch (...) {
   }
   return value;
+}
+
+// The name of the variable, never its value: the value is reported as the
+// key's value, through the same redaction as one read from the store.
+void settings_query_handler::report_override(const std::string &path, const std::string &key, PB::Settings::Information *info) {
+  try {
+    if (const boost::optional<settings::env_override> env = settings_manager::get_core()->get_env_override(path, key))
+      info->set_overridden_by(env.value().variable);
+  } catch (...) {
+  }
 }
 
 // A registered default is told to anyone who may read the key descriptions,
@@ -369,6 +384,22 @@ void settings_query_handler::parse_registration(const PB::Settings::SettingsRequ
 
 void settings_query_handler::parse_update(const PB::Settings::SettingsRequestMessage::Request::Update &p, PB::Settings::SettingsResponseMessage::Response *rp) {
   rp->mutable_update();
+  // A key the environment overrides reads as the variable says whatever the
+  // store holds, so a write to it would be accepted, saved and change
+  // nothing. Refused instead, by name, so whoever asked learns where the
+  // value comes from. Removing the stored value is still allowed: that is
+  // how a value left in the file from before the variable was set is cleaned
+  // out, and it changes nothing that is read either.
+  const bool stores_value = !p.node().key().empty() && (!p.node().value().empty() || p.store_empty());
+  if (stores_value) {
+    if (const boost::optional<settings::env_override> env = settings_manager::get_core()->get_env_override(p.node().path(), p.node().key())) {
+      rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+      rp->mutable_result()->set_message("Cannot change " + settings::key_to_string(p.node().path(), p.node().key()) +
+                                        ": it is set by the environment variable " + env.value().variable +
+                                        ", which overrides the stored value. Change or remove the variable and restart the agent.");
+      return;
+    }
+  }
   // An empty value is a removal unless the sender asked for it to be stored
   // (store_empty): without the flag, settings_proxy::set_string(path, key, "")
   // deleted the key instead of clearing it.

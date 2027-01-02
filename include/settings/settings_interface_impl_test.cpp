@@ -473,6 +473,79 @@ TEST(settings_interface_impl, save_to_same_context_just_saves) {
 }
 
 // ============================================================================
+// Environment overrides
+// ============================================================================
+
+TEST(settings_interface_impl, an_environment_override_wins_over_the_stored_value) {
+  mock_settings_core core;
+  core.set_env({{"NSCP_SETTINGS_NRPE_SERVER_PORT", "15666"}});
+  memory_backend b(&core, "test", "memory://");
+  b.persisted_values[{"/settings/NRPE/server", "port"}] = "5666";
+  EXPECT_EQ(b.get_string("/settings/NRPE/server", "port").value(), "15666");
+  EXPECT_EQ(b.get_string("/settings/NRPE/server", "port", "1"), "15666");
+  // What the store holds is still there to be asked for.
+  EXPECT_EQ(b.get_stored_string("/settings/NRPE/server", "port").value(), "5666");
+}
+
+TEST(settings_interface_impl, an_environment_override_supplies_a_key_the_store_does_not_have) {
+  mock_settings_core core;
+  core.set_env({{"NSCP_SETTINGS_NRPE_SERVER_ALLOWED_HOSTS", "10.0.0.0/8"}});
+  memory_backend b(&core, "test", "memory://");
+  EXPECT_EQ(b.get_string("/settings/NRPE/server", "allowed hosts", "127.0.0.1"), "10.0.0.0/8");
+  EXPECT_FALSE(b.get_stored_string("/settings/NRPE/server", "allowed hosts").has_value());
+  // Read by name only: the override adds nothing to what a listing finds.
+  EXPECT_FALSE(b.has_key("/settings/NRPE/server", "allowed hosts"));
+  EXPECT_TRUE(b.get_keys("/settings/NRPE/server").empty());
+}
+
+TEST(settings_interface_impl, an_environment_override_wins_over_a_value_set_but_not_saved) {
+  mock_settings_core core;
+  core.set_env({{"NSCP_SETTINGS_NRPE_SERVER_PORT", "15666"}});
+  memory_backend b(&core, "test", "memory://");
+  b.set_string("/settings/NRPE/server", "port", "7777");
+  EXPECT_EQ(b.get_string("/settings/NRPE/server", "port").value(), "15666");
+  EXPECT_EQ(b.get_stored_string("/settings/NRPE/server", "port").value(), "7777");
+}
+
+TEST(settings_interface_impl, an_environment_override_is_never_saved) {
+  // Reading the override must not put it in the cache save() writes from: the
+  // variable is how a secret is handed over, and the file is where it must
+  // not end up.
+  mock_settings_core core;
+  core.set_env({{"NSCP_SETTINGS_DEFAULT_PASSWORD", "from-the-environment"}});
+  memory_backend b(&core, "test", "memory://");
+  b.persisted_values[{"/settings/default", "password"}] = "from-the-file";
+  b.persisted_paths.insert("/settings/default");
+  EXPECT_EQ(b.get_string("/settings/default", "password").value(), "from-the-environment");
+  b.save(true);
+  EXPECT_EQ(b.persisted_values[pk("/settings/default", "password")], "from-the-file");
+  EXPECT_TRUE(b.get_changes().empty());
+}
+
+TEST(settings_interface_impl, save_to_copies_what_is_stored_not_what_the_environment_says) {
+  mock_settings_core core;
+  core.set_env({{"NSCP_SETTINGS_DEFAULT_PASSWORD", "from-the-environment"}, {"NSCP_SETTINGS_DEFAULT_TIMEOUT", "99"}});
+  memory_backend src(&core, "src", "memory://src");
+  src.persisted_values[{"/settings/default", "password"}] = "from-the-file";
+  src.persisted_paths.insert("/settings/default");
+
+  auto dst = std::make_shared<memory_backend>(&core, "dst", "memory://dst");
+  src.save_to(dst);
+
+  EXPECT_EQ(dst->persisted_values[pk("/settings/default", "password")], "from-the-file");
+  // A key only the environment has is not part of the store that was copied.
+  EXPECT_EQ(dst->persisted_values.count({"/settings/default", "timeout"}), 0u);
+}
+
+TEST(settings_interface_impl, only_keys_under_settings_can_be_overridden) {
+  mock_settings_core core;
+  core.set_env({{"NSCP_SETTINGS_MODULES_CHECKSYSTEM", "enabled"}, {"NSCP_MODULES_CHECKSYSTEM", "enabled"}});
+  memory_backend b(&core, "test", "memory://");
+  b.persisted_values[{"/modules", "CheckSystem"}] = "disabled";
+  EXPECT_EQ(b.get_string("/modules", "CheckSystem").value(), "disabled");
+}
+
+// ============================================================================
 // Container value semantics
 // ============================================================================
 

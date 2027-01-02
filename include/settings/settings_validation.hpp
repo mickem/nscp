@@ -78,6 +78,20 @@ typedef std::list<validation_finding> validation_result;
 // claims it and it is a warning too.
 validation_result validate_inventory(const inventory &inv, const registry_snapshot &registry, bool complete_registry);
 
+// Compare the NSCP_SETTINGS_* variables the agent was started with against
+// what the loaded modules registered (settings/settings_env.hpp).
+//
+// A variable overrides a key that is read by name, so one that is named after
+// no registered key overrides nothing - a misspelled name, or a key of a
+// module that is not loaded. It is reported with the source "environment"
+// and the variable as its key, on the same terms as a key in a file: a
+// warning when it is a typo away from a key registered under the same
+// section, and otherwise info, or a warning when `complete_registry` says
+// nothing else could claim it. A variable below a path whose keys the user
+// names (scripts, aliases, targets and the objects under them) cannot be told
+// from one that is read, and is left alone.
+validation_result validate_environment(const std::list<std::string> &variables, const registry_snapshot &registry, bool complete_registry);
+
 std::size_t count_warnings(const validation_result &result);
 
 }  // namespace settings

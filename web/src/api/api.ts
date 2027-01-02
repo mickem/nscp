@@ -674,6 +674,12 @@ export interface SettingsDescription {
   sample_usage: string;
   title: string;
   value: string;
+  /**
+   * The environment variable of the agent that supplies `value`, when one
+   * overrides the configuration. The agent refuses to store a value for such
+   * a key. Absent otherwise, and from an agent that predates the overrides.
+   */
+  overridden_by?: string;
 }
 
 const baseQuery = fetchBaseQuery({

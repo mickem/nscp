@@ -42,6 +42,8 @@ class settings_query_handler {
   // when redact is set, otherwise the value unchanged. Mirrors parse_diff's
   // masking so every read path treats sensitive keys the same way.
   static std::string redact_value(const std::string &path, const std::string &key, const std::string &value, bool redact);
+  // Say on `info` which environment variable overrides the key, if one does.
+  static void report_override(const std::string &path, const std::string &key, PB::Settings::Information *info);
   // The registered default of a key as a reader may see it: empty where
   // redact_value() would mask a value of that key.
   static std::string redact_default(const std::string &path, const std::string &key, const std::string &value, bool redact);
