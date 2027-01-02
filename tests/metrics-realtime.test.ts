@@ -365,6 +365,10 @@ describeWithModules("CheckSystem")("metrics and real-time checks", () => {
     const psi = ["cpu", "memory", "io"].filter((r) => readable(`/proc/pressure/${r}`));
     const wanted = [
       "system.pressure.major_faults",
+      // Linux 4.13+.
+      ...(/^oom_kill /m.test(fs.readFileSync("/proc/vmstat", "utf8"))
+        ? ["system.pressure.oom_kills"]
+        : []),
       ...psi.flatMap((r) => [
         `system.pressure.${r}.some_avg10`,
         `system.pressure.${r}.some_avg300`,

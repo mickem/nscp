@@ -77,11 +77,11 @@ void build_pressure_metrics(PB::Metrics::MetricsBundle *system, const sample &va
   using nscapi::metrics::for_instance;
   using nscapi::metrics::instance_scope;
   using nscapi::metrics::metric;
-  if (value.resources.empty() && !value.has_major_faults) return;
+  if (value.resources.empty() && !value.has_major_faults && !value.has_oom_kills) return;
 
   PB::Metrics::MetricsBundle *section = system->add_children();
   section->set_key("pressure");
-  describe(section, "How much the system is waiting: pressure stall information and major page faults");
+  describe(section, "How much the system is waiting: pressure stall information, major page faults and processes killed for lack of memory");
 
   // One family per figure, labelled by resource, so `cpu.some_avg10` and
   // `io.some_avg10` are two samples of system_pressure_some_avg10_percent.
@@ -104,6 +104,9 @@ void build_pressure_metrics(PB::Metrics::MetricsBundle *system, const sample &va
   }
   if (value.has_major_faults) {
     metric(section, "major_faults").help("Major page faults since boot: pages that had to be read in from disk").counter(value.major_faults);
+  }
+  if (value.has_oom_kills) {
+    metric(section, "oom_kills").help("Processes the kernel has killed for lack of memory since boot").counter(value.oom_kills);
   }
 }
 

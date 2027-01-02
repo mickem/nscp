@@ -46,6 +46,9 @@ struct sample {
   std::vector<resource> resources;
   bool has_major_faults = false;
   unsigned long long major_faults = 0;
+  // Filled in by the caller, which reads it for check_oom (check_oom.h).
+  bool has_oom_kills = false;
+  unsigned long long oom_kills = 0;
 };
 
 // Parse a /proc/pressure/<resource> file into `out` (whose name the caller

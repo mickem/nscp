@@ -1551,6 +1551,44 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(messageOf(q)).not.toMatch(/\bio \d|\bcpu \d/);
   });
 
+  // --- check_oom (Linux) ---------------------------------------------------------
+
+  it("check_oom reports the kills since boot without needing privileges", async () => {
+    if (onWindows) return;
+    // Pinned to what no host reaches: a runner may well have had a kill.
+    const q = await executeQuery(key, "check_oom", {
+      window: "24h",
+      warning: "recent > 1000000",
+      critical: "since_boot > 1000000",
+    });
+    if (onDarwin) {
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(/not supported on macOS/);
+      return;
+    }
+    const count = /^oom_kill (\d+)$/m.exec(fs.readFileSync("/proc/vmstat", "utf8"));
+    if (!count) {
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(/^No OOM kill count: /);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/killed by the OOM killer in the last 24h/);
+    const perf = perfOf(q);
+    // The file was read after the check, and the count only grows.
+    expect(perf["oom_since_boot"].value as number).toBeLessThanOrEqual(Number(count[1]));
+    expect(perf["oom_recent"].value as number).toBeLessThanOrEqual(
+      perf["oom_since_boot"].value as number,
+    );
+  });
+
+  it("check_oom refuses a window it cannot answer for", async () => {
+    if (onWindows) return;
+    const q = await executeQuery(key, "check_oom", { window: "25h" });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/Invalid window '25h'/);
+  });
+
   // --- check_hostname (both platforms) -----------------------------------------
 
   it("check_hostname reports host identity", async () => {

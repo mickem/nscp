@@ -68,7 +68,7 @@ const nscapi::metrics_level::section_key metrics_sections[] = {
   {"mem", "MEMORY METRICS",
    "Level for system.mem, physical, cached and swap memory. It has no per-instance samples, so summary is the same as full."},
   {"pressure", "PRESSURE METRICS",
-   "Level for system.pressure, pressure stall information per resource (cpu, memory, io) and major page faults. The resources are different "
+   "Level for system.pressure, pressure stall information per resource (cpu, memory, io), major page faults and OOM kills. The resources are different "
    "things rather than instances that add up, so summary is the same as full."},
   {"uptime", "UPTIME METRICS",
    "Level for system.uptime, time since boot. It has no per-instance samples, so summary is the same as full."},
@@ -249,6 +249,11 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
 
   fresh->add_samples(nscapi::settings_proxy::create(get_id(), get_core()));
 
+  // Start counting OOM kills from here, so that check_oom can tell one that
+  // happens from now on from the ones before.
+  const oom_check::reading oom = oom_check::read_oom(false);
+  if (oom.unavailable.empty()) oom_watch_.observe(oom.total, oom.now);
+
   // The collector above is stopped and replaced on every load, a reload
   // included, so it has to be started again here or check_cpu and check_memory
   // read an empty collector until the service is restarted.
@@ -353,6 +358,9 @@ void CheckSystem::check_swap_io(const PB::Commands::QueryRequestMessage::Request
 }
 void CheckSystem::check_pressure(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   pressure_check::check_pressure(request, response);
+}
+void CheckSystem::check_oom(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  oom_check::check_oom(request, response, oom_watch_);
 }
 void CheckSystem::check_uptime(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   checks::check_uptime(request, response, timezone_);
@@ -580,12 +588,22 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
     }
   }
 
+  // Not only a metric: this round is what tells check_oom when a kill happened,
+  // so it is read whether or not the section is published.
+  const oom_check::reading oom = oom_check::read_oom(false);
+  if (oom.unavailable.empty()) oom_watch_.observe(oom.total, oom.now);
+
   if (levels->publishes("pressure")) {
     // Pressure metrics: system.pressure.<resource>.{some,full}_{avg10,avg60,avg300,stall_seconds}
-    // and system.pressure.major_faults. Read live: the kernel already averages
+    // system.pressure.major_faults and system.pressure.oom_kills. Read live: the kernel already averages
     // the stall figures, and a source this kernel does not have is left out.
     try {
-      pressure::build_pressure_metrics(bundle, pressure::read_pressure());
+      pressure::sample sample = pressure::read_pressure();
+      if (oom.unavailable.empty()) {
+        sample.has_oom_kills = true;
+        sample.oom_kills = static_cast<unsigned long long>(oom.total);
+      }
+      pressure::build_pressure_metrics(bundle, sample);
     } catch (const std::exception &e) {
       NSC_LOG_ERROR(std::string("Failed to fetch pressure metrics: ") + e.what());
     } catch (...) {

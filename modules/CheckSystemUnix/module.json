@@ -39,7 +39,8 @@
 		"check_process_history_new"	: "Check for processes first seen within a recent time window (requires 'process history = true').",
 		"check_kernel_stats"	: "Check kernel activity: context-switch rate, fork rate and live thread count.",
 		"check_swap_io"		: "Check the swap in/out paging rate.",
-		"check_pressure"	: { "description": "Check how much of the time tasks are stalled waiting for CPU, memory or I/O (Linux pressure stall information, /proc/pressure; none on macOS).", "experimental": true }
+		"check_pressure"	: { "description": "Check how much of the time tasks are stalled waiting for CPU, memory or I/O (Linux pressure stall information, /proc/pressure; none on macOS).", "experimental": true },
+		"check_oom"		: { "description": "Check for processes the kernel has killed for lack of memory (the OOM killer): how many within a time window and since boot, and which (Linux).", "experimental": true }
 	},
 
 	"metrics" : "produce",

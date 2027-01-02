@@ -103,6 +103,8 @@ TEST(Pressure, PublishesOneLabelledFamilyPerFigure) {
   s.resources = {cpu, io};
   s.has_major_faults = true;
   s.major_faults = 4567;
+  s.has_oom_kills = true;
+  s.oom_kills = 3;
 
   PB::Metrics::MetricsBundle system;
   pressure::build_pressure_metrics(&system, s);
@@ -111,8 +113,11 @@ TEST(Pressure, PublishesOneLabelledFamilyPerFigure) {
   EXPECT_EQ("pressure", section.key());
   const std::map<std::string, const PB::Metrics::Metric *> m = by_key(section);
 
-  // cpu: some only (4 metrics); io: some and full (8); major faults (1).
-  EXPECT_EQ(13u, m.size());
+  // cpu: some only (4 metrics); io: some and full (8); major faults and OOM kills (1 each).
+  EXPECT_EQ(14u, m.size());
+  ASSERT_EQ(1u, m.count("oom_kills"));
+  EXPECT_TRUE(m.at("oom_kills")->has_counter_value());
+  EXPECT_DOUBLE_EQ(3, number(m.at("oom_kills")));
   EXPECT_EQ(0u, m.count("cpu.full_avg10"));
   ASSERT_EQ(1u, m.count("io.some_avg10"));
   const PB::Metrics::Metric *avg = m.at("io.some_avg10");
