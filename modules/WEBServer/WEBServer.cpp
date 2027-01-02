@@ -1435,6 +1435,12 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
       // it - while printing "Keeping the existing password".
       const bool password_is_ours = password_was_supplied || password_was_generated;
       const bool already_hashed = password_hash::is_hashed(password);
+      // A password this command was not given, and that the agent reads from
+      // its environment, is not the configuration's to keep: a row seeded
+      // from it would be a stored copy of the variable, and would win over
+      // the variable from then on. The server logs admin in from the variable
+      // at every start instead (see loadModuleEx).
+      const bool password_from_environment = !password_is_ours && password_is_overridden(path, "/settings/default");
 
       std::string stored = password;
       if (!already_hashed) {
@@ -1457,12 +1463,20 @@ bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
       // for is the case that matters - a row an operator has deliberately
       // changed, which a later re-run must not put back.
       const bool admin_row_exists = !existing_admin_password.empty();
-      if (password_is_ours || !admin_row_exists) {
-        s.set(admin_path, "password", stored);
+      if (!password_from_environment) {
+        if (password_is_ours || !admin_row_exists) {
+          s.set(admin_path, "password", stored);
+        }
+        s.set(admin_path, "role", "full");
       }
-      s.set(admin_path, "role", "full");
 
-      if (password_is_ours) {
+      if (password_from_environment) {
+        result << "The password is set from the agent's environment and is not stored; the admin user logs in with the variable's value." << std::endl;
+        if (admin_row_exists) {
+          result << "WARNING: " << admin_path << " holds a password of its own, which wins over the variable; remove that section if the variable is to decide."
+                 << std::endl;
+        }
+      } else if (password_is_ours) {
         if (already_hashed) {
           // An operator who passes a value that is already in stored form
           // (copied from another agent) gets it verbatim; there is no clear

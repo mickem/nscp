@@ -288,6 +288,35 @@ describe("settings from the environment (the web admin password)", () => {
     return nscp;
   }
 
+  // `nscp web install` seeds the same row, from the password it finds when it
+  // is given none - which with the variable set is the variable.
+  it("web install does not store a password it was only handed by the environment", async () => {
+    const nscp = new NscpInstance();
+    const r = await nscp.run(["web", "install", "--port", String(PORT)], {
+      env: { [VARIABLE]: "install-first" },
+    });
+    expect(r.all ?? `${r.stdout}\n${r.stderr}`).toContain("set from the agent's environment");
+
+    const written = fs.readFileSync(nscp.settingsFile, "utf8");
+    expect(written).not.toContain("[/settings/WEB/server/users/admin]");
+    expect(written).not.toContain("install-first");
+    expect(written).not.toMatch(/^password\s*=/m);
+
+    // And the login follows the variable, started with another value.
+    const second = new NscpInstance({
+      settingsFile: nscp.settingsFile,
+      env: { [VARIABLE]: "install-second" },
+    });
+    await serveOn(
+      second,
+      async () => {
+        expect((await login("install-second")).status).toBe(200);
+        expect((await login("install-first")).status).toBe(403);
+      },
+      false,
+    );
+  });
+
   it("logs admin in without storing a user row, and follows the variable", async () => {
     const first = await serve("first-password", async () => {
       expect((await login("first-password")).status).toBe(200);

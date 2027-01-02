@@ -605,8 +605,9 @@ How it behaves:
 * **A web admin password from a variable is not given a user row.** With
   `NSCP_SETTINGS_DEFAULT_PASSWORD` (or the web server's own `password`) set,
   the `admin` user logs in with the variable's value on every start and no
-  `[/settings/WEB/server/users/admin]` section is written, so changing the
-  variable changes the login. A section that is already in the configuration
+  `[/settings/WEB/server/users/admin]` section is written, by the server or
+  by `nscp web install` run without `--password`, so changing the variable
+  changes the login. A section that is already in the configuration
   still wins, as it does over the shared password in the file; remove it if
   the variable is to decide. Sessions of such an admin do not survive a
   restart.
@@ -615,8 +616,9 @@ How it behaves:
   external scripts and anything else it launches do not inherit them.
 * **Two keys can share a name.** `allowed hosts` and `allowed-hosts` in the
   same section, or `/settings/default` `password` and `/settings` `default
-  password`, come out as the same variable, which then overrides both. No
-  shipped module has such a pair.
+  password`, come out as the same variable, which then overrides both. The
+  one such pair among the shipped modules is CheckLogFile's `column split`
+  and `column-split`, two spellings of the same setting.
 
 On Windows a variable set machine-wide is also seen by the installer, which
 ignores it: it reads the configuration in order to write it back. Variable
