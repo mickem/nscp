@@ -501,8 +501,60 @@ jobs:
         echo "--- a check dispatches end to end ---"
         sudo "${NSCP_SBINDIR}/nscp" client --module CheckHelpers --boot --query check_ok
 
+        # An installer package replaces every file in its payload, so the
+        # payload must not hold nsclient.ini: edit it, install the package
+        # again - which is what an upgrade is - and the edit has to be there
+        # afterwards, with the file still locked down and the agent running.
+        echo "--- an edited configuration survives installing again ---"
+        conf="${NSCP_PKGSYSCONFDIR}/nsclient.ini"
+        sudo test -f "$conf" || { echo "::error::the install did not create $conf"; exit 1; }
+        sudo test -f "$conf.default" || { echo "::error::the package does not carry $conf.default"; exit 1; }
+        marker="; edited-by-the-package-test $(date +%s)"
+        echo "$marker" | sudo tee -a "$conf" > /dev/null
+        sudo chmod 0660 "$conf"   # a mode the package does not use: it must be reset
+        sudo installer -pkg "$GITHUB_WORKSPACE/out/${{ steps.pkg.outputs.product }}" -target /
+        if ! sudo grep -qF "$marker" "$conf"; then
+          echo "::error::installing the package again replaced $conf"
+          exit 1
+        fi
+        perms="$(sudo stat -f '%Su:%Sg %Lp' "$conf")"
+        echo "$conf is $perms"
+        if [ "$perms" != "root:${NSCP_SERVICE_USER} 640" ]; then
+          echo "::error::$conf is '$perms' after installing again, expected 'root:${NSCP_SERVICE_USER} 640'"
+          exit 1
+        fi
+        running=no
+        for i in $(seq 1 20); do
+          if sudo launchctl print "system/${NSCP_LAUNCHD_LABEL}" 2>/dev/null | grep -qE 'state = running'; then
+            running=yes
+            break
+          fi
+          sleep 1
+        done
+        if [ "$running" != "yes" ]; then
+          echo "::error::${NSCP_LAUNCHD_LABEL} is not running after installing again"
+          sudo cat /usr/local/var/log/nsclient/launchd.err.log 2>/dev/null || true
+          exit 1
+        fi
+
+        # Without --purge the configuration is the operator's to keep; the
+        # packaged default goes with the program files.
+        echo "--- uninstalling keeps the configuration, --purge removes it ---"
+        sudo "${NSCP_SBINDIR}/uninstall-nsclient"
+        sudo grep -qF "$marker" "$conf" || { echo "::error::uninstalling without --purge removed $conf"; exit 1; }
+        if sudo test -e "$conf.default"; then
+          echo "::error::uninstalling left $conf.default behind"
+          exit 1
+        fi
+        sudo installer -pkg "$GITHUB_WORKSPACE/out/${{ steps.pkg.outputs.product }}" -target /
+        sudo grep -qF "$marker" "$conf" || { echo "::error::reinstalling after an uninstall replaced $conf"; exit 1; }
+
         echo "--- and it uninstalls ---"
         sudo "${NSCP_SBINDIR}/uninstall-nsclient" --purge
+        if sudo test -e "${NSCP_PKGSYSCONFDIR}"; then
+          echo "::error::${NSCP_PKGSYSCONFDIR} is still there after --purge"
+          exit 1
+        fi
         if sudo launchctl print "system/${NSCP_LAUNCHD_LABEL}" > /dev/null 2>&1; then
           echo "::error::the job is still loaded after uninstalling"
           exit 1

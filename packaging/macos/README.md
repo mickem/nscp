@@ -62,6 +62,17 @@ linker produced. An ad-hoc signature satisfies the loader.
 The script ends by asserting that no absolute non-system reference is left, so a
 library the pass missed fails the build rather than a customer's install.
 
+## The configuration file
+
+The payload carries `nsclient.ini.default`, never `nsclient.ini`
+(`files/CMakeLists.txt`). An installer package replaces every file it carries
+and has nothing like a `.deb`'s conffiles or an `.rpm`'s `%config`, so a payload
+holding `nsclient.ini` put the packaged defaults over the operator's settings on
+every upgrade. The post-install script copies the default into place when there
+is no `nsclient.ini`; the uninstaller removes the default and keeps
+`nsclient.ini` unless `--purge` is given. The package test in the workflow
+edits the file, installs again and checks the edit is still there.
+
 ## Not done yet
 
 * **Signing and notarization.** The packages are ad-hoc signed, which is enough
