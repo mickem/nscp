@@ -266,6 +266,14 @@ class settings_interface_impl : public settings_interface {
     }
     static bool is_default(const type &value) { return value.empty(); }
   };
+  // The same read as the store holds it. A key that lives in an included
+  // file is answered by that child, and asking it through get_string() would
+  // hand back the environment override this read exists to leave out.
+  struct StoredStringHandler : StringHandler {
+    static op_type get_from_child(instance_raw_ptr child, settings_core::key_path_type &lookup) {
+      return child->get_stored_string(lookup.first, lookup.second);
+    }
+  };
 
   //////////////////////////////////////////////////////////////////////////
   /// Get a string value if it does not exist exception will be thrown
@@ -273,7 +281,17 @@ class settings_interface_impl : public settings_interface {
   /// @param path the path to look up
   /// @param key the key to lookup
   /// @return the string value
-  virtual op_string get_string(std::string path, std::string key) { return getter<StringHandler>(path, key); }
+  ///
+  /// An environment override wins over everything the store holds, a value
+  /// set but not yet saved included, and is never cached: the cache is what
+  /// save() writes.
+  virtual op_string get_string(std::string path, std::string key) {
+    if (core_ != NULL) {
+      if (const boost::optional<env_override> env = core_->get_env_override(path, key)) return env.value().value;
+    }
+    return getter<StringHandler>(path, key);
+  }
+  op_string get_stored_string(std::string path, std::string key) override { return getter<StoredStringHandler>(path, key); }
   //////////////////////////////////////////////////////////////////////////
   /// Get a string value if it does not exist the default value will be returned
   ///
@@ -568,7 +586,9 @@ class settings_interface_impl : public settings_interface {
       get_real_keys(path, list);
     }
     for (const std::string &key : list) {
-      settings_interface::op_string val = get_string(path, key);
+      // As stored: an environment override is not part of this store, and
+      // copying it would write it into the target.
+      settings_interface::op_string val = get_stored_string(path, key);
       if (val)
         other->set_string(path, key, val.value());
       else

@@ -186,6 +186,54 @@ TEST(settings_validation, complete_registry_turns_unclaimed_entries_into_warning
   }
 }
 
+TEST(settings_validation, an_environment_variable_named_after_a_registered_key_is_clean) {
+  EXPECT_TRUE(settings::validate_environment({"NSCP_SETTINGS_DEFAULT_ALLOWED_HOSTS", "NSCP_SETTINGS_LOG_FILE_NAME"}, make_registry(), false).empty());
+}
+
+TEST(settings_validation, an_environment_variable_that_names_no_key_is_reported) {
+  const validation_result r = settings::validate_environment({"NSCP_SETTINGS_DEFAULT_INBOX"}, make_registry(), false);
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r.front().type, kind::unused_key);
+  EXPECT_EQ(r.front().level, severity::info);
+  EXPECT_EQ(r.front().source, "environment");
+  EXPECT_EQ(r.front().key, "NSCP_SETTINGS_DEFAULT_INBOX");
+  EXPECT_TRUE(r.front().path.empty());
+  EXPECT_NE(r.front().message.find("NSCP_SETTINGS_DEFAULT_INBOX"), std::string::npos) << r.front().message;
+  EXPECT_NE(r.front().message.find("not enabled"), std::string::npos) << r.front().message;
+}
+
+TEST(settings_validation, a_misspelled_environment_variable_is_a_warning_with_the_fix) {
+  const validation_result r = settings::validate_environment({"NSCP_SETTINGS_DEFAULT_ALLOWED_HOST"}, make_registry(), false);
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r.front().type, kind::unknown_key);
+  EXPECT_EQ(r.front().level, severity::warning);
+  EXPECT_EQ(r.front().suggestion, "NSCP_SETTINGS_DEFAULT_ALLOWED_HOSTS");
+  EXPECT_NE(r.front().message.find("Did you mean NSCP_SETTINGS_DEFAULT_ALLOWED_HOSTS?"), std::string::npos) << r.front().message;
+}
+
+TEST(settings_validation, an_environment_variable_for_another_section_is_not_told_it_meant_a_sibling) {
+  // [/settings/logs] is nobody's; its `level` is not a typo of [/settings/log]'s.
+  const validation_result r = settings::validate_environment({"NSCP_SETTINGS_LOGS_LEVEL"}, make_registry(), false);
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r.front().type, kind::unused_key);
+  EXPECT_TRUE(r.front().suggestion.empty());
+}
+
+TEST(settings_validation, an_unclaimed_environment_variable_is_a_warning_when_every_module_registered) {
+  const validation_result r = settings::validate_environment({"NSCP_SETTINGS_NRPE_SERVER_PORT"}, make_registry(), true);
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r.front().level, severity::warning);
+  EXPECT_NE(r.front().message.find("installed module"), std::string::npos) << r.front().message;
+}
+
+TEST(settings_validation, an_environment_variable_below_a_user_keyed_section_is_not_reported) {
+  // A script, and a key of the object under it: both are read by the module
+  // that owns the section, and neither has a registered name to compare with.
+  EXPECT_TRUE(settings::validate_environment(
+                  {"NSCP_SETTINGS_EXTERNAL_SCRIPTS_SCRIPTS_MY_SCRIPT", "NSCP_SETTINGS_EXTERNAL_SCRIPTS_SCRIPTS_MY_SCRIPT_COMMAND"}, make_registry(), true)
+                  .empty());
+}
+
 TEST(settings_validation, count_warnings_skips_info) {
   const validation_result r = run({
       inventory_section("a.ini", "settings/x", {"k"}),

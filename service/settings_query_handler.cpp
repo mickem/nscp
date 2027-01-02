@@ -33,8 +33,30 @@ void settings_query_handler::settings_add_plugin_data(const std::set<unsigned in
 void settings_query_handler::parse(PB::Settings::SettingsResponseMessage &response) {
   std::string response_string;
 
+  // A request is one caller's change: `nscp web install` sends a dozen
+  // updates and a save in one. If one of them is to a key the environment
+  // overrides, nothing of the request is stored or saved - found out before
+  // the first update rather than at the refused one, which would leave the
+  // ones ahead of it applied under an answer that says the command failed.
+  std::string refused;
+  for (const PB::Settings::SettingsRequestMessage::Request &r : request_.payload()) {
+    if (!r.has_update()) continue;
+    refused = update_refusal(r.update());
+    if (!refused.empty()) break;
+  }
+
   for (const PB::Settings::SettingsRequestMessage::Request &r : request_.payload()) {
     PB::Settings::SettingsResponseMessage::Response *rp = response.add_payload();
+    if (!refused.empty() && (r.has_update() || r.has_control())) {
+      if (r.has_update())
+        rp->mutable_update();
+      else
+        rp->mutable_control();
+      const std::string own = r.has_update() ? update_refusal(r.update()) : "";
+      rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+      rp->mutable_result()->set_message(own.empty() ? "Not done, nothing in this request was: " + refused : own);
+      continue;
+    }
     try {
       if (r.has_inventory()) {
         parse_inventory(r.inventory(), rp);
@@ -114,6 +136,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
     rpp->mutable_info()->set_type(desc.type);
     rpp->mutable_info()->set_title(desc.title);
     rpp->mutable_info()->set_description(desc.description);
+    report_override(q.node().path(), q.node().key(), rpp->mutable_info());
   } else {
     bool fetch_samples = q.fetch_samples();
     if (q.recursive_fetch()) {
@@ -144,6 +167,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
             rpp->mutable_info()->set_default_value(redact_default(path, key, desc.default_value, q.redact_sensitive()));
             settings::settings_interface::op_string val = settings_manager::get_settings()->get_string(path, key);
             if (val) rpp->mutable_node()->set_value(redact_value(path, key, val.value(), q.redact_sensitive()));
+            report_override(path, key, rpp->mutable_info());
             settings_add_plugin_data(desc.plugins, rpp->mutable_info());
           }
           if (!plugin_id) {
@@ -161,6 +185,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
                 rpp->mutable_info()->set_default_value("");
                 settings::settings_interface::op_string val = settings_manager::get_settings()->get_string(path, key);
                 if (val) rpp->mutable_node()->set_value(redact_value(path, key, val.value(), q.redact_sensitive()));
+                report_override(path, key, rpp->mutable_info());
               }
             }
           }
@@ -207,6 +232,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
             rpp->mutable_node()->set_value(redact_value(path, key, settings_manager::get_settings()->get_string(path, key, ""), q.redact_sensitive()));
           } catch (settings::settings_exception &) {
           }
+          report_override(path, key, rpp->mutable_info());
           settings_add_plugin_data(desc.plugins, rpp->mutable_info());
         }
         if (!plugin_id) {
@@ -223,6 +249,7 @@ void settings_query_handler::parse_inventory(const PB::Settings::SettingsRequest
               rpp->mutable_info()->set_sample(false);
               settings::settings_interface::op_string val = settings_manager::get_settings()->get_string(path, key);
               if (val) rpp->mutable_node()->set_value(redact_value(path, key, val.value(), q.redact_sensitive()));
+              report_override(path, key, rpp->mutable_info());
             }
           }
         }
@@ -265,6 +292,16 @@ std::string settings_query_handler::redact_value(const std::string &path, const 
   } catch (...) {
   }
   return value;
+}
+
+// The name of the variable, never its value: the value is reported as the
+// key's value, through the same redaction as one read from the store.
+void settings_query_handler::report_override(const std::string &path, const std::string &key, PB::Settings::Information *info) {
+  try {
+    if (const boost::optional<settings::env_override> env = settings_manager::get_core()->get_env_override(path, key))
+      info->set_overridden_by(env.value().variable);
+  } catch (...) {
+  }
 }
 
 // A registered default is told to anyone who may read the key descriptions,
@@ -365,6 +402,23 @@ void settings_query_handler::parse_registration(const PB::Settings::SettingsRequ
     }
   }
   rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
+}
+
+// Why an update cannot be made, or nothing when it can.
+//
+// A key the environment overrides reads as the variable says whatever the
+// store holds, so a write to it would be accepted, saved and change nothing.
+// Refused instead, by name, so whoever asked learns where the value comes
+// from - and never by value. Removing the stored value is still allowed: that
+// is how a value left in the file from before the variable was set is cleaned
+// out, and it changes nothing that is read either.
+std::string settings_query_handler::update_refusal(const PB::Settings::SettingsRequestMessage::Request::Update &p) {
+  const bool stores_value = !p.node().key().empty() && (!p.node().value().empty() || p.store_empty());
+  if (!stores_value) return "";
+  const boost::optional<settings::env_override> env = settings_manager::get_core()->get_env_override(p.node().path(), p.node().key());
+  if (!env) return "";
+  return "Cannot change " + settings::key_to_string(p.node().path(), p.node().key()) + ": it is set by the environment variable " + env.value().variable +
+         ", which overrides the stored value. Change or remove the variable and restart the agent.";
 }
 
 void settings_query_handler::parse_update(const PB::Settings::SettingsRequestMessage::Request::Update &p, PB::Settings::SettingsResponseMessage::Response *rp) {

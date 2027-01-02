@@ -20,6 +20,11 @@ export default function TreeSourcesNotice() {
   );
   const facts = state.osFactsOff;
   const volumes = state.volumeFactsOff;
+  // A key that is off because a variable of the agent says so is not ours to flip.
+  const variableFor = (off: { path: string } | null, key: string) =>
+    off === null ? undefined : descriptions.find((d) => d.path === off.path && d.key === key)?.overridden_by;
+  const factsVariable = variableFor(facts, "os");
+  const volumesVariable = variableFor(volumes, "storage.volumes");
 
   if (!state.systemMissing && !state.usersMissing && !state.diskMissing && facts === null && volumes === null) {
     return (
@@ -64,32 +69,42 @@ export default function TreeSourcesNotice() {
           severity="warning"
           role="alert"
           action={
-            <Button color="inherit" size="small" disabled={busy} onClick={() => void collect(facts.path, "os")}>
-              Collect OS facts
-            </Button>
+            factsVariable ? undefined : (
+              <Button color="inherit" size="small" disabled={busy} onClick={() => void collect(facts.path, "os")}>
+                Collect OS facts
+              </Button>
+            )
           }
         >
           <AlertTitle>system shows only part of what it can</AlertTitle>
           Its operating system values (system, release or version, machine, processor) come from CheckSystem's os facts,
-          which are not collected. The change takes effect when the configuration is saved and reloaded.
+          which are not collected.{" "}
+          {factsVariable
+            ? `They are switched off by the environment variable ${factsVariable}; change it and restart the agent.`
+            : "The change takes effect when the configuration is saved and reloaded."}
         </Alert>
       )}
       {volumes !== null && (
         <Alert
           severity="info"
           action={
-            <Button
-              color="inherit"
-              size="small"
-              disabled={busy}
-              onClick={() => void collect(volumes.path, "storage.volumes")}
-            >
-              Collect volume facts
-            </Button>
+            volumesVariable ? undefined : (
+              <Button
+                color="inherit"
+                size="small"
+                disabled={busy}
+                onClick={() => void collect(volumes.path, "storage.volumes")}
+              >
+                Collect volume facts
+              </Button>
+            )
           }
         >
           A disk shows no opts, max_file_length and max_path_length: they come from CheckDisk's volume facts, which are
-          not collected. The change takes effect when the configuration is saved and reloaded.
+          not collected.{" "}
+          {volumesVariable
+            ? `They are switched off by the environment variable ${volumesVariable}; change it and restart the agent.`
+            : "The change takes effect when the configuration is saved and reloaded."}
         </Alert>
       )}
     </Stack>

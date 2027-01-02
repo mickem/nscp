@@ -36,6 +36,7 @@ class WEBServer : public nscapi::impl::simple_plugin {
                    const std::string &value, const std::string &reason, bool seed = true);
   void ensure_user(const nscapi::settings_helper::settings_registry &settings, const std::string &path, const std::string &user, const std::string &role,
                    const std::string &value, const std::string &reason);
+  bool password_is_overridden(const std::string &own_path, const std::string &shared_path);
 
   void prepareShutdown();
   bool unloadModule();

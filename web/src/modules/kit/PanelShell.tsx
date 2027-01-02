@@ -20,6 +20,8 @@ import { applyToStored, SettingChange } from "./changes.ts";
 import { listsIni } from "./listsIni.ts";
 import { PageFrameContext } from "./pageFrame.ts";
 import ConfigDialog from "./ConfigDialog.tsx";
+import EnvOverriddenField from "./EnvOverride.tsx";
+import { refusedWrite, useEnvOverride, useEnvOverrides } from "./envOverrides.ts";
 import SaveBar, { PanelTest } from "./SaveBar.tsx";
 import SecretField from "./SecretField.tsx";
 import type { Panel } from "./usePanel.ts";
@@ -65,7 +67,18 @@ interface KeyFieldProps {
 // One key of the page's table, with a Default / Local switch where the agent
 // can inherit it.
 export function KeyField({ panel, path, k, label, kind, help }: KeyFieldProps) {
+  const override = useEnvOverride(path, k);
   const state = panel.get(path, k);
+  // Set by an environment variable of the agent: shown, not edited.
+  if (override?.overridden_by) {
+    return (
+      <EnvOverriddenField
+        label={label}
+        variable={override.overridden_by}
+        value={override.value ?? ""}
+      />
+    );
+  }
   const onScopeChange = state.scope
     ? (s: "default" | "local") => panel.setScope(path, k, s)
     : undefined;
@@ -128,6 +141,9 @@ export default function PanelShell({
 }: ShellProps) {
   const [showConfig, setShowConfig] = useState(false);
   const frame = useContext(PageFrameContext);
+  // A change to a key the agent takes from its environment cannot be saved;
+  // said in the bar, where Save is, rather than found out from a failed save.
+  const refused = refusedWrite(useEnvOverrides(), changes);
   const bar = (
     <SaveBar
       moduleId={panel.moduleId}
@@ -136,7 +152,7 @@ export default function PanelShell({
       onDiscard={panel.discard}
       busy={panel.busy}
       error={panel.error}
-      problem={problem}
+      problem={problem ?? refused}
       saved={panel.saved}
       test={test}
       onShowConfig={() => setShowConfig(true)}

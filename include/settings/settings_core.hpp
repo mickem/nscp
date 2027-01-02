@@ -8,6 +8,7 @@
 #include <nsclient/logger/logger.hpp>
 #include <nscp/path_rooting.hpp>
 #include <set>
+#include <settings/settings_env.hpp>
 #include <settings/settings_interface.hpp>
 #include <string>
 
@@ -277,6 +278,15 @@ class settings_core {
   }
 
   virtual std::string expand_context(const std::string &key) = 0;
+
+  // The environment variable that overrides `key` in `path`, with its value;
+  // none when the key is read from the store. A core without an overlay (the
+  // unit tests) overrides nothing. See settings/settings_env.hpp.
+  virtual boost::optional<env_override> get_env_override(const std::string &path, const std::string &key) {
+    static_cast<void>(path);
+    static_cast<void>(key);
+    return boost::none;
+  }
 
   virtual void set_dirty(bool flag = true) = 0;
   virtual bool is_dirty() = 0;

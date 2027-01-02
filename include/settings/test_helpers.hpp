@@ -127,13 +127,18 @@ class mock_settings_core : public settings::settings_core {
   bool supports_updates() override { return true; }
   bool use_sensitive_keys() override { return false; }
 
+  boost::optional<settings::env_override> get_env_override(const std::string &path, const std::string &key) override { return env_.find(path, key); }
+
   // Test-side knobs:
+  // The environment overrides, as variable name to value.
+  void set_env(settings::env_overlay::variables_type variables) { env_ = settings::env_overlay(std::move(variables)); }
   void set_proxy_url(std::string url) { proxy_url_ = std::move(url); }
   void set_no_proxy(std::string list) { no_proxy_ = std::move(list); }
   void set_allow_plaintext(bool value) { allow_plaintext_ = value; }
 
  private:
   nsclient::logging::logger_instance logger_;
+  settings::env_overlay env_;
   std::string proxy_url_;
   std::string no_proxy_;
   std::string tls_version_;

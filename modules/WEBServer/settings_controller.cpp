@@ -177,7 +177,14 @@ void settings_controller::get_desc(Mongoose::Request &request, boost::smatch &wh
     json::object rs;
     rs["path"] = s.node().path();
     rs["key"] = s.node().key();
-    if (values.size() > 0) {
+    if (!s.info().overridden_by().empty()) {
+      // The environment variable the value comes from, when one overrides the
+      // store: such a key cannot be changed here. It need not be in the store
+      // at all, so the listing above may not have it; the inventory read it
+      // by name.
+      rs["value"] = s.node().value();
+      rs["overridden_by"] = s.info().overridden_by();
+    } else if (values.size() > 0) {
       values_type::const_iterator cit = values.find(s.node().path() + "$$$" + s.node().key());
       if (cit != values.end()) {
         rs["value"] = cit->second;

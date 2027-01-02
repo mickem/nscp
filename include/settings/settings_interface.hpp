@@ -89,6 +89,19 @@ class settings_interface {
   /// @return the string value
   virtual std::string get_string(std::string path, std::string key, std::string def) = 0;
   //////////////////////////////////////////////////////////////////////////
+  /// Get a string value as the store holds it, whatever the environment says.
+  ///
+  /// get_string() answers with an environment override when there is one
+  /// (settings/settings_env.hpp), which is what a reader wants. Anything that
+  /// writes a value it read back to a store - filling in defaults, copying one
+  /// store to another - has to read this instead, or the override, which may
+  /// well be a secret, ends up in the file.
+  ///
+  /// @param path the path to look up
+  /// @param key the key to lookup
+  /// @return the stored string value
+  virtual op_string get_stored_string(std::string path, std::string key) { return get_string(path, key); }
+  //////////////////////////////////////////////////////////////////////////
   /// Set or update a string value
   ///
   /// @param path the path to look up

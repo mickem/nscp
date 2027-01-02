@@ -823,6 +823,181 @@ TEST_F(SettingsQueryTest, validate_reports_what_nothing_reads) {
   EXPECT_FALSE(validate.findings(1).message().empty());
 }
 
+// ---------------------------------------------------------------------------
+// Environment overrides (settings/settings_env.hpp)
+// ---------------------------------------------------------------------------
+
+namespace {
+void override_with(settings::env_overlay::variables_type variables) {
+  settings_manager::set_env_overlay(std::make_shared<const settings::env_overlay>(std::move(variables)));
+}
+}  // namespace
+
+TEST_F(SettingsQueryTest, a_query_by_name_answers_with_the_environment_override) {
+  set_value("/settings/section", "key", "from-the-file");
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::SettingsRequestMessage::Request::Query *query = new_request(request)->mutable_query();
+  query->mutable_node()->set_path("/settings/section");
+  query->mutable_node()->set_key("key");
+
+  EXPECT_EQ(run(request).payload(0).query().node().value(), "from-the-environment");
+}
+
+TEST_F(SettingsQueryTest, an_overridden_key_the_store_does_not_have_is_still_answered_by_name) {
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::SettingsRequestMessage::Request::Query *query = new_request(request)->mutable_query();
+  query->mutable_node()->set_path("/settings/section");
+  query->mutable_node()->set_key("key");
+  query->set_default_value("the-default");
+
+  EXPECT_EQ(run(request).payload(0).query().node().value(), "from-the-environment");
+}
+
+TEST_F(SettingsQueryTest, the_inventory_names_the_variable_that_overrides_a_key) {
+  register_key("/settings/section", "key");
+  register_key("/settings/section", "other");
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::SettingsRequestMessage::Request::Inventory *inv = new_request(request)->mutable_inventory();
+  inv->mutable_node()->set_path("/settings/section");
+  inv->set_fetch_keys(true);
+
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  ASSERT_EQ(response.payload(0).inventory_size(), 2);
+  for (const auto &i : response.payload(0).inventory()) {
+    if (i.node().key() == "key") {
+      EXPECT_EQ(i.info().overridden_by(), "NSCP_SETTINGS_SECTION_KEY");
+      EXPECT_EQ(i.node().value(), "from-the-environment");
+    } else {
+      EXPECT_EQ(i.info().overridden_by(), "");
+    }
+  }
+}
+
+TEST_F(SettingsQueryTest, the_recursive_inventory_names_the_variable_too) {
+  register_key("/settings/section", "key");
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::SettingsRequestMessage::Request::Inventory *inv = new_request(request)->mutable_inventory();
+  inv->mutable_node()->set_path("/settings");
+  inv->set_recursive_fetch(true);
+  inv->set_fetch_keys(true);
+
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  bool found = false;
+  for (const auto &i : response.payload(0).inventory()) {
+    if (i.node().path() != "/settings/section" || i.node().key() != "key") continue;
+    found = true;
+    EXPECT_EQ(i.info().overridden_by(), "NSCP_SETTINGS_SECTION_KEY");
+    EXPECT_EQ(i.node().value(), "from-the-environment");
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST_F(SettingsQueryTest, an_overridden_secret_is_redacted_like_a_stored_one) {
+  // The variable is named, its value is not: it goes through the same
+  // masking as a value read from the file.
+  register_key("/settings/section", "password", /*sensitive=*/true);
+  override_with({{"NSCP_SETTINGS_SECTION_PASSWORD", "hunter2"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::SettingsRequestMessage::Request::Inventory *inv = new_request(request)->mutable_inventory();
+  inv->mutable_node()->set_path("/settings/section");
+  inv->set_fetch_keys(true);
+  inv->set_redact_sensitive(true);
+
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  ASSERT_EQ(response.payload(0).inventory_size(), 1);
+  EXPECT_EQ(response.payload(0).inventory(0).node().value(), "***");
+  EXPECT_EQ(response.payload(0).inventory(0).info().overridden_by(), "NSCP_SETTINGS_SECTION_PASSWORD");
+  EXPECT_EQ(response.SerializeAsString().find("hunter2"), std::string::npos);
+}
+
+TEST_F(SettingsQueryTest, an_update_of_an_overridden_key_is_refused_by_name) {
+  // It would be stored, saved and change nothing that is read.
+  set_value("/settings/section", "key", "from-the-file");
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::Node *node = new_request(request)->mutable_update()->mutable_node();
+  node->set_path("/settings/section");
+  node->set_key("key");
+  node->set_value("a-new-value");
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  EXPECT_EQ(response.payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_ERROR);
+  EXPECT_NE(response.payload(0).result().message().find("NSCP_SETTINGS_SECTION_KEY"), std::string::npos) << response.payload(0).result().message();
+  // Neither the refusal nor the store gives the variable's value away.
+  EXPECT_EQ(response.payload(0).result().message().find("from-the-environment"), std::string::npos);
+  EXPECT_EQ(settings_manager::get_settings()->get_stored_string("/settings/section", "key").value(), "from-the-file");
+}
+
+TEST_F(SettingsQueryTest, a_request_with_a_refused_update_changes_nothing) {
+  // `nscp web install` sends its keys and a save as one request. With one of
+  // them overridden it reported failure having stored and saved the others.
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::Node *first = new_request(request)->mutable_update()->mutable_node();
+  first->set_path("/settings/section");
+  first->set_key("other");
+  first->set_value("a-new-value");
+  PB::Settings::Node *second = new_request(request)->mutable_update()->mutable_node();
+  second->set_path("/settings/section");
+  second->set_key("key");
+  second->set_value("a-new-value");
+  new_request(request)->mutable_control()->set_command(PB::Settings::Command::SAVE);
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  ASSERT_EQ(response.payload_size(), 3);
+  for (const auto &payload : response.payload()) {
+    EXPECT_EQ(payload.result().code(), PB::Common::Result_StatusCodeType_STATUS_ERROR);
+    EXPECT_NE(payload.result().message().find("NSCP_SETTINGS_SECTION_KEY"), std::string::npos) << payload.result().message();
+  }
+  EXPECT_FALSE(settings_manager::get_settings()->get_stored_string("/settings/section", "other"));
+  EXPECT_FALSE(settings_manager::get_settings()->get_stored_string("/settings/section", "key"));
+}
+
+TEST_F(SettingsQueryTest, the_stored_value_of_an_overridden_key_can_still_be_removed) {
+  // How a value left in the file from before the variable was set is cleaned
+  // out; nothing that is read changes.
+  set_value("/settings/section", "key", "from-the-file");
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::Node *node = new_request(request)->mutable_update()->mutable_node();
+  node->set_path("/settings/section");
+  node->set_key("key");
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  EXPECT_EQ(response.payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
+  EXPECT_FALSE(settings_manager::get_settings()->get_stored_string("/settings/section", "key").has_value());
+  EXPECT_EQ(settings_manager::get_settings()->get_string("/settings/section", "key", ""), "from-the-environment");
+}
+
+TEST_F(SettingsQueryTest, saving_does_not_write_an_environment_override_to_the_file) {
+  set_value("/settings/section", "other", "saved");
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+  ASSERT_EQ(settings_manager::get_settings()->get_string("/settings/section", "key", ""), "from-the-environment");
+
+  PB::Settings::SettingsRequestMessage request;
+  new_request(request)->mutable_control()->set_command(PB::Settings::Command::SAVE);
+  run(request);
+
+  const std::string written = settings_test::read_file(ini_);
+  EXPECT_NE(written.find("saved"), std::string::npos) << written;
+  EXPECT_EQ(written.find("from-the-environment"), std::string::npos) << written;
+}
+
 TEST_F(SettingsQueryTest, validate_of_a_registered_configuration_is_empty) {
   settings_test::write_file(ini_, "[/section]\nkey = 1\n");
   settings_manager::get_settings()->clear_cache();

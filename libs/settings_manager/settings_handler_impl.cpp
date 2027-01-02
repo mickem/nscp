@@ -31,7 +31,8 @@ void settings::settings_handler_impl::update_defaults(bool include_samples) {
           get_logger()->debug("settings", __FILE__, __LINE__, "Adding: " + key_to_string(path, key));
           get()->set_string(path, key, default_value);
         } else {
-          settings_interface::op_string val = get()->get_string(path, key);
+          // As stored, not as overridden: this value is written back.
+          settings_interface::op_string val = get()->get_stored_string(path, key);
           if (val) {
             get_logger()->debug("settings", __FILE__, __LINE__, "Setting old (already exists): " + key_to_string(path, key));
             get()->set_string(path, key, val.value());
@@ -55,7 +56,9 @@ void settings::settings_handler_impl::remove_defaults() {
       auto default_value = desc.has_value() ? desc.value().default_value : "";
       if (get()->has_key(path, key)) {
         try {
-          if (get()->get_string(path, key) == default_value) {
+          // What the file holds decides whether the file keeps the key; an
+          // environment override that happens to equal the default does not.
+          if (get()->get_stored_string(path, key) == default_value) {
             get()->remove_key(path, key);
           }
         } catch (const std::exception &) {
@@ -107,7 +110,13 @@ settings::validation_result settings::settings_handler_impl::validate(const bool
       for (const auto &k : p.second.keys) entry.keys.push_back(k.first);
     }
   }
-  return settings::validate_inventory(inv, registry, complete_registry);
+  settings::validation_result result = settings::validate_inventory(inv, registry, complete_registry);
+  if (const std::shared_ptr<const env_overlay> overlay = get_env_overlay()) {
+    std::list<std::string> variables;
+    for (const env_overlay::variables_type::value_type &v : overlay->variables()) variables.push_back(v.first);
+    result.splice(result.end(), settings::validate_environment(variables, registry, complete_registry));
+  }
+  return result;
 }
 
 bool settings::settings_handler_impl::supports_updates() {

@@ -5,6 +5,8 @@
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/optional.hpp>
+#include <set>
+#include <settings/settings_env.hpp>
 #include <settings/settings_validation.hpp>
 #include <vector>
 
@@ -206,6 +208,60 @@ validation_result validate_inventory(const inventory &inv, const registry_snapsh
         ret.push_back(make(vf::kind::unused_key, unused_level, section, key, "", message + "."));
       }
     }
+  }
+  return ret;
+}
+
+validation_result validate_environment(const std::list<std::string> &variables, const registry_snapshot &registry, const bool complete_registry) {
+  typedef validation_finding vf;
+  std::set<std::string> claimed;
+  std::list<std::string> open_prefixes;
+  for (const auto &p : registry.paths) {
+    for (const std::string &key : p.second.keys) {
+      const std::string name = env_overlay::variable_name(p.first, key);
+      if (!name.empty()) claimed.insert(name);
+    }
+    if (p.second.any_key) {
+      const std::string prefix = env_overlay::variable_prefix(p.first);
+      if (!prefix.empty()) open_prefixes.push_back(prefix);
+    }
+  }
+  validation_result ret;
+  for (const std::string &variable : variables) {
+    if (claimed.find(variable) != claimed.end()) continue;
+    if (std::any_of(open_prefixes.begin(), open_prefixes.end(), [&](const std::string &prefix) { return variable.compare(0, prefix.size(), prefix) == 0; }))
+      continue;
+    // A misspelled key under a section a module reads. Only the key is
+    // compared, below a section that matches exactly: what separates a
+    // section from a key is lost in a variable's name, and a variable for a
+    // module that is not loaded must not be told it meant a sibling's.
+    boost::optional<std::string> near;
+    for (const auto &p : registry.paths) {
+      const std::string prefix = env_overlay::variable_prefix(p.first);
+      if (prefix.empty() || variable.compare(0, prefix.size(), prefix) != 0) continue;
+      std::list<std::string> candidates;
+      for (const std::string &key : p.second.keys) candidates.push_back(env_overlay::mangle(key));
+      if (const auto key = closest(variable.substr(prefix.size()), candidates)) {
+        near = prefix + key.value();
+        break;
+      }
+    }
+    vf f;
+    f.source = "environment";
+    f.key = variable;
+    if (near) {
+      f.type = vf::kind::unknown_key;
+      f.level = vf::severity::warning;
+      f.suggestion = near.value();
+      f.message = "Environment variable " + variable + " overrides no setting. Did you mean " + near.value() + "?";
+    } else {
+      f.type = vf::kind::unused_key;
+      f.level = complete_registry ? vf::severity::warning : vf::severity::info;
+      f.message = "Environment variable " + variable + " overrides no setting of any " + (complete_registry ? "installed" : "loaded") + " module";
+      if (!complete_registry) f.message += " (it may be for a module that is not enabled)";
+      f.message += ".";
+    }
+    ret.push_back(f);
   }
   return ret;
 }

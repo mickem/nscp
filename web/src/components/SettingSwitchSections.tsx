@@ -2,6 +2,7 @@ import { Divider, List, ListItem, ListItemText, ListSubheader, Stack, Switch, To
 import { useState } from "react";
 import { SettingsDescription, useUpdateSettingsMutation } from "../api/api.ts";
 import { isBoolTrue } from "../common/settings.ts";
+import { overrideNote } from "../modules/kit/envOverrides.ts";
 
 /**
  * Boolean settings shown as switches, grouped by the settings section they
@@ -124,7 +125,8 @@ export default function SettingSwitchSections({ sections, label }: SettingSwitch
                     edge="end"
                     size="small"
                     checked={isOn(entry)}
-                    disabled={pending[`${entry.path}/${entry.key}`] === true}
+                    // Set by a variable of the agent: shown, not switched.
+                    disabled={pending[`${entry.path}/${entry.key}`] === true || !!entry.overridden_by}
                     // The key by default, which is what the switch is called
                     // everywhere else: the configuration and the
                     // documentation.
@@ -133,7 +135,10 @@ export default function SettingSwitchSections({ sections, label }: SettingSwitch
                   />
                 }
               >
-                <ListItemText primary={entry.key} />
+                <ListItemText
+                  primary={entry.key}
+                  secondary={entry.overridden_by ? overrideNote(entry.overridden_by) : undefined}
+                />
               </ListItem>
             </Tooltip>
           ))}
