@@ -25,6 +25,33 @@ TEST(Response, SetCodeUpdatesCode) {
   EXPECT_EQ(r.getCode(), HTTP_NOT_FOUND);
 }
 
+TEST(Response, EveryStatusHasItsReason) {
+  // The phrases the server already sent stay as they were.
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_OK), REASON_OK);
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_NOT_MODIFIED), REASON_NOT_MODIFIED);
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_BAD_REQUEST), REASON_BAD_REQUEST);
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_FORBIDDEN), REASON_FORBIDDEN);
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_NOT_FOUND), REASON_NOT_FOUND);
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_PAYLOAD_TOO_LARGE), REASON_PAYLOAD_TOO_LARGE);
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_SERVER_ERROR), REASON_SERVER_ERROR);
+  EXPECT_STREQ(Mongoose::reason_for(HTTP_SERVICE_UNAVAILABLE), REASON_SERVICE_UNAVAILABLE);
+  // The ones controllers used to spell out by hand.
+  EXPECT_STREQ(Mongoose::reason_for(409), "Conflict");
+  EXPECT_STREQ(Mongoose::reason_for(410), "Gone");
+  EXPECT_STREQ(Mongoose::reason_for(429), "Too Many Requests");
+  EXPECT_STREQ(Mongoose::reason_for(502), "Bad Gateway");
+  // A code that is not listed gets the phrase of its class.
+  EXPECT_STREQ(Mongoose::reason_for(418), REASON_BAD_REQUEST);
+  EXPECT_STREQ(Mongoose::reason_for(599), REASON_SERVER_ERROR);
+}
+
+TEST(Response, SetCodeAloneSetsTheReasonToo) {
+  StreamResponse r;
+  r.setCode(409);
+  EXPECT_EQ(r.getCode(), 409);
+  EXPECT_EQ(r.get_reason(), "Conflict");
+}
+
 TEST(Response, SetCodeOkResetsToOk) {
   StreamResponse r;
   r.setCode(HTTP_SERVER_ERROR, REASON_SERVER_ERROR);
