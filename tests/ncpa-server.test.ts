@@ -346,6 +346,7 @@ describe("NCPA server", () => {
             CheckDisk: "enabled",
           },
           [FACTS]: { os: "true" },
+          "/settings/disk/facts": { "storage.volumes": "true" },
           // The processes' CPU use is the collector's on Windows.
           ...(onWindows ? { "/settings/system/windows": { "process cpu": true } } : {}),
         },
@@ -635,6 +636,37 @@ describe("NCPA server", () => {
       expect(unwrap((await get(`/api/plugins?token=${TOKEN}`).expect(200)).body)).toEqual(
         expect.arrayContaining(["check_cpu"]),
       );
+    });
+
+    it("shows the mount options and the name limits of the disks the facts list", async () => {
+      type Disk = {
+        fstype: string;
+        opts?: string;
+        max_file_length?: number;
+        max_path_length?: number;
+      };
+      // A container may have no such file system, and then nothing to look at.
+      const stored = async () =>
+        Object.values(
+          (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical as Record<
+            string,
+            Disk
+          >,
+        ).filter((d) => ["ext4", "xfs", "btrfs", "NTFS"].includes(d.fstype));
+      // The facts round that reads them can still be running.
+      const deadline = Date.now() + 30_000;
+      let disks = await stored();
+      while (Date.now() < deadline && disks.some((d) => d.opts === undefined)) {
+        await new Promise((r) => setTimeout(r, 500));
+        disks = await stored();
+      }
+      if (onWindows) expect(disks.length).toBeGreaterThan(0);
+      for (const d of disks) {
+        expect(d.opts).toMatch(/^r[ow](,|$)/);
+        expect(d.max_file_length).toBe(255);
+        if (onWindows) expect(d.max_path_length).toBeUndefined();
+        else expect(d.max_path_length).toBe(4096);
+      }
     });
 
     (onWindows ? it : it.skip)(
@@ -995,6 +1027,7 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
+      expect(iniValue(nscp.settingsFile, "/settings/disk/facts", "storage.volumes")).toBe("true");
       if (onWindows) {
         expect(iniValue(nscp.settingsFile, "/settings/system/windows", "process cpu")).toBe("true");
       }

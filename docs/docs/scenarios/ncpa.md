@@ -33,7 +33,7 @@ NSClient++ serves that API from what it already has. Each NCPA node is answered 
 |--------------------------|-----------------------------------------------|
 | `cpu`                    | `check_cpu`                                   |
 | `memory/virtual`, `memory/swap` | `check_memory`, `check_pagefile`, `check_swap_io` |
-| `disk/logical/<mount>`   | `check_drivesize`                             |
+| `disk/logical/<mount>`   | `check_drivesize`, and for `opts` and the name limits `CheckDisk`'s `storage.volumes` facts |
 | `disk/physical/<device>` | `check_disk_io` (Linux and macOS)             |
 | `interface/<name>`       | `check_network`                               |
 | `services`               | `check_service`                               |
@@ -93,6 +93,9 @@ token = pbkdf2-sha256$100000$ed8f976c...$3a8ee9db...
 ; /settings/system/windows/facts on Windows
 [/settings/system/unix/facts]
 os = true
+
+[/settings/disk/facts]
+storage.volumes = true
 ```
 
 The token is stored as a hash, so it cannot be read back out of the configuration. The agent checks the clear text `check_ncpa.py` sends against it.

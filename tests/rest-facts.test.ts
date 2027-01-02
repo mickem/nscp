@@ -249,6 +249,12 @@ describeWithModules("CheckSystem", "CheckDisk")("REST facts", () => {
       // would change the document every round.
       expect(Object.keys(volume).filter((k) => /free|used/.test(k))).toEqual([]);
       if (volume.size_bytes !== undefined) expect(volume.size_bytes).toBeGreaterThan(0);
+      // Only a remote volume, or a drive without media, goes without.
+      if (volume.type === "fixed" && volume.size_bytes !== undefined) {
+        expect(volume.options).toMatch(/^r[ow](,|$)/);
+        expect(volume.max_file_length).toBeGreaterThan(0);
+        if (!onWindows) expect(volume.max_path_length).toBeGreaterThan(0);
+      }
     }
     if (onWindows) {
       // The system drive is on every Windows host, named the way
