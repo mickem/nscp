@@ -96,13 +96,27 @@ for f in "@NSCP_LOGDIR@/launchd.out.log" "@NSCP_LOGDIR@/launchd.err.log"; do
 done
 
 # ---------------------------------------------------------------------------
+# Configuration
+#
+# The payload carries nsclient.ini.default, never nsclient.ini, so installing
+# a package cannot replace a configuration somebody has edited (an installer
+# package overwrites every file it carries, and has nothing like a .deb's
+# conffiles). A first install gets the default copied into place; an upgrade
+# finds nsclient.ini there and leaves it alone.
+# ---------------------------------------------------------------------------
+if [ ! -e "@NSCP_PKGSYSCONFDIR@/nsclient.ini" ] && [ -f "@NSCP_PKGSYSCONFDIR@/nsclient.ini.default" ]; then
+    cp "@NSCP_PKGSYSCONFDIR@/nsclient.ini.default" "@NSCP_PKGSYSCONFDIR@/nsclient.ini"
+fi
+
+# ---------------------------------------------------------------------------
 # Credentials
 #
 # nsclient.ini carries the web admin password, the NRPE/NSCA passwords and the
 # submit-client tokens in plaintext - that is what the file is for, so the
-# filesystem is the boundary around it (CVE-2025-34078). The payload ships it
-# 0640 root:wheel; the group has to be handed to the service account here or
-# the daemon cannot read its own configuration. Re-applied on upgrade, because
+# filesystem is the boundary around it (CVE-2025-34078). It starts as a copy
+# of a payload file that is 0640 root:wheel; the group has to be handed to the
+# service account here or the daemon cannot read its own configuration.
+# Re-applied on upgrade, because
 # a host installed before this existed still has the old mode.
 # ---------------------------------------------------------------------------
 chown "root:${SVC_GROUP}" "@NSCP_PKGSYSCONFDIR@"

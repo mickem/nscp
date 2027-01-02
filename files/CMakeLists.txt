@@ -32,6 +32,19 @@ if(NOT WIN32)
     # are accepted by the agent's own listeners, which run checks and external
     # scripts. 0640 here, and the post-install scripts give the group to the
     # service account so the daemon can still read its own configuration.
+    #
+    # On macOS it is installed as nsclient.ini.default. A .deb keeps an edited
+    # configuration because the file is a conffile, and an .rpm because it is
+    # %config; an installer package has no such notion and replaces every
+    # file in its payload, so an upgrade used to put the packaged defaults
+    # over the operator's settings. With the payload holding only the
+    # .default, nothing can overwrite nsclient.ini: the post-install script
+    # copies the default into place when there is none.
+    if(APPLE)
+        set(NSCP_INSTALLED_CONF_NAME nsclient.ini.default)
+    else()
+        set(NSCP_INSTALLED_CONF_NAME nsclient.ini)
+    endif()
     install(
         FILES
             ${PROJECT_BINARY_DIR}/unix-nsclient.conf
@@ -41,7 +54,7 @@ if(NOT WIN32)
             OWNER_READ
             OWNER_WRITE
             GROUP_READ
-        RENAME nsclient.ini
+        RENAME ${NSCP_INSTALLED_CONF_NAME}
     )
     # The directory itself: 0750, so a local account cannot even enumerate what
     # configuration fragments exist. Ownership is set in the post-install

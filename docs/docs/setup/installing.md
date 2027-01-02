@@ -385,9 +385,18 @@ sudo tar -xzf NSCP-<version>-macos-arm64.tar.gz -C /
 ```
 
 What it does *not* do is any of the work the installer scripts do: no
-`_nsclient` account is created, nothing is chowned, and the launchd job is laid
-down but never loaded. You would be doing that by hand. Use the `.pkg` unless
-you have a specific reason not to.
+`_nsclient` account is created, nothing is chowned, no `nsclient.ini` is created
+and the launchd job is laid down but never loaded. You would be doing that by
+hand. Use the `.pkg` unless you have a specific reason not to.
+
+The tarball carries the packaged configuration as
+`/usr/local/etc/nsclient/nsclient.ini.default`, never as `nsclient.ini`, so
+unpacking a newer one over an existing install leaves your configuration alone.
+On a first install, copy it into place:
+
+```bash
+sudo cp /usr/local/etc/nsclient/nsclient.ini.default /usr/local/etc/nsclient/nsclient.ini
+```
 
 ### What the installer does {#what-the-installer-does-macos}
 
@@ -398,10 +407,13 @@ you have a specific reason not to.
    account, not as root.
 3. Lays down the program files under `/usr/local` and the launchd job
    description in `/Library/LaunchDaemons`.
-4. Hands the writable directories (state, logs) to `_nsclient`, and locks
+4. Creates `nsclient.ini` from the packaged `nsclient.ini.default` if there is
+   none. An `nsclient.ini` that is already there is kept as it is, so
+   installing a newer package does not touch your configuration.
+5. Hands the writable directories (state, logs) to `_nsclient`, and locks
    `nsclient.ini` down to `root:_nsclient` mode `0640` - it holds the web admin
    password and the NRPE/NSCA credentials in plaintext.
-5. Loads and starts the launchd job, which also makes it start at boot.
+6. Loads and starts the launchd job, which also makes it start at boot.
 
 As on Linux, the web UI is a separate download; the installer prints a reminder.
 
@@ -441,7 +453,8 @@ reserves `/usr` for the OS. The layout underneath mirrors the Linux packages:
 | Private libraries    | `/usr/local/lib/nsclient`                               |
 | Scripts / web        | `/usr/local/lib/nsclient/{scripts,web}`                 |
 | Shipped DH parameters | `/usr/local/lib/nsclient/security`                     |
-| Configuration        | `/usr/local/etc/nsclient`                               |
+| Configuration        | `/usr/local/etc/nsclient/nsclient.ini`                  |
+| Packaged defaults    | `/usr/local/etc/nsclient/nsclient.ini.default`          |
 | Certificates         | `/usr/local/etc/nsclient/security`                      |
 | State / cache        | `/usr/local/var/lib/nsclient`                           |
 | Logs                 | `/usr/local/var/log/nsclient`                           |
