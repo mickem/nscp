@@ -1837,9 +1837,10 @@ describe("CheckNet commands", () => {
         );
       }
 
-      // No tolerance: a count has to lie between the two netstat samples, so
-      // when the table did not change between them it has to be exact. One
-      // connection the reader cannot see is then enough to fail. A round in
+      // No tolerance downwards: a count has to lie between the two netstat
+      // samples, so when the table did not change between them it cannot be
+      // below netstat. One connection the reader cannot see is then enough to
+      // fail. A round in
       // which sockets came and went is tried again after a pause.
       const keys: Exclude<keyof Counts, "states">[] = ["tcp4", "tcp6", "udp4", "udp6", "listen", "established"];
       let report = "";
@@ -1852,7 +1853,13 @@ describe("CheckNet commands", () => {
         expect(before.established).toBeGreaterThanOrEqual(2 * held);
         expect(before.listen).toBeGreaterThanOrEqual(2);
         expect(seen.established).toBeGreaterThanOrEqual(2 * held);
-        const off = keys.filter((k) => seen[k] < Math.min(before[k], after[k]) || seen[k] > Math.max(before[k], after[k]));
+        // The request that runs the check is itself a loopback connection:
+        // two sockets the check sees while it runs, which are in the netstat
+        // samples only if the connection outlives the request. So those two
+        // buckets may be up to two above netstat. Never below: a connection
+        // the reader cannot see still fails.
+        const own = (k: string) => (k === "tcp4" || k === "established" ? 2 : 0);
+        const off = keys.filter((k) => seen[k] < Math.min(before[k], after[k]) || seen[k] > Math.max(before[k], after[k]) + own(k));
         if (off.length === 0) return;
         report =
           off.map((k) => `${k}: check_connections=${seen[k]} netstat=${before[k]}..${after[k]}`).join("; ") +
