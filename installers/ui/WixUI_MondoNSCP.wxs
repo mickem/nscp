@@ -107,6 +107,12 @@ CONF_CAN_CHANGE and CONF_HAS_ERRORS) goes before all of them.
       <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="InvalidConfigDlg2" Order="5">CONF_CAN_CHANGE = "0"</Publish>
       <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="ConfigureDlg" Order="6">CONF_CAN_CHANGE = "1"</Publish>
       <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="InvalidConfigDlg3" Order="7">CONF_HAS_ERRORS = "1"</Publish>
+      <!-- A configuration named on the command line that could not be loaded
+           (see InvalidConfigDlg1): last, so it wins over the pages above,
+           which let the install go on. Picking another source here would not
+           help - the command line's CONFIGURATION_TYPE wins over this page's
+           choice. -->
+      <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="InvalidConfigDlg1" Order="8">CONF_NAMED_FAILED = "1"</Publish>
 
       <Publish Dialog="ConfigureDlg" Control="Back" Event="NewDialog" Value="CustomizeDlg" Order="1">WixUI_InstallMode = "Change" OR WixUI_InstallMode = "InstallCustom"</Publish>
       <Publish Dialog="ConfigureDlg" Control="Back" Event="NewDialog" Value="SetupTypeDlg" Order="2">WixUI_InstallMode = "InstallTypical" OR WixUI_InstallMode = "InstallComplete"</Publish>

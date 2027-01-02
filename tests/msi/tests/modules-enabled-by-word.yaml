@@ -1,0 +1,33 @@
+# CONF_*=enabled means the same as CONF_*=1, for every one of them.
+#
+# The readers of these properties did not agree. The module writer took `1` or
+# `enabled`, which is why CONF_WEB=enabled has always worked (see web-only),
+# but the block writing the six check modules and the test deciding whether
+# NRPE gets its transport-security preset compared with `1` alone. So
+# CONF_CHECKS=enabled wrote all six check modules as *disabled*, and
+# CONF_NRPE=enabled enabled the listener without the preset below.
+#
+# MONITORING_TOOL=NONE so that nothing here comes from the generic profile:
+# every line of the expected configuration is the command line's doing.
+command_line: ["msiexec.exe", "/i", "$MSI-FILE", "/qn", "/l*", "log.txt", "ADDLOCAL=ALL", "MONITORING_TOOL=NONE", "CONF_CHECKS=enabled", "CONF_NRPE=enabled", "ALLOWED_HOSTS=1.2.3.4" ]
+replace_password: true
+boot.ini: |
+  [settings]
+  1 = ini://${shared-path}/nsclient.ini
+
+nsclient.ini: |
+  [/modules]
+  checkdisk = enabled
+  checkeventlog = enabled
+  checkexternalscripts = enabled
+  checkhelpers = enabled
+  checknscp = enabled
+  checksystem = enabled
+  nrpeserver = enabled
+
+  [/settings/NRPE/server]
+  insecure = false
+  verify mode = peer-cert
+
+  [/settings/default]
+  allowed hosts = 1.2.3.4

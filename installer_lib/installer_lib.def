@@ -1,5 +1,6 @@
 EXPORTS
 	ImportConfig
+	ImportConfigUnattended
 	ScheduleWriteConfig
 	ExecWriteConfig
 	TranslateSid

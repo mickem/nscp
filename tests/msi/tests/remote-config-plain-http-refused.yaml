@@ -1,0 +1,15 @@
+# A plain http:// configuration named on the command line fails the install.
+#
+# The agent refuses to fetch its configuration over http unless boot.ini says
+# `[tls] allow plaintext = true`, which a fresh host cannot say. It logs the
+# refusal as a warning and boots an empty store, so the installer saw a clean
+# load: exit 0, nothing loaded and - the http store not being one the
+# installer can write to - ALLOWED_HOSTS and CONF_NRPE below dropped as well.
+#
+# Nothing is fetched, so the address does not matter; port 1 keeps it off the
+# network should the refusal ever stop working.
+command_line: ["msiexec.exe", "/i", "$MSI-FILE", "/qn", "/l*", "log.txt", "ADDLOCAL=ALL", "CONFIGURATION_TYPE=http://127.0.0.1:1/nsclient.ini", "ALLOWED_HOSTS=1.2.3.4", "CONF_NRPE=1" ]
+expect_failure:
+  log:
+    - "The configuration given on the command line (http://127.0.0.1:1/nsclient.ini) could not be loaded"
+    - "a plain http:// source is refused"
