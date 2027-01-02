@@ -1,0 +1,13 @@
+linux:
+  - source: '`/proc/vmstat` (`oom_kill`)'
+    provides: since_boot, recent, undated
+    privilege: none
+    note: Read when the module loads, on every metrics round and when the check runs; the time of a kill is when the count was seen to go up.
+    requires:
+      - Linux 4.13 or later
+    without: 'UNKNOWN "No OOM kill count: ..."'
+  - source: '`/dev/kmsg` (the kernel log)'
+    provides: victims, and the exact time of the kills for recent and undated
+    privilege: conditional
+    note: Only read when the count is not 0. Needs root or `CAP_SYSLOG` where `kernel.dmesg_restrict` is 1; anyone may read it where it is 0.
+    without: victims is empty, and kills from before the agent started are counted in undated

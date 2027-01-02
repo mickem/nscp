@@ -82,6 +82,19 @@ OK: 1 swap device(s) in 0 pages/s, out 0 pages/s
 Sustained non-zero `swap_out` (pages/second) means the box is under real memory
 pressure. `swap_in_bytes`/`swap_out_bytes` give the same figures in bytes/second.
 
+### Processes Killed for Lack of Memory
+
+When memory does run out the kernel kills a process, and nothing else may tell
+you. `check_oom` warns when that has happened within the last hour:
+
+```
+check_oom
+OK: no process killed by the OOM killer in the last 1h
+```
+
+Use `window` to match your check interval. Naming the killed processes needs
+access to the kernel log; counting them does not.
+
 ---
 
 ## Pressure: Is the Work Suffering?
@@ -191,6 +204,7 @@ alias_cpu         = check_cpu_utilization "warn=total > 90" "crit=total > 95"
 alias_mem         = check_memory "warn=used > 80%" "crit=used > 90%"
 alias_swap        = check_swap_io "warn=swap_out > 100" "crit=swap_out > 1000"
 alias_pressure    = check_pressure "warn=resource = 'memory' and some_avg60 > 10" "crit=resource = 'memory' and full_avg60 > 10"
+alias_oom         = check_oom
 alias_disk        = check_drivesize drive=/ "warn=free < 20%" "crit=free < 10%"
 alias_services    = check_service
 ```

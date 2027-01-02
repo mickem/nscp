@@ -466,6 +466,7 @@ its entry is removed.
 |-------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `check_temperature`, `check_sensors`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                      |
 | `check_pending_reboot`, `check_hardware`                    | Always UNKNOWN: there is no macOS reader for them yet.                                                                                                                |
+| `check_oom`                                                 | Always UNKNOWN: macOS keeps no count of processes killed for lack of memory.                                                                                          |
 | `check_kernel_stats`                                        | Only the `threads` row. `type=ctxt` and `type=processes` are UNKNOWN: Darwin keeps no unprivileged count of context switches or forks.                                |
 
 **Values that are missing from a check that otherwise works.** A value with no

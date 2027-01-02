@@ -265,6 +265,7 @@ const CHECKS: Record<string, Entry> = {
   check_pagefile: ["memory"],
   check_swap_io: ["memory"],
   check_pressure: ["system", "cpu", "memory"],
+  check_oom: ["memory", "process"],
   check_kernel_memory: ["memory", "system"],
   check_kernel_stats: ["system"],
   check_uptime: { tags: ["system"], icon: TimerIcon },

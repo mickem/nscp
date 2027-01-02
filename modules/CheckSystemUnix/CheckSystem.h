@@ -13,6 +13,7 @@
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
 
+#include "check_oom.h"
 #include "diagnostics_thread.hpp"
 #include "filter_config_object.hpp"
 #include "realtime_thread.hpp"
@@ -52,6 +53,10 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   // ([/settings/system/unix/metrics]). Rebuilt and swapped whole by every
   // load, a reload included, while the metrics thread may be reading it.
   nscapi::metrics_level::policy_holder metrics_levels_;
+  // When the kernel's count of OOM kills was seen to grow, for check_oom. Kept
+  // across a reload, which would otherwise forget the recent ones; does its own
+  // locking.
+  oom_check::kill_watch oom_watch_;
 
  public:
   CheckSystem() : simple_plugin() {}
@@ -82,6 +87,7 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   void check_kernel_stats(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_swap_io(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_pressure(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+  void check_oom(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_uptime(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_pagefile(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_os_version(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
