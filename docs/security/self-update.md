@@ -5,8 +5,10 @@ severity: "Informational"
 modules: [core, packaging]
 action: none
 ---
-This release adds `nscp update`, which downloads a release and installs it as
-root or SYSTEM (see [Updating the agent](../setup/updating.md)). A command
+This release adds `nscp update`, which downloads a release and, on Windows
+and macOS, installs it as SYSTEM or root (see
+[Updating the agent](../setup/updating.md)). On Linux it downloads and
+verifies the package and does not install it. A command
 that installs software from the network is a way onto the host for anyone who
 can influence what it downloads, so this is what it will and will not accept.
 
@@ -36,6 +38,8 @@ can influence what it downloads, so this is what it will and will not accept.
   job that runs the update. A package that is to be installed is downloaded into a
   directory only root can enter, or on Windows only SYSTEM and
   Administrators.
+- **It can be left out.** An agent built with `-DNSCP_SELF_UPDATE=OFF` does
+  not have the command.
 - **It is opt-in.** The service never updates itself. Nothing runs
   `nscp update` unless an administrator does, or schedules it; neither the
   installer nor the packages create a scheduled job.

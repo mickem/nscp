@@ -6,6 +6,11 @@ set(TARGET nscp_update)
 # comparison and choosing the package for this host (include/update/update.hpp).
 # The manifest signature is Ed25519, verified through libs/onboarding, so this
 # exists only when OpenSSL does.
+if(NOT NSCP_SELF_UPDATE)
+    message(STATUS "   - NSCP_SELF_UPDATE is OFF (self-update library disabled)")
+    return()
+endif()
+
 if(NOT OPENSSL_FOUND)
     message(STATUS "   - OpenSSL not found (self-update library disabled)")
     return()

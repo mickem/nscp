@@ -361,9 +361,7 @@ TEST(UpdateInstall, KindByExtension) {
 
 TEST(UpdateInstall, CommandsAreArgumentVectorsThatRunUnattended) {
   typedef std::vector<std::string> argv;
-  self_update::installer_tools none;
-  self_update::installer_tools all;
-  all.apt_get = all.dnf = all.yum = true;
+  const self_update::installer_tools none;
 
   EXPECT_EQ(self_update::install_command(self_update::package_kind::msi, "C:\\t\\a.msi", "C:\\t\\a.log", none),
             argv({"msiexec", "/i", "C:\\t\\a.msi", "/qn", "/norestart", "/l*v", "C:\\t\\a.log"}));
@@ -375,37 +373,14 @@ TEST(UpdateInstall, CommandsAreArgumentVectorsThatRunUnattended) {
   EXPECT_EQ(self_update::install_command(self_update::package_kind::msi, "C:\\t\\a.msi", "C:\\t\\a.log", elsewhere),
             argv({"msiexec", "/i", "C:\\t\\a.msi", "/qn", "/norestart", "/l*v", "C:\\t\\a.log", "INSTALLLOCATION=C:\\Monitoring\\NSC"}));
 
-  const argv apt = self_update::install_command(self_update::package_kind::deb, "/t/a.deb", "", all);
-  EXPECT_EQ(apt.front(), "apt-get");
-  EXPECT_EQ(apt.back(), "/t/a.deb");
-  EXPECT_NE(std::find(apt.begin(), apt.end(), "-y"), apt.end());
-  EXPECT_NE(std::find(apt.begin(), apt.end(), "Dpkg::Options::=--force-confold"), apt.end());
-  EXPECT_EQ(self_update::install_command(self_update::package_kind::deb, "/t/a.deb", "", none),
-            argv({"dpkg", "--force-confold", "--force-confdef", "-i", "/t/a.deb"}));
-
-  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", all), argv({"dnf", "install", "-y", "/t/a.rpm"}));
-  self_update::installer_tools yum_only;
-  yum_only.yum = true;
-  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", yum_only), argv({"yum", "install", "-y", "/t/a.rpm"}));
-  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", none), argv({"rpm", "-U", "/t/a.rpm"}));
-
-  // Going back to an older package takes another form everywhere but dpkg.
-  self_update::installer_tools back = all;
-  back.downgrade = true;
-  const argv apt_back = self_update::install_command(self_update::package_kind::deb, "/t/a.deb", "", back);
-  EXPECT_NE(std::find(apt_back.begin(), apt_back.end(), "--allow-downgrades"), apt_back.end());
-  EXPECT_EQ(apt_back.back(), "/t/a.deb");
-  EXPECT_EQ(std::find(apt.begin(), apt.end(), "--allow-downgrades"), apt.end());
-  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", back), argv({"dnf", "downgrade", "-y", "/t/a.rpm"}));
-  yum_only.downgrade = true;
-  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", yum_only), argv({"yum", "downgrade", "-y", "/t/a.rpm"}));
-  self_update::installer_tools none_back;
-  none_back.downgrade = true;
-  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", none_back), argv({"rpm", "-U", "--oldpackage", "/t/a.rpm"}));
-
   EXPECT_EQ(self_update::install_command(self_update::package_kind::pkg, "/t/a.pkg", "", none),
             argv({"/usr/sbin/installer", "-pkg", "/t/a.pkg", "-target", "/"}));
-  EXPECT_TRUE(self_update::install_command(self_update::package_kind::unknown, "/t/a.zip", "", all).empty());
+
+  // Linux packages are fetched and verified; installing them is the package
+  // manager's, so there is no command for them.
+  EXPECT_TRUE(self_update::install_command(self_update::package_kind::deb, "/t/a.deb", "", none).empty());
+  EXPECT_TRUE(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", none).empty());
+  EXPECT_TRUE(self_update::install_command(self_update::package_kind::unknown, "/t/a.zip", "", none).empty());
 }
 
 // --- redirects ---------------------------------------------------------------

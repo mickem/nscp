@@ -5,6 +5,10 @@ it, and installs the package built for the host it runs on. It is a command,
 not something the service does in the background - run it by hand, or have the
 operating system's scheduler run it periodically.
 
+It installs on Windows and macOS. On Linux it finds, downloads and verifies
+the package, and leaves installing it to the package manager - see
+[Linux](#linux).
+
 <!-- @formatter:off -->
 !!! warning "Experimental"
     Self-update is new. Its options and output may still change, and it is off
@@ -17,9 +21,10 @@ one, see [Upgrading](upgrading.md).
 ## Quick start
 
 ```
-nscp update --check     # is there a newer release? needs no privileges
-sudo nscp update        # Linux, macOS: download, verify, install
-nscp update             # Windows: from an elevated prompt
+nscp update --check           # is there a newer release? needs no privileges
+nscp update --download-only   # download and verify the package, install nothing
+nscp update                   # Windows: from an elevated prompt
+sudo nscp update              # macOS: download, verify, install
 ```
 
 `nscp update` exits 0 when the host is already up to date or the update was
@@ -44,16 +49,15 @@ reports afterwards (see [What it does](#what-it-does)).
 4. **Downloads and verifies the package** against the manifest: the size must
    match and so must the SHA-256, computed while the bytes arrive.
 5. **Installs it** with the platform's own installer, which also restarts the
-   service:
+   service. On Linux it stops before this step: `--download-only` leaves the
+   verified package for the package manager.
 
     | Platform | Installer |
     |----------|-----------|
     | Windows | `msiexec /i <package> /qn /norestart` |
-    | Debian, Ubuntu | `apt-get install -y <package>` (`dpkg -i` where there is no `apt-get`) |
-    | Rocky, RHEL and relatives | `dnf install -y <package>` (`yum`, then `rpm -U`) |
     | macOS | `installer -pkg <package> -target /` |
 
-6. **Checks the result.** On Linux and macOS it asks the installed binary for
+6. **Checks the result.** On macOS it asks the installed binary for
    its version and fails if that is not the new one. On Windows the installer
    is started and left to finish on its own - it has to replace the very
    `nscp.exe` that started it - so the command reports where the installer log
@@ -87,7 +91,7 @@ or a redirect to another host are all refused rather than installed.
 An older release is never installed on its own, whatever the server offers: a
 server that answers with an old release only makes the agent say it is up to
 date. Going back is something you ask for, with `--to <version>
---allow-downgrade`. That works on Linux and macOS. The Windows installer does
+--allow-downgrade`. That works on macOS. The Windows installer does
 not install an older version over a newer one, so on Windows `nscp update`
 refuses to: uninstall the agent and install the older version, which
 `--download-only` fetches and verifies for you.
@@ -105,11 +109,14 @@ options live on the command line of the scheduled job.
   rather than install a neighbouring one. `--asset` overrides the choice for a
   derivative you know to be compatible, e.g.
   `--asset ubuntu-24.04-amd64.deb`.
-- **An agent not installed from a package.** On Linux, a build from source or
-  an unpacked archive has no `nscp` package to upgrade, and is refused. On
-  Windows the command must be run from the `nscp.exe` the installer put in
-  place: an unpacked copy is refused, whether or not an installed agent is
-  also on the host.
+- **Linux.** `nscp update` without `--check` or `--download-only` is refused
+  there: installing a package is the package manager's.
+- **An agent the installer did not put in place.** On Windows the command
+  must be run from the `nscp.exe` the installer put in place: an unpacked
+  copy is refused, whether or not an installed agent is also on the host.
+- **A build without the command.** A distribution that updates the agent from
+  its own repository can build it without `nscp update`
+  (`-DNSCP_SELF_UPDATE=OFF`); such an agent does not have the command.
 - **A release without a signed manifest.** That is every release older than
   this feature; install those by hand.
 - **Installs managed by something else.** If winget, Chocolatey, Scoop, a
@@ -122,14 +129,22 @@ options live on the command line of the scheduled job.
 
 ### Linux
 
-The packages install no scheduled job. On Linux a package repository together
-with the distribution's own unattended upgrades is the usual way to keep
-software current, and `nscp update` is mostly useful there by hand, or with
-`--download-only` to fetch and verify a package that something else installs.
+On Linux `nscp update` does not install. A package repository together with
+the distribution's own unattended upgrades is the way to keep software current
+there, and a package installed behind the package manager's back is one it can
+no longer account for.
 
-To run it on a schedule anyway, have cron or a systemd timer run
-`/usr/sbin/nscp update` as root. It exits 1 when an update did not go
-through, which is the thing to alert on.
+What the command does on Linux is find and fetch: `--check` reports whether a
+newer release exists, and `--download-only` downloads the package for the
+distribution release and verifies it against the signed manifest, which a
+download in a browser does not do. Install the file it names with the package
+manager:
+
+```
+nscp update --download-only --dir /tmp/nscp
+sudo apt-get install /tmp/nscp/NSCP-<version>-<distribution>-<arch>.deb   # Debian, Ubuntu
+sudo dnf install /tmp/nscp/NSCP-<version>-<distribution>-<arch>.rpm       # Rocky, RHEL
+```
 
 ### Windows (Task Scheduler)
 

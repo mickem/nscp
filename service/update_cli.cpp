@@ -30,10 +30,10 @@
 #else
 #include <sys/stat.h>
 #include <unistd.h>
-
-#include <process/exec_command.hpp>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+
+#include <process/exec_command.hpp>
 #endif
 #endif
 
@@ -45,10 +45,9 @@ const int max_redirects = 5;
 // The release listing and the manifest are small; a package is bounded by the
 // size its manifest entry states instead.
 const std::size_t max_document_bytes = 8u * 1024u * 1024u;
-#ifndef WIN32
-// A package manager resolving dependencies over a slow mirror takes a while,
-// and ending it part way through a transaction leaves a half-configured
-// package, so this is generous: it only stops an installer that hangs.
+#ifdef __APPLE__
+// Ending an installer part way through leaves a half-installed package, so
+// this is generous: it only stops one that hangs.
 const int install_timeout_ms = 2 * 60 * 60 * 1000;
 #endif
 
@@ -309,59 +308,29 @@ bool can_install(std::string &why) {
     why = "Installing an update needs an elevated prompt (Run as administrator), or the SYSTEM account.";
     return false;
   }
-#else
+#elif defined(__APPLE__)
   if (::geteuid() != 0) {
     why = "Installing an update needs root: run it with sudo.";
     return false;
   }
+#else
+  // Linux: a package is installed by the package manager, from a repository
+  // or by hand, with its own idea of where packages come from and which one
+  // is installed. This command finds, fetches and verifies; it does not
+  // install there.
+  why = "nscp update does not install packages on this platform: install the package with the system's package manager.";
+  return false;
 #endif
   return true;
 }
 
-#ifndef WIN32
-// Where a system tool lives, looked up in the system directories rather than
-// through $PATH: this runs as root, and what it runs must not depend on the
-// environment of whoever - or whatever - started it. Empty when it is absent.
-std::string find_tool(const std::string &tool) {
-  for (const char *dir : {"/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/"}) {
-    const std::string candidate = dir + tool;
-    if (::access(candidate.c_str(), X_OK) == 0) return candidate;
-  }
-  return "";
-}
-
+#ifdef __APPLE__
+// This program, to ask its version once the installer is done.
 std::string self_path() {
-#if defined(__APPLE__)
   char buffer[4096];
   uint32_t size = sizeof(buffer);
   if (_NSGetExecutablePath(buffer, &size) == 0) return buffer;
   return "";
-#else
-  // Read before the package is replaced: afterwards the link names the
-  // deleted file, while this path names whatever the package put there.
-  boost::system::error_code ec;
-  const fs::path self = fs::read_symlink("/proc/self/exe", ec);
-  return ec ? std::string() : self.string();
-#endif
-}
-
-// Whether the package manager knows an installed `nscp` package. A build from
-// source or an unpacked archive has nothing for a package to replace:
-// installing one would put a second agent next to it.
-bool installed_from_package(const self_update::package_kind kind) {
-  if (kind == self_update::package_kind::deb) {
-    const std::string tool = find_tool("dpkg-query");
-    if (tool.empty()) return false;
-    const system_exec::exec_result r = system_exec::run({tool, "-W", "-f=${Status}", "nscp"});
-    return r.started && r.exit_code == 0 && r.output.find("install ok installed") != std::string::npos;
-  }
-  if (kind == self_update::package_kind::rpm) {
-    const std::string tool = find_tool("rpm");
-    if (tool.empty()) return false;
-    const system_exec::exec_result r = system_exec::run({tool, "-q", "nscp"});
-    return r.started && r.exit_code == 0;
-  }
-  return true;
 }
 #endif
 
@@ -653,12 +622,6 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       err << error << std::endl;
       return 1;
     }
-#else
-    if (installing && !installed_from_package(kind)) {
-      err << "This host has no installed 'nscp' package for " << asset_name
-          << " to upgrade: the agent was built from source or unpacked from an archive. Not installing a second copy next to it." << std::endl;
-      return 1;
-    }
 #endif
     const std::string asset_url = release.url_of(asset_name);
     if (asset_url.empty()) {
@@ -713,29 +676,13 @@ int update_cli::run(const options &opts, const std::string &running_version, std
     out << "Started the installer for " << latest_version << ". It stops the service, replaces the files and starts it again." << std::endl;
     out << "Check the result with `nscp --version` in a minute; the installer log is " << log.string() << std::endl;
     return 0;
-#else
-    self_update::installer_tools tools;
-    tools.apt_get = !find_tool("apt-get").empty();
-    tools.dnf = !find_tool("dnf").empty();
-    tools.yum = !find_tool("yum").empty();
-    tools.downgrade = order < 0;
+#elif defined(__APPLE__)
     const std::string self = self_path();
-    std::vector<std::string> command = self_update::install_command(kind, file.string(), "", tools);
-    // install_command names the tool; run it from where the system keeps it.
-    if (command.front().find('/') == std::string::npos) {
-      const std::string tool = find_tool(command.front());
-      if (tool.empty()) {
-        cleanup();
-        err << "Cannot install " << asset_name << ": there is no " << command.front() << " on this host." << std::endl;
-        return 1;
-      }
-      command.front() = tool;
-    }
-    ::setenv("DEBIAN_FRONTEND", "noninteractive", 1);
+    const std::vector<std::string> command = self_update::install_command(kind, file.string(), "", self_update::installer_tools());
     out << "Installing with " << command.front() << std::endl;
-    const system_exec::exec_result result =  // No output limit: reaching one ends the child, and what is ended here is
-                                             // a package manager in the middle of replacing the agent.
-        system_exec::run(command, install_timeout_ms, 0, true);
+    // No output limit: reaching one ends the child, and what is ended here
+    // is an installer in the middle of replacing the agent.
+    const system_exec::exec_result result = system_exec::run(command, install_timeout_ms, 0, true);
     cleanup();
     if (!result.started || result.exit_code != 0) {
       err << "The installer failed";
@@ -748,8 +695,8 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       err << ":" << std::endl << result.output << result.error_output << std::endl;
       return 1;
     }
-    // The installer exiting 0 says the package manager is content, not that
-    // the agent on disk is the new one. Ask the binary.
+    // The installer exiting 0 does not say that the agent on disk is the
+    // new one. Ask the binary.
     if (!self.empty()) {
       const system_exec::exec_result installed = system_exec::run({self, "--version"});
       self_update::version now;
@@ -762,6 +709,10 @@ int update_cli::run(const options &opts, const std::string &running_version, std
     }
     out << "Updated NSClient++ " << running.to_string() << " -> " << latest_version << std::endl;
     return 0;
+#else
+    // Not reached: can_install() refuses an install on this platform.
+    cleanup();
+    return 1;
 #endif
   } catch (const std::exception &e) {
     cleanup();

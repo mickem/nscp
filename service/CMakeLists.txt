@@ -206,46 +206,53 @@ if(OPENSSL_FOUND)
             COMPILE_DEFINITIONS
                 USE_SSL
     )
-    # `nscp update` (update_cli): the transport, download and installer half
-    # of self-update; what it decides on is libs/update. HTTPS for the same
-    # reason as fleet_sync. The legacy (Windows XP) build has its own
-    # package, and the static runtime is the only thing that tells it apart.
-    set(service_SRCS
-        ${service_SRCS}
-        update_cli.cpp
-        update_cli.hpp
-    )
-    if(USE_STATIC_RUNTIME)
-        set(UPDATE_CLI_DEFINITIONS "USE_SSL;NSCP_UPDATE_LEGACY_WINDOWS")
-    else()
-        set(UPDATE_CLI_DEFINITIONS "USE_SSL")
-    endif()
-    set_source_files_properties(
-        update_cli.cpp
-        PROPERTIES
-            COMPILE_DEFINITIONS
-                "${UPDATE_CLI_DEFINITIONS}"
-    )
-    if(NOT WIN32)
-        # Runs the package manager (system_exec::run).
-        set(service_SRCS
-            ${service_SRCS}
-            ${NSCP_INCLUDEDIR}/process/exec_command.cpp
-        )
-    endif()
     set(EXTRA_LIBS
         ${EXTRA_LIBS}
         onboarding
-        nscp_update
     )
-    if(WIN32)
-        # update_cli: MsiLocateComponent (is this the installed agent?) and
-        # WinHTTP (has Windows fetched the release server's root certificate?).
+    if(NSCP_SELF_UPDATE)
+        # cli_parser.cpp has the `update` context only with this defined.
+        add_definitions(-DHAVE_SELF_UPDATE)
+        # `nscp update` (update_cli): the transport, download and installer half
+        # of self-update; what it decides on is libs/update. HTTPS for the same
+        # reason as fleet_sync. The legacy (Windows XP) build has its own
+        # package, and the static runtime is the only thing that tells it apart.
+        set(service_SRCS
+            ${service_SRCS}
+            update_cli.cpp
+            update_cli.hpp
+        )
+        if(USE_STATIC_RUNTIME)
+            set(UPDATE_CLI_DEFINITIONS "USE_SSL;NSCP_UPDATE_LEGACY_WINDOWS")
+        else()
+            set(UPDATE_CLI_DEFINITIONS "USE_SSL")
+        endif()
+        set_source_files_properties(
+            update_cli.cpp
+            PROPERTIES
+                COMPILE_DEFINITIONS
+                    "${UPDATE_CLI_DEFINITIONS}"
+        )
+        if(APPLE)
+            # Runs the macOS installer (system_exec::run).
+            set(service_SRCS
+                ${service_SRCS}
+                ${NSCP_INCLUDEDIR}/process/exec_command.cpp
+            )
+        endif()
         set(EXTRA_LIBS
             ${EXTRA_LIBS}
-            msi
-            winhttp
+            nscp_update
         )
+        if(WIN32)
+            # update_cli: MsiLocateComponent (is this the installed agent?) and
+            # WinHTTP (has Windows fetched the release server's root certificate?).
+            set(EXTRA_LIBS
+                ${EXTRA_LIBS}
+                msi
+                winhttp
+            )
+        endif()
     endif()
     # The sync itself, stepped by hand against a scripted fleet server (see
     # fleet_seams). It needs what the service links for it: the http client's

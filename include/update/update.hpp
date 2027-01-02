@@ -151,13 +151,8 @@ enum class package_kind { unknown, msi, deb, rpm, pkg };
 // By file extension.
 package_kind kind_of(const std::string &file_name);
 
-// The package manager tools found on this host, for install_command.
+// What install_command needs to know about the host.
 struct installer_tools {
-  bool apt_get = false;
-  bool dnf = false;
-  bool yum = false;
-  // The package being installed is older than the one installed.
-  bool downgrade = false;
   // Windows: the folder the agent is installed in. The MSI installs into
   // its default folder unless told, and an agent installed elsewhere would
   // be moved there, leaving its configuration behind.
@@ -166,14 +161,12 @@ struct installer_tools {
 
 // The argument vector that installs `file` unattended. Never a shell string:
 // the caller executes it directly. `log_file` is where msiexec writes its
-// verbose log and is ignored for the other kinds. Empty for an unknown kind.
+// verbose log and is ignored for the other kinds. Empty for an unknown kind,
+// and for a .deb or .rpm: on Linux the package is fetched and verified, and
+// installing it is the package manager's.
 //
-//   msi  msiexec /i <file> /qn /norestart /l*v <log>
-//   deb  apt-get install -y ... <file>   (dpkg -i without apt-get)
-//   rpm  dnf install -y <file>           (yum, then rpm -U, without dnf)
+//   msi  msiexec /i <file> /qn /norestart /l*v <log> INSTALLLOCATION=<folder>
 //   pkg  /usr/sbin/installer -pkg <file> -target /
-// `tools.downgrade` selects the form that goes back to an older package,
-// which the upgrade form of every package manager refuses or skips.
 std::vector<std::string> install_command(package_kind kind, const std::string &file, const std::string &log_file, const installer_tools &tools);
 
 // --- urls --------------------------------------------------------------------

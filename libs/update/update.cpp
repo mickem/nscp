@@ -380,25 +380,9 @@ std::vector<std::string> install_command(const package_kind kind, const std::str
       return command;
     }
     case package_kind::deb:
-      // apt-get rather than dpkg so a dependency the new version gained is
-      // pulled in. --force-confold: an unattended upgrade keeps the
-      // configuration files the operator changed instead of stopping to ask.
-      if (tools.apt_get) {
-        std::vector<std::string> command = {"apt-get", "install", "-y", "--no-install-recommends"};
-        // Without it apt-get refuses an older package once -y is given.
-        if (tools.downgrade) command.push_back("--allow-downgrades");
-        for (const char *arg : {"-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--force-confdef"}) command.push_back(arg);
-        command.push_back(file);
-        return command;
-      }
-      // dpkg installs an older version as asked, with a warning.
-      return {"dpkg", "--force-confold", "--force-confdef", "-i", file};
     case package_kind::rpm:
-      // `install` of an older package is "nothing to do" to dnf and yum.
-      if (tools.dnf) return {"dnf", tools.downgrade ? "downgrade" : "install", "-y", file};
-      if (tools.yum) return {"yum", tools.downgrade ? "downgrade" : "install", "-y", file};
-      if (tools.downgrade) return {"rpm", "-U", "--oldpackage", file};
-      return {"rpm", "-U", file};
+      // Fetched and verified, not installed: that is the package manager's.
+      break;
     case package_kind::pkg:
       return {"/usr/sbin/installer", "-pkg", file, "-target", "/"};
     case package_kind::unknown:

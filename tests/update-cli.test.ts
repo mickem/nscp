@@ -202,6 +202,16 @@ describe("nscp update (self-update CLI)", () => {
     expect(httpVersions).toEqual(["1.1"]);
   });
 
+  it("does not install on Linux, and says so before asking the server anything", async () => {
+    if (process.platform !== "linux") return;
+    publish({ version: newer });
+    const result = await update([]);
+    expect(output(result)).toContain("nscp update does not install packages on this platform");
+    expect(output(result)).toContain("--download-only");
+    expect(result.exitCode).toBe(1);
+    expect(requests).toEqual([]);
+  });
+
   it("reports up to date when the latest release is the running version", async () => {
     publish({ version: running });
     const result = await update(["--download-only", "--dir", downloadDir()]);

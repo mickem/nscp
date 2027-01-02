@@ -21,7 +21,8 @@
 #include <net/socket/socket_helpers.hpp>
 #include <onboarding/bundle_crypto.hpp>
 #include <onboarding/onboarding.hpp>
-
+#endif
+#ifdef HAVE_SELF_UPDATE
 #include "update_cli.hpp"
 #endif
 #include <boost/algorithm/string/predicate.hpp>
@@ -214,7 +215,11 @@ cli_parser::handler_map cli_parser::get_handlers() {
   handlers["enroll"] = [this](const int argc, char **argv) { return this->parse_enroll(argc, argv); };
   handlers["discovery"] = [this](const int argc, char **argv) { return this->parse_discovery(argc, argv); };
   handlers["storage"] = [this](const int argc, char **argv) { return this->parse_storage(argc, argv); };
+#ifdef HAVE_SELF_UPDATE
+  // Absent, not refused, in a build without it (-DNSCP_SELF_UPDATE=OFF): a
+  // distribution that leaves the command out does not list it either.
   handlers["update"] = [this](const int argc, char **argv) { return this->parse_update(argc, argv); };
+#endif
   return handlers;
 }
 
@@ -845,8 +850,7 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
 
     if (process_common_options("discovery", all)) return 1;
 
-    const int actions =
-        static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("suggest-checks") + vm.count("enable-suggested"));
+    const int actions = static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("suggest-checks") + vm.count("enable-suggested"));
     // Anything left over is a stray token: refused rather than ignored, since
     // one beside --enable-suggested is most likely a misread option.
     if (actions != 1 || !unknown_options.empty()) {
@@ -1299,8 +1303,8 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
 #endif
 }
 
+#ifdef HAVE_SELF_UPDATE
 int cli_parser::parse_update(int argc, char *argv[]) {
-#ifdef HAVE_ONBOARDING
   try {
     update_cli::options options;
 
@@ -1358,11 +1362,8 @@ int cli_parser::parse_update(int argc, char *argv[]) {
     std::cerr << "Update failed: " << utf8::utf8_from_native(e.what()) << std::endl;
     return 1;
   }
-#else
-  std::cerr << "This build has no self-update support (built without OpenSSL)." << std::endl;
-  return 1;
-#endif
 }
+#endif
 
 std::string cli_parser::get_description(const std::string &key) {
   if (key == "settings") {
@@ -1382,7 +1383,7 @@ std::string cli_parser::get_description(const std::string &key) {
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
   } else if (key == "update") {
-    return "Update NSClient++ itself: find the latest release, verify its signed manifest and package, and install it.";
+    return "Update NSClient++ itself: find the latest release, verify its signed manifest and package, and install it (on Linux: download it).";
   } else if (key == "storage") {
     return "List, export, import, delete, rename and prune what modules keep in the core's store (sessions, bookmarks, script state).";
   } else if (key == "nrpe") {
