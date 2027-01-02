@@ -155,6 +155,49 @@ jobs:
         fi
         echo "Building for $host on macOS $(sw_vers -productVersion), Homebrew at $(brew --prefix)"
 
+    # --- Intel only: keep what Homebrew had to compile ------------------------
+    # Homebrew publishes no pre-built packages ("bottles") for Intel Macs any
+    # more, so on the x86_64 leg `brew install` compiles Boost, protobuf,
+    # OpenSSL and everything under them from source. That is hours, not the
+    # half minute the arm64 leg spends pouring bottles, and it would be paid
+    # on every run.
+    #
+    # So the result is kept: after the install, everything it added under
+    # Homebrew's prefix (the built kegs and the links to them) is archived and
+    # cached, and the next run unpacks that before calling `brew install`,
+    # which then finds the formulas installed and only builds the ones whose
+    # version has moved since. The cache key is the list of kegs in the
+    # archive, so a run that built nothing new saves nothing.
+    - name: Restore the dependencies Homebrew built from source (Intel)
+      if: ${{ matrix.arch == 'x86_64' }}
+      id: brew-restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/brew-built.tar
+        # Never saved under this name: the restore always goes through the
+        # prefix below and takes the newest archive there is.
+        key: brew-built-${{ matrix.arch }}-${{ inputs.runner-intel || 'macos-15-intel' }}-none
+        restore-keys: |
+          brew-built-${{ matrix.arch }}-${{ inputs.runner-intel || 'macos-15-intel' }}-
+
+    - name: Unpack them (Intel)
+      if: ${{ matrix.arch == 'x86_64' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The marker comes first: whatever appears under the prefix after it,
+        # unpacked here or built below, is what the next archive holds.
+        touch "$RUNNER_TEMP/brew-marker"
+        sleep 1
+        archive="$RUNNER_TEMP/brew-built.tar"
+        if [ -f "$archive" ]; then
+          echo "Unpacking ${{ steps.brew-restore.outputs.cache-matched-key }} ($(du -h "$archive" | cut -f1))"
+          tar -xf "$archive" -C "$(brew --prefix)"
+          rm -f "$archive"
+        else
+          echo "::notice::No cached Homebrew build for Intel: the dependencies are compiled from source on this run, which takes a long time"
+        fi
+
     - name: Install dependencies
       shell: bash
       run: |
@@ -181,6 +224,14 @@ jobs:
         #                   this job would break on an unrelated day. The module
         #                   disables itself when they are absent.
         #   mariadb-connector-c  CheckMySQL likewise disables itself.
+        #   ccache (Intel)  Homebrew has no bottle of it for Intel, and building
+        #                   it from source first builds Rust and a CPython to
+        #                   build it with - hours, for a tool whose point is to
+        #                   save minutes. The Intel leg compiles without a
+        #                   compiler cache; the steps below cope with its
+        #                   absence.
+        compiler_cache=ccache
+        if [ "${{ matrix.arch }}" = "x86_64" ]; then compiler_cache=""; fi
         retry brew update --quiet
         retry brew install --quiet \
           boost \
@@ -191,7 +242,7 @@ jobs:
           tinyxml2 \
           cryptopp \
           pkgconf \
-          ccache \
+          $compiler_cache \
           coreutils
         # The documentation extractor runs inside PythonScript, so the docs
         # build is the one place the module has to exist. boost-python3 pulls
@@ -200,6 +251,69 @@ jobs:
         if [ "${{ inputs.extract-docs }}" = "true" ]; then
           retry brew install --quiet boost-python3
         fi
+
+    - name: Archive what Homebrew built (Intel)
+      if: ${{ matrix.arch == 'x86_64' }}
+      id: brew-archive
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$(brew --prefix)"
+        # A library restored from the archive was linked against the versions
+        # of its dependencies that were current when it was built. Where one
+        # of those has moved on since (a newer runner image, a formula bump),
+        # the restored keg points at a file that is gone. Homebrew knows how
+        # to tell, so ask it and rebuild what is broken before anything is
+        # compiled against it.
+        if [ -n "${{ steps.brew-restore.outputs.cache-matched-key }}" ]; then
+          broken=()
+          for keg in Cellar/*; do
+            [ -n "$(find "$keg" -newercm "$RUNNER_TEMP/brew-marker" -print -quit)" ] || continue
+            f="$(basename "$keg")"
+            if ! brew linkage --test "$f" > /dev/null 2>&1; then
+              echo "::warning::$f from the cache no longer links against what is installed; rebuilding it"
+              brew linkage --test "$f" || true
+              broken+=("$f")
+            fi
+          done
+          if [ "${#broken[@]}" -gt 0 ]; then
+            brew reinstall --quiet "${broken[@]}"
+          fi
+        fi
+        # Superseded versions would otherwise ride along in every later archive.
+        brew cleanup --quiet > /dev/null 2>&1 || true
+
+        # Everything created under the prefix since the marker: the kegs, and
+        # the links that make them visible (opt/, lib/, include/, bin/, and
+        # Homebrew's own record of what is linked). By change time, since an
+        # install can keep a file's older modification time. Homebrew's own
+        # checkout is not part of it; `brew update` owns that.
+        find . \( -path ./Homebrew -o -path ./var/homebrew/locks -o -path ./var/homebrew/tmp \) -prune -o \
+          \( -type f -o -type l \) -newercm "$RUNNER_TEMP/brew-marker" -print > "$RUNNER_TEMP/brew-files.txt"
+        kegs="$(sed -n 's|^\./Cellar/\([^/]*/[^/]*\)/.*|\1|p' "$RUNNER_TEMP/brew-files.txt" | sort -u)"
+        if [ -z "$kegs" ]; then
+          echo "Nothing to archive: Homebrew installed no kegs on this run"
+          exit 0
+        fi
+        echo "--- kegs in the archive ---"
+        echo "$kegs"
+        key="brew-built-${{ matrix.arch }}-${{ inputs.runner-intel || 'macos-15-intel' }}-$(echo "$kegs" | shasum -a 256 | cut -c1-16)"
+        if [ "$key" = "${{ steps.brew-restore.outputs.cache-matched-key }}" ]; then
+          echo "Unchanged since $key: nothing to save"
+          exit 0
+        fi
+        tar -cf "$RUNNER_TEMP/brew-built.tar" -T "$RUNNER_TEMP/brew-files.txt"
+        echo "Archived $(wc -l < "$RUNNER_TEMP/brew-files.txt" | tr -d ' ') files, $(du -h "$RUNNER_TEMP/brew-built.tar" | cut -f1)"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+
+    # Saved here rather than at the end of the job, so a build or test failure
+    # further down does not throw hours of compiling away.
+    - name: Save the archive (Intel)
+      if: ${{ matrix.arch == 'x86_64' && steps.brew-archive.outputs.key != '' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/brew-built.tar
+        key: ${{ steps.brew-archive.outputs.key }}
 
     - name: Configure the build environment
       id: env
@@ -249,11 +363,14 @@ jobs:
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
           echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
           echo "CCACHE_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        elif [ "${{ matrix.arch }}" = "x86_64" ]; then
+          echo "Building without a compiler cache (not installed on Intel, see the dependency step)"
         else
           echo "::warning::ccache not available - building without a compiler cache"
         fi
 
     - name: Restore ccache
+      if: ${{ matrix.arch != 'x86_64' }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache
