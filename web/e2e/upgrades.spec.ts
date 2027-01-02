@@ -4,7 +4,7 @@ import { loginViaSessionStorage, mockApi } from "./mock-api";
 import { sampleFeed } from "../src/upgrades/testFeed";
 
 // The feed is the one request the web UI makes outside the agent. Serve it
-// here, and count the requests: none may leave before the reader asks.
+// here, and check what it carries.
 // UPGRADE_FEED_FILE swaps in a real feed (docs/hooks/notes.py --json) to look
 // at the page with the project's own notes.
 const feed = process.env.UPGRADE_FEED_FILE
@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
   await loginViaSessionStorage(page);
 });
 
-test("asks before fetching the notes, then sums up what an upgrade changes", async ({ page }) => {
+test("fetches the notes and sums up what an upgrade changes", async ({ page }) => {
   let requests = 0;
   await page.route("https://nsclient.org/upgrades.json", async (route) => {
     requests++;
@@ -26,10 +26,6 @@ test("asks before fetching the notes, then sums up what an upgrade changes", asy
 
   await page.goto("/");
   const card = page.locator(".MuiCard-root", { hasText: "Upgrade notes" });
-  await expect(card.getByRole("button", { name: "Check for upgrade notes" })).toBeVisible();
-  expect(requests).toBe(0);
-
-  await card.getByRole("button", { name: "Check for upgrade notes" }).click();
   await expect(card.getByText(/is available; this agent runs/)).toBeVisible();
   expect(requests).toBe(1);
 

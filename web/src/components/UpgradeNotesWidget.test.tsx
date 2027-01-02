@@ -26,20 +26,23 @@ describe("UpgradeNotesWidget", () => {
     resetUpgradeNotesConsent();
   });
 
-  it("asks before anything is fetched from outside the agent", async () => {
+  it("fetches nothing from outside the agent once the reader has turned it off", async () => {
+    window.localStorage.setItem("nscp.upgradeNotes.off", "1");
     const fetchMock = mockAgent("0.30.1 2026-12-01");
     renderWithProviders(<UpgradeNotesWidget />);
 
     expect(await screen.findByRole("button", { name: "Check for upgrade notes" })).toBeInTheDocument();
     expect(screen.getByText(/This agent runs 0\.30\.1\./)).toBeInTheDocument();
     expect(feedRequests(fetchMock)).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole("button", { name: "Check for upgrade notes" }));
+    expect(await screen.findByText(/0\.31\.0 is available/)).toBeInTheDocument();
+    expect(window.localStorage.getItem("nscp.upgradeNotes.off")).toBeNull();
   });
 
-  it("counts the notes that concern the modules the agent runs", async () => {
+  it("fetches the notes unasked and counts those that concern the modules the agent runs", async () => {
     const fetchMock = mockAgent("0.30.1 2026-12-01");
     renderWithProviders(<UpgradeNotesWidget />);
-
-    await userEvent.click(await screen.findByRole("button", { name: "Check for upgrade notes" }));
 
     expect(await screen.findByText(/0\.31\.0 is available; this agent runs 0\.30\.1\./)).toBeInTheDocument();
     expect(screen.getByText(/3 upgrade notes concern the modules/)).toBeInTheDocument();
@@ -55,8 +58,7 @@ describe("UpgradeNotesWidget", () => {
     expect(new Headers(init?.headers).has("authorization")).toBe(false);
   });
 
-  it("remembers the answer in this browser", async () => {
-    window.localStorage.setItem("nscp.upgradeNotes.allowed", "1");
+  it("says so when the agent is on the newest release", async () => {
     mockAgent("0.31.0 2027-01-01");
     renderWithProviders(<UpgradeNotesWidget />);
 
@@ -65,7 +67,6 @@ describe("UpgradeNotesWidget", () => {
   });
 
   it("says so when the notes cannot be reached, and offers another try", async () => {
-    window.localStorage.setItem("nscp.upgradeNotes.allowed", "1");
     let up = false;
     mockAgent("0.30.1", () => (up ? jsonResponse(sampleFeed) : new Response("gone", { status: 503 })));
     renderWithProviders(<UpgradeNotesWidget />);

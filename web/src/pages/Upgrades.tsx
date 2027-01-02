@@ -79,9 +79,9 @@ export default function Upgrades() {
           narrowed to the modules it has enabled.
         </Typography>
         <Alert severity="info" sx={{ mb: 2 }}>
-          The notes are published on nsclient.org and downloaded by your browser; the agent itself makes no connection.
-          The request tells nsclient.org the address you reach this agent on, as every request from one site to another
-          does. Nothing is downloaded until you ask, and the answer is remembered in this browser.
+          Downloading the notes is turned off in this browser. They are published on nsclient.org and downloaded by your
+          browser; the agent itself makes no connection. The request tells nsclient.org the address you reach this agent
+          on, as every request from one site to another does.
         </Alert>
         <Button variant="contained" onClick={notes.allow}>
           Check for upgrade notes

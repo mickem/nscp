@@ -1204,7 +1204,7 @@ export const nsclientApi = createApi({
     // the documentation site. It is made with a bare fetch on purpose - the
     // base query would hand the agent's session token to another host - and
     // without credentials or a referrer. See upgrades/useUpgradeNotes.ts for
-    // when it is allowed to run at all.
+    // how a reader turns it off.
     getUpgradeFeed: builder.query<UpgradeFeed, void>({
       queryFn: async () => {
         try {

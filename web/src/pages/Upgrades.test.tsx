@@ -20,7 +20,8 @@ describe("Upgrades", () => {
     resetUpgradeNotesConsent();
   });
 
-  it("explains where the notes come from before fetching them", async () => {
+  it("fetches nothing once turned off, and says where the notes would come from", async () => {
+    window.localStorage.setItem("nscp.upgradeNotes.off", "1");
     const fetchMock = mockAgent("0.30.1");
     renderWithProviders(<Upgrades />);
 
@@ -29,7 +30,6 @@ describe("Upgrades", () => {
   });
 
   it("lists the notes from the installed version to the newest release, for the agent's modules", async () => {
-    window.localStorage.setItem("nscp.upgradeNotes.allowed", "1");
     mockAgent("0.30.1 2026-12-01");
     renderWithProviders(<Upgrades />);
 
@@ -46,7 +46,6 @@ describe("Upgrades", () => {
   });
 
   it("renders a note's Markdown when it is opened, with links that leave in a new tab", async () => {
-    window.localStorage.setItem("nscp.upgradeNotes.allowed", "1");
     mockAgent("0.30.1");
     renderWithProviders(<Upgrades />);
 
@@ -58,7 +57,6 @@ describe("Upgrades", () => {
   });
 
   it("narrows to what needs action, and widens to a different range", async () => {
-    window.localStorage.setItem("nscp.upgradeNotes.allowed", "1");
     mockAgent("0.30.1");
     renderWithProviders(<Upgrades />);
 
@@ -72,13 +70,12 @@ describe("Upgrades", () => {
     expect(screen.getByText(/NRPE hardening/)).toBeInTheDocument();
   });
 
-  it("stops fetching when the reader takes the answer back", async () => {
-    window.localStorage.setItem("nscp.upgradeNotes.allowed", "1");
+  it("stops fetching when the reader turns it off, and remembers that", async () => {
     mockAgent("0.30.1");
     renderWithProviders(<Upgrades />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Stop downloading it in this browser" }));
     expect(await screen.findByRole("button", { name: "Check for upgrade notes" })).toBeInTheDocument();
-    expect(window.localStorage.getItem("nscp.upgradeNotes.allowed")).toBeNull();
+    expect(window.localStorage.getItem("nscp.upgradeNotes.off")).toBe("1");
   });
 });

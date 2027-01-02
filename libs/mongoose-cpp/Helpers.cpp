@@ -36,7 +36,7 @@ std::string Helpers::decode_b64(const std::string &str) {
 // is what X-Frame-Options says, in the header modern browsers actually read.
 // connect-src names the one host besides the agent the UI may ask for data:
 // the documentation site, for the upgrade notes (upgrades.json, fetched by
-// the browser once the reader asks for it - web/src/upgrades). It grants a
+// the browser - web/src/upgrades). It grants a
 // request, not code: script-src stays with default-src 'self'.
 const char *const kContentSecurityPolicy =
     "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; "

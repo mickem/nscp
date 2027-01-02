@@ -3,21 +3,21 @@ import { useGetModulesQuery, useGetUpgradeFeedQuery, useGetVersionQuery } from "
 import { agentVersion, latestRelease, UpgradeFeed } from "./feed.ts";
 
 /**
- * Whether this browser may download the notes without being asked.
+ * Whether this browser downloads the notes.
  *
- * The request goes from the browser to nsclient.org, and a cross-origin
- * request names the page it comes from - here the address of the agent. So
- * nothing is fetched until the reader asks for it once; that answer is kept
- * per browser, and can be taken back on the Upgrade notes page.
+ * It does unless the reader has said otherwise. The request goes from the
+ * browser to nsclient.org, and a cross-origin request names the page it
+ * comes from - here the address of the agent - so the Upgrade notes page
+ * lets a reader turn it off; that answer is kept per browser.
  */
-const STORAGE_KEY = "nscp.upgradeNotes.allowed";
+const STORAGE_KEY = "nscp.upgradeNotes.off";
 const listeners = new Set<() => void>();
 
 function readAllowed(): boolean {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "1";
+    return window.localStorage.getItem(STORAGE_KEY) !== "1";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -38,8 +38,8 @@ function getAllowed(): boolean {
 function setAllowed(value: boolean) {
   allowed = value;
   try {
-    if (value) window.localStorage.setItem(STORAGE_KEY, "1");
-    else window.localStorage.removeItem(STORAGE_KEY);
+    if (value) window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, "1");
   } catch {
     /* storage disabled: the answer lasts for this visit */
   }
@@ -52,7 +52,7 @@ export function resetUpgradeNotesConsent() {
 }
 
 export interface UpgradeNotes {
-  /** The reader has let this browser fetch the notes. */
+  /** This browser fetches the notes: the default, until the reader turns it off. */
   allowed: boolean;
   allow: () => void;
   disallow: () => void;
@@ -68,7 +68,7 @@ export interface UpgradeNotes {
   retry: () => void;
 }
 
-/** What the widget and the page share: the agent's side, and the feed once allowed. */
+/** What the widget and the page share: the agent's side, and the feed unless turned off. */
 export function useUpgradeNotes(): UpgradeNotes {
   const isAllowed = useSyncExternalStore(subscribe, getAllowed);
   const { data: version } = useGetVersionQuery();

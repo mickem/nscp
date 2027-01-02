@@ -8,8 +8,8 @@ import { compareVersions, select, summarize } from "../upgrades/feed.ts";
 /**
  * What upgrading this agent would change for it: the upgrade notes of every
  * release newer than the one it runs, narrowed to the modules it has enabled.
- * The list comes from nsclient.org and is fetched by the browser, so the card
- * asks before the first request; see useUpgradeNotes. Renders its own grid
+ * The list comes from nsclient.org and is fetched by the browser; a reader
+ * can turn that off on the Upgrade notes page, see useUpgradeNotes. Renders its own grid
  * cell, and none until the agent has said which version it runs.
  */
 export default function UpgradeNotesWidget() {
@@ -31,8 +31,8 @@ export default function UpgradeNotesWidget() {
           </Typography>
           {!notes.allowed && (
             <Typography variant="body2" color="text.secondary">
-              This agent runs {installed}. See what a newer release would change for the modules it has enabled. The
-              list is downloaded from nsclient.org by your browser, not by the agent.
+              This agent runs {installed}. Downloading the upgrade notes from nsclient.org is turned off in this
+              browser.
             </Typography>
           )}
           {notes.isLoading && <CircularProgress size={20} aria-label="Loading the upgrade notes" />}
