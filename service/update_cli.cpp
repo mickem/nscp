@@ -65,7 +65,11 @@ std::string user_agent(const std::string &running_version) { return "NSClient++/
 // certificate chains to. Asking Windows itself to connect makes it fetch that
 // root; the bundle is then exported again. Best effort: false when nothing
 // could be refreshed, and the caller reports the original failure.
-bool refresh_windows_trust(const std::string &host, const unsigned short port, const std::string &bundle) {
+//
+// `bundle` is replaced where this account may write it. Where it may not -
+// an ordinary user running --check - the fresh copy goes to `fallback`
+// instead, and `used` says which file now holds it.
+bool refresh_windows_trust(const std::string &host, const unsigned short port, const std::string &bundle, const std::string &fallback, std::string &used) {
   const std::wstring whost = utf8::cvt<std::wstring>(host);
   if (const HINTERNET session = WinHttpOpen(L"NSClient++", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)) {
     WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
@@ -84,15 +88,20 @@ bool refresh_windows_trust(const std::string &host, const unsigned short port, c
   const std::string fresh = bundle + ".update";
   std::list<std::string> errors;
   boost::system::error_code ec;
-  if (nsclient::windows_ca::export_root_store(fresh, errors) == 0) {
-    fs::remove(fresh, ec);
+  if (nsclient::windows_ca::export_root_store(fresh, errors) > 0) {
+    fs::rename(fresh, bundle, ec);
+    if (!ec) {
+      used = bundle;
+      return true;
+    }
+  }
+  fs::remove(fresh, ec);
+  errors.clear();
+  if (nsclient::windows_ca::export_root_store(fallback, errors) == 0) {
+    fs::remove(fallback, ec);
     return false;
   }
-  fs::rename(fresh, bundle, ec);
-  if (ec) {
-    fs::remove(fresh, ec);
-    return false;
-  }
+  used = fallback;
   return true;
 }
 #endif
@@ -100,8 +109,19 @@ bool refresh_windows_trust(const std::string &host, const unsigned short port, c
 struct transport {
   const update_cli::options &opts;
   std::string agent;
-  // Windows: whether the trust bundle has been refreshed once already.
+  // Windows: whether the trust bundle has been refreshed once already, and
+  // the bundle to verify against from then on, when it is not opts.ca.
   mutable bool trust_refreshed = false;
+  mutable std::string refreshed_ca;
+  // A private copy of the Windows store, for an account that may not
+  // replace the agent's own; removed with this object.
+  mutable std::string private_ca;
+
+  ~transport() {
+    if (private_ca.empty()) return;
+    boost::system::error_code ec;
+    fs::remove(private_ca, ec);
+  }
 
   // Whether a failed request is worth one more try: on Windows, a
   // certificate that did not verify against the platform bundle, once.
@@ -114,7 +134,11 @@ struct transport {
       if (parsed.protocol != "https") return false;
       unsigned short port = 443;
       if (!parsed.port.empty() && parsed.port.find_first_not_of("0123456789") == std::string::npos) port = static_cast<unsigned short>(std::stoi(parsed.port));
-      return refresh_windows_trust(parsed.host, port, opts.ca);
+      boost::system::error_code ec;
+      const fs::path fallback = fs::temp_directory_path(ec) / fs::unique_path("nscp-update-ca-%%%%-%%%%-%%%%.pem");
+      if (ec) return false;
+      private_ca = fallback.string();
+      return refresh_windows_trust(parsed.host, port, opts.ca, private_ca, refreshed_ca);
     } catch (const std::exception &) {
       return false;
     }
@@ -127,7 +151,7 @@ struct transport {
 
   http::http_client_options client_options(const http::parsed_url &url) const {
     if (url.host.empty() || (url.protocol != "https" && url.protocol != "http")) throw update_error("not an http(s) url");
-    http::http_client_options o(url.protocol, opts.tls_version, opts.verify_mode, opts.ca);
+    http::http_client_options o(url.protocol, opts.tls_version, opts.verify_mode, refreshed_ca.empty() ? opts.ca : refreshed_ca);
     o.timeout_seconds_ = opts.timeout_seconds;
     return o;
   }
@@ -360,9 +384,6 @@ fs::path self_exe() {
   return fs::path(std::wstring(buffer.data(), length));
 }
 
-// The folder this agent is installed in: where nscp.exe is.
-std::string install_folder() { return self_exe().parent_path().string(); }
-
 // Where Windows Installer has the agent's nscp.exe, by the component the
 // installer registers it under (NSCPEXE in installers/installer-NSCP/
 // Product.wxs); empty when no MSI installed one.
@@ -377,7 +398,14 @@ fs::path msi_installed_exe() {
 // Whether this nscp.exe is the one the installer put there. An unpacked copy
 // must not run the installer: it would be told to install into the copy's
 // folder, and the installed agent would be moved there without its settings.
-bool installed_from_msi(std::string &why) {
+//
+// `folder` is where Windows Installer has the agent, in its own spelling of
+// the path. That spelling, not the one this program was started with, is
+// what the installer is given: started as C:\PROGRA~1\NSCLIE~1\nscp.exe the
+// two name one folder, but the installer takes the short form for another
+// one, installs there and then removes "the old version" - the files it has
+// just written.
+bool installed_from_msi(std::string &folder, std::string &why) {
   const fs::path installed = msi_installed_exe();
   const fs::path self = self_exe();
   if (installed.empty()) {
@@ -389,6 +417,7 @@ bool installed_from_msi(std::string &why) {
     why = "This is " + self.string() + ", but the installed agent is " + installed.string() + ". Run the update from the installed agent.";
     return false;
   }
+  folder = installed.parent_path().string();
   return true;
 }
 
@@ -500,6 +529,10 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       }
     }
     const bool installing = !opts.check && !opts.download_only;
+#ifdef WIN32
+    // Where Windows Installer has the agent; set once that is established.
+    std::string install_location;
+#endif
 
     // Everything that can be refused without touching the network first: a
     // scheduled job on a host that can never update should not download the
@@ -616,7 +649,7 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       return 1;
     }
 #ifdef WIN32
-    if (installing && kind == self_update::package_kind::msi && !installed_from_msi(error)) {
+    if (installing && kind == self_update::package_kind::msi && !installed_from_msi(install_location, error)) {
       err << error << std::endl;
       return 1;
     }
@@ -673,7 +706,7 @@ int update_cli::run(const options &opts, const std::string &running_version, std
 #ifdef WIN32
     const fs::path log = directory / (asset_name + ".log");
     self_update::installer_tools tools;
-    tools.install_location = install_folder();
+    tools.install_location = install_location;
     start_detached(self_update::install_command(kind, file.string(), log.string(), tools));
     // Not "installed": the installer has only been started, and it cannot be
     // waited for (see start_detached). The version is what tells.
