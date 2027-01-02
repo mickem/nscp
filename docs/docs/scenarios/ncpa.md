@@ -444,7 +444,7 @@ Check these before relying on it, since they are where the answers differ from a
 | What | Difference |
 |---|---|
 | `windowscounters/`, `logs/`, `disk/mount`, and `disk/physical` on Windows | Not served. Use `plugins/` with `check_pdh`, `check_eventlog` or `check_disk_io`. |
-| `cpu/user`, `cpu/system`, `cpu/idle` | Percentages here; NCPA reports milliseconds of CPU time. `cpu/percent` means the same in both. |
+| `cpu/user`, `cpu/system`, `cpu/idle` | Percentages here; NCPA reports the seconds of CPU time since boot, labelled `ms`. `cpu/percent` means the same in both. |
 | Process checks | Names are matched with case. The CPU use is the last second's, and on Windows it needs `process cpu = true` under `/settings/system/windows`, which `nscp ncpa install` sets. |
 | Custom plugins in NCPA's `plugins/` directory | Register them as [external scripts](external-scripts.md); they are then served under the same `plugins/<name>`. |
 

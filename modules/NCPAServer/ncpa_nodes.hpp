@@ -44,6 +44,7 @@ struct os_facts {
   std::string family;   // "linux", "windows", "darwin"
   std::string version;  // the kernel version: "6.8.0-45-generic", "10.0.20348"
   std::string arch;     // "x86_64"
+  std::string processor;  // Windows' PROCESSOR_IDENTIFIER, which is no fact: the controller reads it
   std::string name;     // "Ubuntu 24.04.1 LTS", "Windows Server 2025"
   std::string kernel_build;                                  // `uname -v`; empty on Windows
   std::string zone_standard, zone_daylight;                  // "CET", "CEST"

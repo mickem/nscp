@@ -11,6 +11,7 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <chrono>
+#include <cstdlib>
 #include <list>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -296,7 +297,15 @@ ncpa::tree_sources ncpa_controller::tree_sources(const ncpa::form_vector &args) 
     std::string perf;
     return sources->run_query(q.command, q.arguments, message, perf);
   };
-  src.os = [sources]() { return ncpa::parse_os_facts(sources->get_facts("os")); };
+  src.os = [sources]() {
+    ncpa::os_facts os = ncpa::parse_os_facts(sources->get_facts("os"));
+#ifdef WIN32
+    // Set by Windows for every process, and what NCPA serves.
+    const char *processor = std::getenv("PROCESSOR_IDENTIFIER");
+    if (processor != nullptr) os.processor = processor;
+#endif
+    return os;
+  };
   src.volumes = [sources]() { return ncpa::parse_volume_facts(sources->get_facts("storage.volumes")); };
   src.host_name = host_name_;
   src.options = config_.tree;
