@@ -23,8 +23,11 @@ and cannot do:
   back, and a machine-wide variable set for the service is in the installing
   user's environment too.
 - **A value is never written to the settings store**, by a save, by
-  `--add-defaults`, `--update` or a migration, and never logged: the agent
-  logs the names of the variables it took, at `debug` level.
+  `--add-defaults`, `--update` or a migration, whether the key lives in the
+  main file or in an included one, and never logged: the agent logs the names
+  of the variables it took, at `debug` level. The web server does not seed its
+  `admin` user row from a password that comes from a variable, which would
+  have stored a hash of it.
 - **The variables are removed from the agent's environment at startup**, so an
   external script, and anything else the agent starts, does not inherit a
   password handed over this way. A script module running inside the agent
@@ -32,7 +35,8 @@ and cannot do:
 - **Reading is unchanged.** Over REST an overridden key is redacted on the
   same terms as one read from the file; the name of the variable is reported
   (`overridden_by`) to a caller holding `settings.get`. A caller holding
-  `settings.put` cannot change an overridden key: the write is refused.
+  `settings.put` cannot change an overridden key: the write is refused, and
+  with it every other change of the same request.
 
 **What to do:** nothing if you do not use it. If you do, protect the place the
 variables are set - the unit file or drop-in, the `EnvironmentFile`, the

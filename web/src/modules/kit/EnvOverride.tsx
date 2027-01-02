@@ -5,13 +5,7 @@
 // offer an edit that could not be saved.
 import { TextField } from "@mui/material";
 import { ReactNode } from "react";
-import { SettingsDescription, useGetSettingsDescriptionsQuery } from "../../api/api.ts";
-
-// The description of `key` under `path` when the environment overrides it.
-export function useEnvOverride(path: string, key: string): SettingsDescription | undefined {
-  const { data } = useGetSettingsDescriptionsQuery();
-  return data?.find((d) => d.path === path && d.key === key && !!d.overridden_by);
-}
+import { overrideNote } from "./envOverrides.ts";
 
 interface Props {
   label: ReactNode;
@@ -29,7 +23,7 @@ export default function EnvOverriddenField({ label, variable, value }: Props) {
       variant="standard"
       fullWidth
       disabled
-      helperText={`Set by the environment variable ${variable}, which overrides the configuration. Change the variable and restart the agent to change it.`}
+      helperText={`${overrideNote(variable)} Change the variable and restart the agent to change it.`}
     />
   );
 }

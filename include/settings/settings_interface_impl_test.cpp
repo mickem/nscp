@@ -818,6 +818,21 @@ TEST(settings_interface_impl, get_changes_includes_child_store_changes) {
   EXPECT_NE(nullptr, find_change(changes, "/child-section", "key", kind::added)) << "child changes must not be invisible";
 }
 
+TEST(settings_interface_impl, the_stored_value_of_a_key_in_an_included_file_is_not_the_environment_override) {
+  // A key that lives in an include is answered by that child. Asked through
+  // get_string() the child answers with the override, and update_defaults()
+  // then wrote the variable's value back into the included file.
+  chaining_core core;
+  core.set_env({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+  memory_backend parent(&core, "parent", "memory://parent");
+  auto child = std::static_pointer_cast<memory_backend>(parent.add_child("child", "memory://child"));
+  ASSERT_TRUE(static_cast<bool>(child));
+  child->persisted_values[pk("/settings/section", "key")] = "from-the-include";
+
+  EXPECT_EQ(parent.get_string("/settings/section", "key").value(), "from-the-environment");
+  EXPECT_EQ(parent.get_stored_string("/settings/section", "key").value(), "from-the-include");
+}
+
 TEST(settings_interface_impl, has_key_honors_a_staged_deletion) {
   // getter() and get_keys() both mask a key that has been removed but not yet
   // saved. has_key() has to agree with them, or a caller that checks before

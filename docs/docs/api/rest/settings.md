@@ -111,7 +111,8 @@ batch the other changes may still have been made.
 A key that an environment variable overrides (`overridden_by` in the
 descriptions) cannot be written: the variable would still win, so the agent
 refuses with `500` and the name of the variable rather than store a value that
-changes nothing. Deleting the stored value of such a key is allowed.
+changes nothing. A batch that holds such a key is refused whole - none of its
+changes is made. Deleting the stored value of such a key is allowed.
 
 > **Note:** writes are queued in memory. Call
 > `POST /api/v2/settings/command` with `{"command": "save"}` to persist

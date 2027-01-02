@@ -39,6 +39,7 @@ import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 import type { KeyValueTemplate } from "../modules/types.ts";
 import { getKeyValueCollectionConfig } from "../modules/registry.ts";
+import { overrideNote, useEnvOverride } from "../modules/kit/envOverrides.ts";
 
 const NO_PRESETS: KeyValueTemplate[] = [];
 
@@ -371,6 +372,8 @@ function KeyValueRow({ path, pair, onDelete }: RowProps) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [updateSettings] = useUpdateSettingsMutation();
+  // Set by a variable of the agent: shown, not edited.
+  const override = useEnvOverride(path, pair.key);
 
   useEffect(() => {
     setValue(pair.value);
@@ -402,7 +405,7 @@ function KeyValueRow({ path, pair, onDelete }: RowProps) {
           size="small"
           variant="standard"
           fullWidth
-          value={value}
+          value={override ? (override.value ?? "") : value}
           onChange={(e) => {
             setValue(e.target.value);
             setDirty(e.target.value !== pair.value);
@@ -419,7 +422,8 @@ function KeyValueRow({ path, pair, onDelete }: RowProps) {
               (e.target as HTMLInputElement).blur();
             }
           }}
-          disabled={saving}
+          disabled={saving || !!override}
+          helperText={override?.overridden_by ? overrideNote(override.overridden_by) : undefined}
           slotProps={{ input: { sx: { fontFamily: "monospace" } } }}
         />
       </TableCell>

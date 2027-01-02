@@ -266,6 +266,14 @@ class settings_interface_impl : public settings_interface {
     }
     static bool is_default(const type &value) { return value.empty(); }
   };
+  // The same read as the store holds it. A key that lives in an included
+  // file is answered by that child, and asking it through get_string() would
+  // hand back the environment override this read exists to leave out.
+  struct StoredStringHandler : StringHandler {
+    static op_type get_from_child(instance_raw_ptr child, settings_core::key_path_type &lookup) {
+      return child->get_stored_string(lookup.first, lookup.second);
+    }
+  };
 
   //////////////////////////////////////////////////////////////////////////
   /// Get a string value if it does not exist exception will be thrown
@@ -283,7 +291,7 @@ class settings_interface_impl : public settings_interface {
     }
     return getter<StringHandler>(path, key);
   }
-  op_string get_stored_string(std::string path, std::string key) override { return getter<StringHandler>(path, key); }
+  op_string get_stored_string(std::string path, std::string key) override { return getter<StoredStringHandler>(path, key); }
   //////////////////////////////////////////////////////////////////////////
   /// Get a string value if it does not exist the default value will be returned
   ///

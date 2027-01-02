@@ -20,6 +20,7 @@
 #include "fatal_handler.hpp"
 #include "logger/nsclient_logger.hpp"
 #include "reload_request.hpp"
+#include <settings/settings_env.hpp>
 #ifdef HAVE_ONBOARDING
 #include <net/socket/socket_helpers.hpp>
 #include <str/format.hpp>
@@ -79,6 +80,11 @@ int nscp_main(int argc, char *argv[]) {
   // thread, and only exceptions that actually unwind this far. See
   // fatal_handler.hpp for what is left over and why it needs a backstop.
   nsclient::install_fatal_handlers();
+  // Next, while this is the only thread: taking the NSCP_SETTINGS_* variables
+  // also removes them from the environment, and that is not safe against a
+  // getenv() on another thread - the logger's, once it is running, reads TZ
+  // for every timestamp. init_settings() picks the same overlay up later.
+  settings::capture_process_environment();
   try {
     mainClient.reset(new NSClient());
     cli_parser parser(mainClient);

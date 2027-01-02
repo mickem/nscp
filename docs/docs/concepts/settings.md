@@ -599,7 +599,17 @@ How it behaves:
   key read-only with the name of the variable, `GET
   /api/v2/settings/descriptions` reports the name as `overridden_by`, and a
   `PUT` of the key is refused. A secret is masked there exactly as one read
-  from the file.
+  from the file. A command that writes several keys at once - `nscp web
+  install`, a REST batch - is refused whole when one of them is overridden,
+  and names the variable; nothing of it is stored.
+* **A web admin password from a variable is not given a user row.** With
+  `NSCP_SETTINGS_DEFAULT_PASSWORD` (or the web server's own `password`) set,
+  the `admin` user logs in with the variable's value on every start and no
+  `[/settings/WEB/server/users/admin]` section is written, so changing the
+  variable changes the login. A section that is already in the configuration
+  still wins, as it does over the shared password in the file; remove it if
+  the variable is to decide. Sessions of such an admin do not survive a
+  restart.
 * **The agent's children do not see it.** The agent takes the
   `NSCP_SETTINGS_*` variables out of its own environment when it starts, so
   external scripts and anything else it launches do not inherit them.

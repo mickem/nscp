@@ -117,8 +117,9 @@ class env_overlay {
 // return the same overlay, so a settings core created after the first (a
 // second boot in the same process) sees the same overrides.
 //
-// The removal is why this belongs at boot, on the thread that starts the
-// agent: changing the environment is not safe against a concurrent getenv().
+// The removal is why the agent calls this first thing in main(), before it
+// has started a thread: changing the environment is not safe against a
+// getenv() on another thread.
 std::shared_ptr<const env_overlay> capture_process_environment();
 
 }  // namespace settings

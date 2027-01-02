@@ -395,11 +395,11 @@ bool init_settings(provider_interface *provider, const std::string &context) {
     // order to write it out again, and on Windows a variable set machine-wide
     // for the service is in the installing user's environment as well.
     //
-    // Before boot(), so the very first read already sees the environment, and
-    // here rather than lazily because taking the variables also removes them
-    // from the environment (settings_env.hpp says why), which wants doing
-    // once, early, on the thread that starts the agent. Names only in the
-    // log: a variable is how a secret gets here.
+    // Before boot(), so the very first read already sees the environment.
+    // The agent's main() has taken the variables by now, before it started a
+    // thread (settings_env.hpp says why that matters); this returns the same
+    // overlay, and takes them itself in a process that did not - the unit
+    // tests. Names only in the log: a variable is how a secret gets here.
     const std::shared_ptr<const settings::env_overlay> overlay = settings::capture_process_environment();
     impl->set_env_overlay(overlay);
     install(impl);

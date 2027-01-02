@@ -20,6 +20,7 @@ import SettingsDialog from "./SettingsDialog.tsx";
 import { MouseEvent, useState } from "react";
 import { findFieldWidget } from "../../modules/registry.ts";
 import { describeHostname, HOSTNAME_HELP } from "../../modules/kit/hostname.ts";
+import { overrideNote } from "../../modules/kit/envOverrides.ts";
 
 interface Props {
   path: string;
@@ -38,7 +39,10 @@ export default function SettingsItem({ path, setting, dense = false }: Props) {
 
   const description = settingsDescriptions?.find((s) => s.path === path && s.key === setting.key);
   const defaultValue = description?.default_value ?? "";
-  const storedValue = setting.value;
+  // Set by a variable of the agent: the value in effect is the variable's,
+  // and the row shows it without offering a change the agent would refuse.
+  const variable = description?.overridden_by;
+  const storedValue = variable ? (description?.value ?? "") : setting.value;
   // "modified" = there's a stored value AND it differs from the schema default.
   // An empty stored value is treated as "use the default" — not modified.
   const isModified = storedValue !== "" && storedValue !== defaultValue;
@@ -55,6 +59,7 @@ export default function SettingsItem({ path, setting, dense = false }: Props) {
     widget?.kind === "hostname"
       ? `${HOSTNAME_HELP} ${describeHostname(displayedValue)}`
       : description?.description;
+  const secondaryText = variable ? `${overrideNote(variable)}\n${helpText ?? ""}`.trim() : helpText;
   const displayValue =
     description?.type === "password" ? obfuscate(displayedValue) : displayedValue;
 
@@ -96,10 +101,10 @@ export default function SettingsItem({ path, setting, dense = false }: Props) {
     <>
       {popup}
       <ListItem key={setting.key} alignItems="flex-start" dense={dense} disableGutters>
-        <ListItemButton onClick={() => setShow(true)}>
+        <ListItemButton onClick={variable ? undefined : () => setShow(true)} disableRipple={!!variable}>
           <ListItemText
             primary={title}
-            secondary={helpText}
+            secondary={secondaryText}
             slotProps={{
               secondary: { sx: { whiteSpace: "pre-wrap" } },
             }}
@@ -109,7 +114,7 @@ export default function SettingsItem({ path, setting, dense = false }: Props) {
               <Switch
                 edge="end"
                 checked={boolChecked}
-                disabled={togglingBool}
+                disabled={togglingBool || !!variable}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   e.stopPropagation();
@@ -133,11 +138,11 @@ export default function SettingsItem({ path, setting, dense = false }: Props) {
             )}
             <Chip
               size="small"
-              label={isModified ? "modified" : "default"}
-              variant={isModified ? "filled" : "outlined"}
-              color={isModified ? "primary" : "default"}
+              label={variable ? "environment" : isModified ? "modified" : "default"}
+              variant={isModified || variable ? "filled" : "outlined"}
+              color={variable ? "warning" : isModified ? "primary" : "default"}
             />
-            {isModified && (
+            {isModified && !variable && (
               <Tooltip title="Reset to default">
                 <span>
                   <IconButton size="small" onClick={onReset} disabled={resetting}>

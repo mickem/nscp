@@ -10,6 +10,7 @@
  * REST reports an overridden key and refuses to change it.
  */
 import * as fs from "fs";
+import * as path from "path";
 import request from "supertest";
 import { NscpInstance, REST_URL, describeOnUnix, setupRestNscp } from "@fixtures/index";
 
@@ -24,8 +25,13 @@ function withConfig(content: string): NscpInstance {
 describe("settings from the environment (CLI)", () => {
   const STORED = ["[/settings/NRPE/server]", "port = 5666", ""].join("\n");
 
-  async function show(nscp: NscpInstance, path: string, key: string, env?: Record<string, string>) {
-    const r = await nscp.run(["settings", "--show", "--path", path, "--key", key], {
+  async function show(
+    nscp: NscpInstance,
+    section: string,
+    key: string,
+    env?: Record<string, string>,
+  ) {
+    const r = await nscp.run(["settings", "--show", "--path", section, "--key", key], {
       allowFailure: true,
       env,
     });
@@ -79,6 +85,32 @@ describe("settings from the environment (CLI)", () => {
     expect(written).toMatch(/^timeout = 30$/m);
     expect(written).not.toContain("15666");
     expect(written).not.toContain("from-the-environment");
+  });
+
+  // A key in an included file is answered by that file's own store, which
+  // used to hand the override back as its stored value - and adding the
+  // defaults then wrote the variable into the include.
+  it("adding the defaults does not write an override into an included file", async () => {
+    const nscp = withConfig(
+      [
+        "[/modules]",
+        "CheckExternalScripts = enabled",
+        "",
+        "[/includes]",
+        "extra = extra.ini",
+        "",
+      ].join("\n"),
+    );
+    const extra = path.join(nscp.workDir, "extra.ini");
+    fs.writeFileSync(extra, "[/settings/external scripts]\ntimeout = 30\n");
+
+    await nscp.run(["settings", "--update", "--add-defaults"], {
+      env: { NSCP_SETTINGS_EXTERNAL_SCRIPTS_TIMEOUT: "9876" },
+    });
+
+    expect(fs.readFileSync(extra, "utf8")).toMatch(/^timeout = 30$/m);
+    expect(fs.readFileSync(extra, "utf8")).not.toContain("9876");
+    expect(fs.readFileSync(nscp.settingsFile, "utf8")).not.toContain("9876");
   });
 
   it("--validate warns about a variable that is a typo away from a key", async () => {
@@ -213,5 +245,70 @@ describe("settings from the environment (REST)", () => {
 
     // Nor was the stored value touched.
     expect(fs.readFileSync(nscp.settingsFile, "utf8")).toMatch(/^allowed hosts = 192\.0\.2\.1$/m);
+  });
+});
+
+// The admin web user is seeded from the shared password into a row of its
+// own. From a variable that would be a stored copy of a value the environment
+// is meant to keep out of the file - and the row would win from then on, so
+// changing the variable would not change the login.
+describe("settings from the environment (the web admin password)", () => {
+  const PORT = 18473;
+  const VARIABLE = "NSCP_SETTINGS_DEFAULT_PASSWORD";
+
+  const login = (password: string) =>
+    request(`https://127.0.0.1:${PORT}`)
+      .get("/api/v2/login")
+      .auth("admin", password)
+      .trustLocalhost(true);
+
+  async function serve(password: string, check: () => Promise<void>): Promise<NscpInstance> {
+    return serveOn(new NscpInstance({ env: { [VARIABLE]: password } }), check, true);
+  }
+  async function serveOn(
+    nscp: NscpInstance,
+    check: () => Promise<void>,
+    configure: boolean,
+  ): Promise<NscpInstance> {
+    if (configure) {
+      await nscp.configure({
+        "/modules": { WEBServer: "enabled" },
+        "/settings/default": { "allowed hosts": "127.0.0.1" },
+        "/settings/WEB/server": { port: String(PORT) },
+      });
+    }
+    await nscp.waitForPortFree(PORT, { timeoutMs: 30_000 });
+    nscp.start();
+    await nscp.waitForPort(PORT, { timeoutMs: 30_000 });
+    try {
+      await check();
+    } finally {
+      await nscp.stop();
+    }
+    return nscp;
+  }
+
+  it("logs admin in without storing a user row, and follows the variable", async () => {
+    const first = await serve("first-password", async () => {
+      expect((await login("first-password")).status).toBe(200);
+      expect((await login("not-the-password")).status).toBe(403);
+    });
+    const written = fs.readFileSync(first.settingsFile, "utf8");
+    expect(written).not.toContain("[/settings/WEB/server/users/admin]");
+    expect(written).not.toContain("first-password");
+
+    // The same configuration, started with another value.
+    const second = new NscpInstance({
+      settingsFile: first.settingsFile,
+      env: { [VARIABLE]: "second-password" },
+    });
+    await serveOn(
+      second,
+      async () => {
+        expect((await login("second-password")).status).toBe(200);
+        expect((await login("first-password")).status).toBe(403);
+      },
+      false,
+    );
   });
 });

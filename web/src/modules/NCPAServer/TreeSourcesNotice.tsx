@@ -19,6 +19,9 @@ export default function TreeSourcesNotice() {
     modules?.map((m) => m.id),
   );
   const facts = state.osFactsOff;
+  // The key is off because a variable of the agent says so: not ours to flip.
+  const factsVariable =
+    facts === null ? undefined : descriptions.find((d) => d.path === facts.path && d.key === "os")?.overridden_by;
 
   if (!state.systemMissing && !state.usersMissing && !state.diskMissing && facts === null) {
     return (
@@ -63,14 +66,19 @@ export default function TreeSourcesNotice() {
           severity="warning"
           role="alert"
           action={
-            <Button color="inherit" size="small" disabled={busy} onClick={() => void collect(facts.path)}>
-              Collect OS facts
-            </Button>
+            factsVariable ? undefined : (
+              <Button color="inherit" size="small" disabled={busy} onClick={() => void collect(facts.path)}>
+                Collect OS facts
+              </Button>
+            )
           }
         >
           <AlertTitle>system shows only part of what it can</AlertTitle>
           Its operating system values (system, release or version, machine, processor) come from CheckSystem's os facts,
-          which are not collected. The change takes effect when the configuration is saved and reloaded.
+          which are not collected.{" "}
+          {factsVariable
+            ? `They are switched off by the environment variable ${factsVariable}; change it and restart the agent.`
+            : "The change takes effect when the configuration is saved and reloaded."}
         </Alert>
       )}
     </Stack>

@@ -23,6 +23,7 @@
 #include <nscapi/protobuf/functions_response.hpp>
 #include <nscapi/protobuf/functions_status.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
+#include <nscapi/protobuf/settings.hpp>
 #include <nscapi/protobuf/settings_functions.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscp/password_hash.hpp>
@@ -429,10 +430,20 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   // reason, so scraping gets a role of its own.
   ensure_role(roles, settings, role_path, "metrics", "public,metrics.list,openmetrics.list,login.get", "reading metrics only");
 
-  if (!disable_admin_user) {
-    ensure_user(settings, user_path, "admin", "full", admin_password, "Administrator");
-  } else {
+  // A password that comes from an environment variable (NSCP_SETTINGS_...) is
+  // not seeded into a row of its own. The row would be a stored copy of a
+  // value the environment is meant to keep out of the store, and it would
+  // win from then on: changing the variable would no longer change the
+  // login. Without a row the admin is added to the session from the resolved
+  // password on every start (below), which follows the variable.
+  const bool admin_password_from_environment =
+      password_is_overridden(settings.alias().get_settings_path(""), "/settings/default");
+  if (disable_admin_user) {
     NSC_LOG_ERROR("WEB admin user is disabled via 'disable admin user = true'. The built-in admin will not be seeded or activated.");
+  } else if (admin_password_from_environment) {
+    NSC_DEBUG_MSG("The admin password is set from the environment; the admin user is not written to the configuration.");
+  } else {
+    ensure_user(settings, user_path, "admin", "full", admin_password, "Administrator");
   }
 
   if (mode == NSCAPI::normalStart) {
@@ -1699,6 +1710,43 @@ void WEBServer::ensure_role(role_map &roles, const nscapi::settings_helper::sett
   if (seed && !roles.contains(role)) {
     roles.add(role, value);
     settings.set_static_key(role_path, role, value);
+  }
+}
+
+// Whether the password the module resolved - its own `password`, and failing
+// that the shared default's - comes from the agent's environment rather than
+// its configuration. The module's own key wins when it has a value, stored or
+// overridden, so the shared key only counts when the module's is not set.
+bool WEBServer::password_is_overridden(const std::string &own_path, const std::string &shared_path) {
+  try {
+    PB::Settings::SettingsRequestMessage request;
+    for (const std::string &path : {own_path, shared_path}) {
+      PB::Settings::SettingsRequestMessage::Request *payload = request.add_payload();
+      payload->set_plugin_id(get_id());
+      payload->mutable_inventory()->mutable_node()->set_path(path);
+      payload->mutable_inventory()->mutable_node()->set_key("password");
+      payload->mutable_inventory()->set_redact_sensitive(true);
+    }
+    {
+      PB::Settings::SettingsRequestMessage::Request *payload = request.add_payload();
+      payload->set_plugin_id(get_id());
+      payload->mutable_query()->mutable_node()->set_path(own_path);
+      payload->mutable_query()->mutable_node()->set_key("password");
+      payload->mutable_query()->set_redact_sensitive(true);
+    }
+    std::string buffer;
+    get_core()->settings_query(request.SerializeAsString(), buffer);
+    PB::Settings::SettingsResponseMessage response;
+    if (!response.ParseFromString(buffer) || response.payload_size() != 3) return false;
+    const auto overridden = [&response](const int i) {
+      return response.payload(i).inventory_size() > 0 && !response.payload(i).inventory(0).info().overridden_by().empty();
+    };
+    if (overridden(0)) return true;
+    // Redacted, which is enough to tell a value from none.
+    const bool own_is_set = !response.payload(2).query().node().value().empty();
+    return !own_is_set && overridden(1);
+  } catch (...) {
+    return false;
   }
 }
 

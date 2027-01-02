@@ -13,6 +13,7 @@ import {
   useUpdateSettingsMutation,
 } from "../../api/api.ts";
 import { describeBefore } from "./changes.ts";
+import { useRefuseOverridden } from "./envOverrides.ts";
 
 export type StagedOp =
   | { kind: "set"; path: string; key: string; value: string }
@@ -63,8 +64,12 @@ export function describeOp(op: StagedOp): string {
 export function useWriteOps(): (ops: StagedOp[]) => Promise<void> {
   const [updateSettings] = useUpdateSettingsMutation();
   const [deleteSettings] = useDeleteSettingsMutation();
+  const refuseOverridden = useRefuseOverridden();
   return useCallback(
     async (ops: StagedOp[]) => {
+      refuseOverridden(
+        ops.map((op) => (op.kind === "set" ? op : { path: op.path, value: null })),
+      );
       for (const op of ops) {
         if (op.kind === "set")
           await updateSettings({ path: op.path, key: op.key, value: op.value }).unwrap();
@@ -73,7 +78,7 @@ export function useWriteOps(): (ops: StagedOp[]) => Promise<void> {
         else await deleteSettings({ path: op.path }).unwrap();
       }
     },
-    [updateSettings, deleteSettings],
+    [updateSettings, deleteSettings, refuseOverridden],
   );
 }
 

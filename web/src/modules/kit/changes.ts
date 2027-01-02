@@ -6,6 +6,7 @@
 // changes into one summary (the first-run wizard this work is heading to).
 import { useCallback } from "react";
 import { Settings, useDeleteSettingsMutation, useUpdateSettingsMutation } from "../../api/api.ts";
+import { useRefuseOverridden } from "./envOverrides.ts";
 
 export interface SettingChange {
   path: string;
@@ -83,14 +84,16 @@ export function pendingChanges(
 export function useApplyChanges(): (changes: SettingChange[]) => Promise<void> {
   const [updateSettings] = useUpdateSettingsMutation();
   const [deleteSettings] = useDeleteSettingsMutation();
+  const refuseOverridden = useRefuseOverridden();
   return useCallback(
     async (changes: SettingChange[]) => {
+      refuseOverridden(changes);
       for (const c of changes) {
         if (c.value === null) await deleteSettings({ path: c.path, key: c.key }).unwrap();
         else await updateSettings({ path: c.path, key: c.key, value: c.value }).unwrap();
       }
     },
-    [updateSettings, deleteSettings],
+    [updateSettings, deleteSettings, refuseOverridden],
   );
 }
 

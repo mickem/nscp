@@ -33,8 +33,30 @@ void settings_query_handler::settings_add_plugin_data(const std::set<unsigned in
 void settings_query_handler::parse(PB::Settings::SettingsResponseMessage &response) {
   std::string response_string;
 
+  // A request is one caller's change: `nscp web install` sends a dozen
+  // updates and a save in one. If one of them is to a key the environment
+  // overrides, nothing of the request is stored or saved - found out before
+  // the first update rather than at the refused one, which would leave the
+  // ones ahead of it applied under an answer that says the command failed.
+  std::string refused;
+  for (const PB::Settings::SettingsRequestMessage::Request &r : request_.payload()) {
+    if (!r.has_update()) continue;
+    refused = update_refusal(r.update());
+    if (!refused.empty()) break;
+  }
+
   for (const PB::Settings::SettingsRequestMessage::Request &r : request_.payload()) {
     PB::Settings::SettingsResponseMessage::Response *rp = response.add_payload();
+    if (!refused.empty() && (r.has_update() || r.has_control())) {
+      if (r.has_update())
+        rp->mutable_update();
+      else
+        rp->mutable_control();
+      const std::string own = r.has_update() ? update_refusal(r.update()) : "";
+      rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+      rp->mutable_result()->set_message(own.empty() ? "Not done, nothing in this request was: " + refused : own);
+      continue;
+    }
     try {
       if (r.has_inventory()) {
         parse_inventory(r.inventory(), rp);
@@ -382,24 +404,25 @@ void settings_query_handler::parse_registration(const PB::Settings::SettingsRequ
   rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
 }
 
+// Why an update cannot be made, or nothing when it can.
+//
+// A key the environment overrides reads as the variable says whatever the
+// store holds, so a write to it would be accepted, saved and change nothing.
+// Refused instead, by name, so whoever asked learns where the value comes
+// from - and never by value. Removing the stored value is still allowed: that
+// is how a value left in the file from before the variable was set is cleaned
+// out, and it changes nothing that is read either.
+std::string settings_query_handler::update_refusal(const PB::Settings::SettingsRequestMessage::Request::Update &p) {
+  const bool stores_value = !p.node().key().empty() && (!p.node().value().empty() || p.store_empty());
+  if (!stores_value) return "";
+  const boost::optional<settings::env_override> env = settings_manager::get_core()->get_env_override(p.node().path(), p.node().key());
+  if (!env) return "";
+  return "Cannot change " + settings::key_to_string(p.node().path(), p.node().key()) + ": it is set by the environment variable " + env.value().variable +
+         ", which overrides the stored value. Change or remove the variable and restart the agent.";
+}
+
 void settings_query_handler::parse_update(const PB::Settings::SettingsRequestMessage::Request::Update &p, PB::Settings::SettingsResponseMessage::Response *rp) {
   rp->mutable_update();
-  // A key the environment overrides reads as the variable says whatever the
-  // store holds, so a write to it would be accepted, saved and change
-  // nothing. Refused instead, by name, so whoever asked learns where the
-  // value comes from. Removing the stored value is still allowed: that is
-  // how a value left in the file from before the variable was set is cleaned
-  // out, and it changes nothing that is read either.
-  const bool stores_value = !p.node().key().empty() && (!p.node().value().empty() || p.store_empty());
-  if (stores_value) {
-    if (const boost::optional<settings::env_override> env = settings_manager::get_core()->get_env_override(p.node().path(), p.node().key())) {
-      rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
-      rp->mutable_result()->set_message("Cannot change " + settings::key_to_string(p.node().path(), p.node().key()) +
-                                        ": it is set by the environment variable " + env.value().variable +
-                                        ", which overrides the stored value. Change or remove the variable and restart the agent.");
-      return;
-    }
-  }
   // An empty value is a removal unless the sender asked for it to be stored
   // (store_empty): without the flag, settings_proxy::set_string(path, key, "")
   // deleted the key instead of clearing it.

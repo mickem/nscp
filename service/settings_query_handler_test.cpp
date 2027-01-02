@@ -941,6 +941,32 @@ TEST_F(SettingsQueryTest, an_update_of_an_overridden_key_is_refused_by_name) {
   EXPECT_EQ(settings_manager::get_settings()->get_stored_string("/settings/section", "key").value(), "from-the-file");
 }
 
+TEST_F(SettingsQueryTest, a_request_with_a_refused_update_changes_nothing) {
+  // `nscp web install` sends its keys and a save as one request. With one of
+  // them overridden it reported failure having stored and saved the others.
+  override_with({{"NSCP_SETTINGS_SECTION_KEY", "from-the-environment"}});
+
+  PB::Settings::SettingsRequestMessage request;
+  PB::Settings::Node *first = new_request(request)->mutable_update()->mutable_node();
+  first->set_path("/settings/section");
+  first->set_key("other");
+  first->set_value("a-new-value");
+  PB::Settings::Node *second = new_request(request)->mutable_update()->mutable_node();
+  second->set_path("/settings/section");
+  second->set_key("key");
+  second->set_value("a-new-value");
+  new_request(request)->mutable_control()->set_command(PB::Settings::Command::SAVE);
+  const PB::Settings::SettingsResponseMessage response = run(request);
+
+  ASSERT_EQ(response.payload_size(), 3);
+  for (const auto &payload : response.payload()) {
+    EXPECT_EQ(payload.result().code(), PB::Common::Result_StatusCodeType_STATUS_ERROR);
+    EXPECT_NE(payload.result().message().find("NSCP_SETTINGS_SECTION_KEY"), std::string::npos) << payload.result().message();
+  }
+  EXPECT_FALSE(settings_manager::get_settings()->get_stored_string("/settings/section", "other"));
+  EXPECT_FALSE(settings_manager::get_settings()->get_stored_string("/settings/section", "key"));
+}
+
 TEST_F(SettingsQueryTest, the_stored_value_of_an_overridden_key_can_still_be_removed) {
   // How a value left in the file from before the variable was set is cleaned
   // out; nothing that is read changes.

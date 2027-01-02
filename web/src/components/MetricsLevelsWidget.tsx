@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { useMemo, useState } from "react";
 import CollapsibleCard from "./atoms/CollapsibleCard.tsx";
+import { overrideNote } from "../modules/kit/envOverrides.ts";
 import { SettingsDescription, useGetSettingsDescriptionsQuery, useUpdateSettingsMutation } from "../api/api.ts";
 import {
   effectiveDefault,
@@ -71,7 +72,8 @@ function LevelRow({ section, entry, choices, current, disabled, onPick, secondar
           size="small"
           exclusive
           value={current}
-          disabled={disabled}
+          // Set by a variable of the agent: shown, not picked.
+          disabled={disabled || !!entry.overridden_by}
           // Qualified with the module: two modules can each have a `default`
           // and, between the Windows and Unix system modules, a `cpu`.
           aria-label={`${section.owner} ${entry.key}`}
@@ -91,7 +93,11 @@ function LevelRow({ section, entry, choices, current, disabled, onPick, secondar
       }
     >
       <Tooltip placement="top" title={<Description entry={entry} />}>
-        <ListItemText primary={entry.key} secondary={secondary} sx={{ pr: 34 }} />
+        <ListItemText
+          primary={entry.key}
+          secondary={entry.overridden_by ? overrideNote(entry.overridden_by) : secondary}
+          sx={{ pr: 34 }}
+        />
       </Tooltip>
     </ListItem>
   );
@@ -170,7 +176,10 @@ export default function MetricsLevelsWidget() {
                 entry={section.default}
                 choices={LEVELS}
                 current={fallback}
-                disabled={busy(section.default) || (section.gate !== undefined && busy(section.gate))}
+                disabled={
+                  busy(section.default) ||
+                  (section.gate !== undefined && (busy(section.gate) || !!section.gate.overridden_by))
+                }
                 onPick={(value) => void pickDefault(section, value)}
                 secondary={
                   collecting
