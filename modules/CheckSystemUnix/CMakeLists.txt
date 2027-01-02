@@ -41,6 +41,7 @@ set(SRCS
     check_battery.cpp
     check_network.cpp
     check_process_history.cpp
+    check_pressure.cpp
     pressure.cpp
     process_top.cpp
     diagnostics_systemd.cpp
@@ -152,6 +153,7 @@ if(WIN32)
         check_battery.h
         check_network.h
         check_process_history.h
+        check_pressure.h
         pressure.h
         process_top.h
         collector_source.h
@@ -233,6 +235,8 @@ NSCP_CREATE_TEST(
         network_facts_unix_test.cpp
         collector_calc.cpp
         collector_calc_test.cpp
+        check_pressure.cpp
+        check_pressure_test.cpp
         pressure.cpp
         pressure_test.cpp
         process_top.cpp

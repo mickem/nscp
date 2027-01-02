@@ -1,0 +1,8 @@
+linux:
+  - source: '`/proc/pressure/cpu`, `/proc/pressure/memory` and `/proc/pressure/io`'
+    provides: resource, some_avg10, some_avg60, some_avg300, full_avg10, full_avg60, full_avg300
+    privilege: none
+    note: Read once, when the check runs; the kernel keeps the averages. In a container these normally show the host's pressure.
+    requires:
+      - Linux 4.20 or later with pressure stall information enabled (`psi=1` on the kernel command line where the distribution leaves it off)
+    without: 'UNKNOWN "No pressure stall information: ...". A resource whose file is missing has no row, and a `full` line the kernel does not report is `unknown`'

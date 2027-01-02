@@ -10,6 +10,10 @@
 
 namespace pressure {
 
+std::vector<resource> read_resources() { return std::vector<resource>(); }
+
+const char *unavailable_reason() { return "check_pressure is not supported on macOS, which has no pressure stall information"; }
+
 sample read_pressure() { return sample(); }
 
 }  // namespace pressure

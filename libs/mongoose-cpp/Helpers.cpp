@@ -34,9 +34,13 @@ std::string Helpers::decode_b64(const std::string &str) {
 // runtime so style-src has to allow inline, and icons and fonts arrive as
 // data: URIs. frame-ancestors 'none' is the one that matters most here - it
 // is what X-Frame-Options says, in the header modern browsers actually read.
+// connect-src names the one host besides the agent the UI may ask for data:
+// the documentation site, for the upgrade notes (upgrades.json, fetched by
+// the browser - web/src/upgrades). It grants a
+// request, not code: script-src stays with default-src 'self'.
 const char *const kContentSecurityPolicy =
     "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'";
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://nsclient.org";
 
 std::vector<std::pair<std::string, std::string> > Helpers::security_headers(const bool is_tls) {
   std::vector<std::pair<std::string, std::string> > headers;
