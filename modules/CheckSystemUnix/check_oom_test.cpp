@@ -182,6 +182,27 @@ TEST(CheckOomVerdict, ACompleteLogDatesAndNamesThem) {
   EXPECT_EQ("node (3), java (2)", o.victims);
 }
 
+// After months of uptime the log's clock can be minutes behind.
+TEST(CheckOomVerdict, AKillTheWatchSawCountsEvenIfTheLogClockLags) {
+  kill_watch w;
+  w.observe(0, now - 10 * hour);
+  w.observe(0, now - 40);
+  w.observe(1, now - 30);
+  const filter_obj o = evaluate(with_log(1, {killed(now - 450, "java", 2)}), w.get(), 300);
+  EXPECT_EQ(1, o.recent);
+  EXPECT_EQ("java (2)", o.victims);
+}
+
+// Nobody had read the count for hours: the log knows better when it was.
+TEST(CheckOomVerdict, ACompleteLogDatesAKillThatWasNoticedLate) {
+  kill_watch w;
+  w.observe(0, now - 10 * hour);
+  w.observe(1, now);
+  const filter_obj o = evaluate(with_log(1, {killed(now - 5 * hour, "java", 2)}), w.get(), hour);
+  EXPECT_EQ(0, o.recent);
+  EXPECT_EQ("", o.victims);
+}
+
 // The log is a ring: its oldest records are overwritten.
 TEST(CheckOomVerdict, ALogThatLostSomeIsCombinedWithTheWatch) {
   kill_watch w;

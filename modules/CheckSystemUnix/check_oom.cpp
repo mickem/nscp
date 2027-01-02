@@ -22,9 +22,12 @@ void kill_watch::observe(const long long total, const long long now) {
     started_ = true;
     since_ = now;
     total_ = total;
+    last_reading_ = now;
     return;
   }
+  const long long after = last_reading_;
   // Two callers may have read in one order and got here in the other.
+  last_reading_ = std::max(last_reading_, now);
   if (total <= total_) return;
   const long long kills = total - total_;
   total_ = total;
@@ -32,7 +35,7 @@ void kill_watch::observe(const long long total, const long long now) {
     increases_.back().last = std::max(increases_.back().last, now);
     increases_.back().kills += kills;
   } else {
-    increases_.push_back({now, now, kills});
+    increases_.push_back({after, now, now, kills});
   }
   while (now - increases_.front().last > max_window) increases_.pop_front();
 }
@@ -94,16 +97,14 @@ filter_obj evaluate(const reading &data, const kill_watch::state &watched, const
   const long long start = data.now - window;
   const std::size_t max_victims = 10;
 
-  long long logged = 0, seen = 0, seen_recent = 0;
-  std::vector<std::string> names;
+  long long logged = 0, seen = 0, seen_recent = 0, seen_within = 0;
   for (const log_kill &k : data.log) {
-    if (k.at < start) continue;
-    logged++;
-    names.push_back(k.process + " (" + std::to_string(k.pid) + ")");
+    if (k.at >= start) logged++;
   }
   for (const kill_watch::increase &i : watched.increases) {
     seen += i.kills;
     if (i.last >= start) seen_recent += i.kills;
+    if (i.after >= start) seen_within += i.kills;
   }
   const long long in_log = static_cast<long long>(data.log.size());
 
@@ -114,8 +115,9 @@ filter_obj evaluate(const reading &data, const kill_watch::state &watched, const
     // Booted inside the window: every kill is in it.
     out.recent = data.total;
   } else if (in_log >= data.total) {
-    // The log has them all, each with its time.
-    out.recent = logged;
+    // The log has them all, each with its time. Its clock drifts from ours, so
+    // one it puts before the window still counts when the watch knows better.
+    out.recent = std::max(logged, seen_within);
   } else {
     out.recent = std::max(logged, seen_recent);
     // Kills from before the watch began that the log does not have either:
@@ -124,11 +126,14 @@ filter_obj evaluate(const reading &data, const kill_watch::state &watched, const
     if (!watched.started || watched.since > start) out.undated = std::max(0LL, data.total - std::max(in_log, seen));
   }
 
-  // The newest first, as the ones an operator wants to see.
-  for (std::size_t i = 0; i < names.size() && i < max_victims; i++) {
-    str::format::append_list(out.victims, names[names.size() - 1 - i]);
+  // The newest first, as the ones an operator wants to see. The log is in order,
+  // so the recent kills are its last ones.
+  const std::size_t victims = static_cast<std::size_t>(std::min(out.recent, in_log));
+  for (std::size_t i = 0; i < victims && i < max_victims; i++) {
+    const log_kill &k = data.log[data.log.size() - 1 - i];
+    str::format::append_list(out.victims, k.process + " (" + std::to_string(k.pid) + ")");
   }
-  if (names.size() > max_victims) str::format::append_list(out.victims, std::string("..."));
+  if (victims > max_victims) str::format::append_list(out.victims, std::string("..."));
   return out;
 }
 

@@ -23,8 +23,9 @@
 // it can be read.
 namespace oom_check {
 
-// Times are seconds since boot (CLOCK_MONOTONIC, which the kernel stamps its
-// log with), so a clock step moves nothing in or out of the window.
+// Times are seconds since boot (CLOCK_MONOTONIC), so a clock step moves nothing
+// in or out of the window. The kernel stamps its log with a clock of its own
+// that NTP does not adjust: after months of uptime the two can be minutes apart.
 
 // The longest window the check takes, and so the history kill_watch keeps.
 const long long max_window = 24 * 60 * 60;
@@ -35,6 +36,7 @@ const long long max_window = 24 * 60 * 60;
 class kill_watch {
  public:
   struct increase {
+    long long after;  // the last reading without them: none is older than this
     long long first;  // when the entry's first kill was seen
     long long last;   // when its last one was
     long long kills;
@@ -53,6 +55,7 @@ class kill_watch {
   bool started_ = false;
   long long since_ = 0;
   long long total_ = 0;
+  long long last_reading_ = 0;
   std::deque<increase> increases_;
 };
 
