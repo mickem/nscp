@@ -1,0 +1,8 @@
+all:
+- source: HTTP `GET` of the exporter's `url` (`/settings/exporters/targets/<name>`)
+  provides: up, series, scrape_time, scrape_result, error
+  privilege: none
+  note: Plain HTTP to the configured address, normally loopback.
+  without: 'An exporter that does not answer, answers with an error or sends a body that is not text is `up = 0` and `scrape failed: ...`.'
+  requires:
+  - The exporter itself, which is not part of NSClient++ and runs as a service of its own
