@@ -928,8 +928,11 @@ msiexec /qn /norestart /i NSCP-<version>-x64.msi
   and a feature that is new in the package is installed with its default.
   Naming features on the command line (`ADDLOCAL`, `REMOVE`, `ADDDEFAULT`)
   decides afresh, for all of them: `ADDLOCAL=ALL REMOVE=PythonScript` is then
-  the whole selection. In the setup wizard the feature page opens with the
-  installed selection.
+  the whole selection. Give `REMOVE` together with `ADDLOCAL=ALL`, as there:
+  `REMOVE=<feature>` on its own also leaves out the bundled Visual C++
+  runtime, and is refused (exit code 1603) on a machine without the Microsoft
+  Visual C++ Redistributable. In the setup wizard the feature page opens with
+  the installed selection.
 * **The service's start type.** A service set to manual or disabled start
   stays that way, and so does automatic (delayed start).
 * **Whether the service runs.** A service that was running is stopped for the
@@ -937,7 +940,12 @@ msiexec /qn /norestart /i NSCP-<version>-x64.msi
   it had stopped by itself, so check that the service runs before an
   unattended upgrade if that is what you expect afterwards. A disabled service
   is never started: if it was still running, the upgrade stops it.
-* **The account the service runs as**, and the configuration.
+* **The account the service runs as**, and the configuration - with one
+  exception, which is older than this: an installation set up for op5 has to
+  be upgraded with `MONITORING_TOOL=OP5` again. Without it a silent upgrade
+  takes the installation for a generic one, removes the `OP5Monitoring`
+  feature and points the agent at a default `nsclient.ini`. The settings in
+  the registry are left where they are, but no longer used.
 
 `KEEP_SERVICE_STATE=0` brings back what an upgrade did before it kept the
 service's state: automatic start, and started.

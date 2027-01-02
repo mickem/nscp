@@ -9,7 +9,8 @@ feature back, set the service to automatic start and started it. It now keeps wh
 
 - **Features.** A feature that was left out or removed stays out; a feature that is new in the package is installed
   with its default. `ADDLOCAL`, `REMOVE` or `ADDDEFAULT` on the command line still decide, for all features. If an
-  upgrade was how you brought a removed feature back, add `ADDLOCAL=ALL` (or the feature's name).
+  upgrade was how you brought a removed feature back, add `ADDLOCAL=ALL` (or the feature's name). Give `REMOVE`
+  together with `ADDLOCAL=ALL`: on its own it also leaves out the bundled Visual C++ runtime.
 - **Start type.** Manual and disabled are kept.
 - **Running or stopped.** A service that was stopped is not started, also when it had stopped by itself, and a
   disabled one is never started. If you counted on an upgrade to start the service, pass `KEEP_SERVICE_STATE=0`: it
@@ -19,5 +20,6 @@ feature back, set the service to automatic start and started it. It now keeps wh
   refused (exit code 1603) unless the host has a suitable Microsoft Visual C++ Redistributable or
   `SKIP_VCRUNTIME_CHECK=1` is passed again.
 
-A fresh install and a repair are unchanged. See
+A fresh install and a repair are unchanged. So is an op5 installation: it still has to be upgraded with
+`MONITORING_TOOL=OP5`, or a silent upgrade treats it as a generic one. See
 [Upgrading](installing.md#upgrading-with-the-msi).
