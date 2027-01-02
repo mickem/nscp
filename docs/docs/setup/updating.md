@@ -61,6 +61,19 @@ The configuration is kept, as on any package upgrade: the installers leave
 installed into the folder the agent is already in, so an agent installed
 somewhere other than `C:\Program Files\NSClient++` stays there.
 
+Two choices made when the agent was installed on Windows are not kept, because
+the installer applies its defaults on every upgrade, by hand or through
+`nscp update`:
+
+- **Features left out come back.** An install without, say, Python scripting
+  has it again after the update.
+- **The service is set to start automatically, and is started.** A service
+  that was stopped and set to manual start is running afterwards. The account
+  it runs as is kept.
+
+Where either matters, do not schedule the update on that host: update it by
+hand with the installer and the options you installed it with.
+
 ### What it trusts
 
 Only the release key. The server the release is listed on, the server the
