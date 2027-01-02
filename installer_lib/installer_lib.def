@@ -16,5 +16,7 @@ EXPORTS
 	ExecInstallCerts
 	ScheduleEnrollFleet
 	ExecEnrollFleet
+	ReadServiceState
+	RestoreServiceStart
 	NeedUninstall
 	WriteArpUninstallStrings

@@ -15,7 +15,14 @@
 						 Comments="This will appear in the file summary stream." Compressed="yes" Languages="1033" Platform="$(var.Platform)" />
 
     <Upgrade Id="$(var.UpgradeCode)">
-      <UpgradeVersion Property="OLDERVERSIONBEINGUPGRADED" IncludeMinimum="yes" Minimum="0.3.0.0" IncludeMaximum="no" Maximum="$(var.Version.Tag)"/>
+      <!-- MigrateFeatures is what makes an upgrade keep the feature selection
+           of the installed product: without it (the WiX default for an
+           UpgradeVersion) MigrateFeatureStates has nothing to do, and a
+           feature the operator removed comes back. A feature the old product
+           does not have keeps its default, and ADDLOCAL / REMOVE / ADDDEFAULT
+           on the command line still decide, since Windows Installer skips
+           the migration when features are preselected. -->
+      <UpgradeVersion Property="OLDERVERSIONBEINGUPGRADED" IncludeMinimum="yes" Minimum="0.3.0.0" IncludeMaximum="no" Maximum="$(var.Version.Tag)" MigrateFeatures="yes"/>
       <UpgradeVersion Property="NEWERVERSIONDETECTED" IncludeMinimum="no" Minimum="$(var.Version.Tag)" OnlyDetect="yes"/>
     </Upgrade>
 
@@ -526,6 +533,23 @@
     <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature (VCRuntime) is deselected, but this computer has no Microsoft Visual C++ Redistributable that is version 14.16 or later and at least as new as its Visual C++ runtime. Install or update the redistributable first, or leave the feature selected." />
     <?endif?>
 
+    <!-- An upgrade keeps how the service was set up. InstallServices reconfigures the existing
+         service from the ServiceInstall row, which says automatic start, and
+         StartServices then starts it - so a service the operator had set to
+         manual or disabled, or had stopped, came back automatic and running.
+
+         ReadServiceState looks at the service before anything has touched
+         it and sets PREVIOUS_SERVICE_START (3 manual, 4 disabled; not set
+         for automatic, which is what InstallServices writes anyway) and
+         PREVIOUS_SERVICE_STOPPED. RestoreServiceStart puts the start type
+         back right after InstallServices, and the StartServices condition
+         leaves a service alone that was stopped or is disabled. Only on an
+         upgrade: a fresh install, and a repair, behave as before.
+         KEEP_SERVICE_STATE=0 on the command line turns it off. -->
+    <CustomAction Id="ReadServiceState" BinaryKey="InstallerHelper" DllEntry="ReadServiceState" Impersonate="yes" Execute="immediate" Return="ignore" />
+    <CustomAction Id="RestoreServiceStart.SetProperty" Property="RestoreServiceStart" Value="[PREVIOUS_SERVICE_START][SERVICE_NAME]" />
+    <CustomAction Id="RestoreServiceStart" BinaryKey="InstallerHelper" DllEntry="RestoreServiceStart" Impersonate="no" Execute="deferred" Return="ignore" />
+
     <CustomAction Id='NeedUninstall'		BinaryKey='InstallerHelper' DllEntry='NeedUninstall'	Impersonate='yes' Execute="immediate" Return="check" />
     <CustomAction Id="PreventDowngrading"	Error="Newer version already installed." />
 
@@ -558,7 +582,17 @@
 
     <InstallExecuteSequence>
       <InstallServices>NOT (NO_SERVICE = 1)</InstallServices>
-      <StartServices>NOT (NO_SERVICE = 1)</StartServices>
+      <StartServices>NOT (NO_SERVICE = 1) AND NOT PREVIOUS_SERVICE_STOPPED</StartServices>
+
+      <!-- Named so the actions below can be scheduled after it; it only does
+           something on an upgrade, see the UpgradeVersion above. -->
+      <MigrateFeatureStates />
+
+      <!-- After FindRelatedProducts, which says whether this is an upgrade,
+           and ahead of everything that stops the service. -->
+      <Custom Action="ReadServiceState" After="FindRelatedProducts">OLDERVERSIONBEINGUPGRADED AND NOT (REMOVE ="ALL") AND NOT (NO_SERVICE = 1) AND NOT (KEEP_SERVICE_STATE = 0)</Custom>
+      <Custom Action="RestoreServiceStart.SetProperty" After="InstallServices">PREVIOUS_SERVICE_START AND NOT (NO_SERVICE = 1)</Custom>
+      <Custom Action="RestoreServiceStart" After="RestoreServiceStart.SetProperty">PREVIOUS_SERVICE_START AND NOT (NO_SERVICE = 1)</Custom>
 
       <Custom Action="BackupConfig" After="InstallInitialize">NOT (REMOVE ="ALL")</Custom>
       <!-- NOT UPGRADINGPRODUCTCODE is what keeps this from firing during a
@@ -571,15 +605,22 @@
       <!-- With a full UI the monitoring-tool and configuration pages run these
            three - except in fleet mode, which skips those pages (see
            WixUI_MondoNSCP.wxs), so they run here as on a silent install:
-           ScheduleEnrollFleet needs the CONF_CAN_CHANGE ImportConfig decides. -->
-      <Custom Action="DetectTool" After="CostFinalize">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
+           ScheduleEnrollFleet needs the CONF_CAN_CHANGE ImportConfig decides.
+
+           After MigrateFeatureStates rather than CostFinalize: ApplyTool sets
+           the OP5Monitoring feature, and on an upgrade the migration would
+           otherwise run after it and put the old product's state back. -->
+      <Custom Action="DetectTool" After="MigrateFeatureStates">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
       <Custom Action="NeedUninstall" After="FindRelatedProducts">1</Custom>
       <Custom Action="ApplyTool" After="DetectTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
       <Custom Action="ImportConfig" After="ApplyTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
 
       <Custom Action="PreventDowngrading" After="FindRelatedProducts">NEWERVERSIONDETECTED</Custom>
       <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
-      <!-- After CostFinalize, where the feature states are known. It fires
+      <!-- After MigrateFeatureStates, where the feature states are known: on
+           an upgrade that is where a product installed without the feature
+           has it deselected again, and a check made before it would see the
+           default and wave the upgrade through. It fires
            when this run is what leaves the product without the feature: the
            feature is being removed (action state 2), or the product is not
            installed yet - a fresh install, or an upgrade, which installs a new
@@ -590,7 +631,7 @@
            lacks the feature either: nothing about the runtime changes then,
            and `msiexec /f` takes no properties, so a host installed with
            SKIP_VCRUNTIME_CHECK=1 could not be repaired at all. -->
-      <Custom Action="DetectVCRedist" After="CostFinalize">NOT (REMOVE ~= "ALL")</Custom>
+      <Custom Action="DetectVCRedist" After="MigrateFeatureStates">NOT (REMOVE ~= "ALL")</Custom>
       <Custom Action="VCRuntimeMissing" After="DetectVCRedist"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (NOT Installed AND &VCRuntime <> 3)) AND NOT VCREDIST_SUFFICIENT AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
       <?endif?>
       <!-- Before ScheduleWriteConfig so the deferred halves run in that order
@@ -628,6 +669,7 @@
     </InstallExecuteSequence>
 
     <InstallUISequence>
+      <MigrateFeatureStates />
       <Custom Action="PreventDowngrading" After="FindRelatedProducts">NEWERVERSIONDETECTED</Custom>
       <Custom Action="DetectTool" After="FindRelatedProducts">1</Custom>
     </InstallUISequence>
