@@ -863,8 +863,8 @@ changed — older trees forced a bare `usr/` subdirectory in the build dir).
 Standard GNUInstallDirs knobs work and need no NSCP-specific names:
 `-DCMAKE_INSTALL_SBINDIR=...`, `-DCMAKE_INSTALL_SYSCONFDIR=...`,
 `-DCMAKE_INSTALL_LOCALSTATEDIR=...`, etc. The systemd unit directory is
-`-DNSCP_SYSTEMD_UNITDIR=...` (defaults to `/lib/systemd/system`; pass
-`$(pkg-config systemd --variable=systemdsystemunitdir)` to follow the distro).
+`-DNSCP_SYSTEMD_UNITDIR=...` (defaults to the one in `systemd.pc`, or to
+`/lib/systemd/system` when that file is not installed).
 
 `DESTDIR=/tmp/stage cmake --install build/` stages a relocatable tree at any
 prefix, exactly as the package builds rely on.
