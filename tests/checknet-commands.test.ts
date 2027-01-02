@@ -1757,8 +1757,8 @@ describe("CheckNet commands", () => {
     // userspace network stack's connections, the two stop agreeing here.
     //
     // Sockets come and go between the two reads, so netstat is sampled before
-    // and after the check and each count has to land between the two samples,
-    // give or take a couple; a busy moment gets another try.
+    // and after the check and each count has to land between the two samples;
+    // a busy moment gets another try.
     interface Counts {
       tcp4: number;
       tcp6: number;
@@ -1811,18 +1811,48 @@ describe("CheckNet commands", () => {
       };
     };
 
-    const slack = 2;
-    const keys: (keyof Counts)[] = ["tcp4", "tcp6", "udp4", "udp6", "listen", "established"];
-    let report = "";
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const before = netstat();
-      const seen = await agent();
-      const after = netstat();
-      const off = keys.filter((k) => seen[k] < Math.min(before[k], after[k]) - slack || seen[k] > Math.max(before[k], after[k]) + slack);
-      if (off.length === 0) return;
-      report = off.map((k) => `${k}: check_connections=${seen[k]} netstat=${before[k]}..${after[k]}`).join("; ");
+    // Hold some connections of our own open, so there is a known floor under
+    // the counts: eight loopback connections are sixteen ESTABLISHED sockets
+    // (both ends are on this host) and one more listener.
+    const held = 8;
+    const server = net.createServer((socket) => socket.on("error", () => undefined));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const clients: net.Socket[] = [];
+    try {
+      for (let i = 0; i < held; i++) {
+        clients.push(
+          await new Promise<net.Socket>((resolve, reject) => {
+            const socket = net.connect(port, "127.0.0.1", () => resolve(socket));
+            socket.on("error", reject);
+          }),
+        );
+      }
+
+      // No tolerance: a count has to lie between the two netstat samples, so
+      // when the table did not change between them it has to be exact. One
+      // connection the reader cannot see is then enough to fail. A round in
+      // which sockets came and went is tried again after a pause.
+      const keys: (keyof Counts)[] = ["tcp4", "tcp6", "udp4", "udp6", "listen", "established"];
+      let report = "";
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+        const before = netstat();
+        const seen = await agent();
+        const after = netstat();
+        // netstat was understood, and both see the sockets held above.
+        expect(before.established).toBeGreaterThanOrEqual(2 * held);
+        expect(before.listen).toBeGreaterThanOrEqual(2);
+        expect(seen.established).toBeGreaterThanOrEqual(2 * held);
+        const off = keys.filter((k) => seen[k] < Math.min(before[k], after[k]) || seen[k] > Math.max(before[k], after[k]));
+        if (off.length === 0) return;
+        report = off.map((k) => `${k}: check_connections=${seen[k]} netstat=${before[k]}..${after[k]}`).join("; ");
+      }
+      throw new Error(`check_connections disagrees with netstat: ${report}`);
+    } finally {
+      for (const socket of clients) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-    throw new Error(`check_connections disagrees with netstat: ${report}`);
   });
 
   it("check_connections with a filter that matches nothing reports no data", async () => {
