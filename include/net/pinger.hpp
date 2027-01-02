@@ -188,7 +188,14 @@ class pinger {
   }
 
   void handle_receive(std::size_t length, const boost::system::error_code& ec) {
-    if (ec == boost::asio::error::operation_aborted) {
+    // Stop on any error, and once the timeout has closed the socket - not only
+    // on operation_aborted. A receive that had already completed when the
+    // timeout ran is delivered afterwards with no error at all. Listening
+    // again on the closed socket then fails at once with "bad descriptor",
+    // which is not operation_aborted either, so this handler used to call
+    // itself for ever: one thread at 100% CPU, a request that never answered
+    // and an agent that could not stop.
+    if (ec || !socket_.is_open()) {
       return;
     }
 
@@ -251,7 +258,8 @@ class pinger {
     // the single outstanding receive and our own reply, arriving milliseconds
     // later, was never read - the check then waited out its timeout and
     // reported the host as losing packets. handle_timeout closes the socket,
-    // which ends this loop.
+    // which ends this loop: the pending receive is aborted, and one that had
+    // already completed is turned away at the top of this handler.
     start_receive();
   }
 
