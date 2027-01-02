@@ -9,8 +9,9 @@
   licence, states no requirements, and will happily run on hardware it was not
   built for. Wrapping it in a product archive is what gives the installer its
   title, its licence pane and - the reason this file exists - a host requirement
-  that stops an arm64 build from being installed on an Intel Mac, where it would
-  install cleanly and then fail to launch with a dyld error.
+  that stops a build for one architecture from being installed on a Mac of the
+  other (the Apple silicon package on an Intel Mac, or the reverse), where it
+  would install cleanly and then fail to launch.
 -->
 <installer-gui-script minSpecVersion="2">
     <title>NSClient++ @NSCP_FULL_VERSION@</title>
@@ -18,7 +19,8 @@
     <license file="license.txt" mime-type="text/plain"/>
 
     <!--
-      hostArchitectures is the arm64 gate. allowed-os-versions matches the
+      hostArchitectures is the architecture gate: arm64 in the Apple silicon
+      package, x86_64 in the Intel one. allowed-os-versions matches the
       oldest macOS the build's deployment target supports; installing on
       anything older would fail at load time on missing libc++ symbols rather
       than here, where the message is legible.

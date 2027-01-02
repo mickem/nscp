@@ -20,6 +20,24 @@ on:
           newer runner raises that floor.
         required: false
         default: macos-15
+      arch:
+        type: string
+        description: >-
+          Which architectures to build: arm64 (Apple silicon), x86_64 (Intel)
+          or all. Each one is a package of its own, built natively on a runner
+          of that architecture - not a universal binary, because the package
+          carries Homebrew's libraries and Homebrew ships none that are
+          universal. A docs-only build (extract-docs) is always arm64 alone.
+        required: false
+        default: all
+      runner-intel:
+        type: string
+        description: >-
+          Which macOS runner builds the Intel package. What `runner` says about
+          the OS version applies here too, so keep the two on the same macOS
+          release or the two packages have different install floors.
+        required: false
+        default: macos-15-intel
       sign:
         type: boolean
         description: >-
@@ -74,8 +92,23 @@ on:
         default: '0.0.0'
       runner:
         type: string
+        description: 'Runner for the Apple silicon (arm64) package'
         required: false
         default: macos-15
+      arch:
+        type: choice
+        description: 'Architectures to build'
+        required: false
+        default: all
+        options:
+        - all
+        - arm64
+        - x86_64
+      runner-intel:
+        type: string
+        description: 'Runner for the Intel (x86_64) package'
+        required: false
+        default: macos-15-intel
       sign:
         type: boolean
         description: 'Sign with the Developer ID and notarize (needs the MACOS_* secrets)'
@@ -84,11 +117,43 @@ on:
 
 jobs:
   build-macos:
-    name: build-macos (arm64)
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    name: build-macos (${{ matrix.arch }})
+    # One leg per architecture, each on a runner of that architecture. The
+    # architecture is named once, here: every file, artifact and cache name
+    # below takes it from matrix.arch, and the package's own file names and
+    # its host-architecture gate take it from CMake (CMAKE_SYSTEM_PROCESSOR,
+    # see the APPLE branch of the packaging section in CMakeLists.txt), which
+    # the first step checks against it.
+    #
+    # The values are what `uname -m` prints on each kind of Mac, which is also
+    # what the installer's hostArchitectures attribute wants and what the RPM
+    # packages already call Intel (rocky-9-x86_64).
+    strategy:
+      # A failure on one architecture says nothing about the other; let both
+      # finish so one run shows both results.
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.extract-docs && '["arm64"]' || inputs.arch == 'arm64' && '["arm64"]' || inputs.arch == 'x86_64' && '["x86_64"]' || '["arm64","x86_64"]') }}
+    runs-on: ${{ matrix.arch == 'x86_64' && (inputs.runner-intel || 'macos-15-intel') || (inputs.runner || 'macos-15') }}
 
     steps:
     - uses: actions/checkout@v7
+
+    - name: Check the runner's architecture
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Nothing here cross-compiles: Homebrew installs libraries for the
+        # machine it runs on, and those are what the build links and the
+        # package bundles. A runner label that is not the architecture it was
+        # picked for would produce a package named for one and built for the
+        # other, so stop before building anything.
+        host="$(uname -m)"
+        if [ "$host" != "${{ matrix.arch }}" ]; then
+          echo "::error::this leg builds ${{ matrix.arch }} but runner '${{ runner.name }}' is $host (check the runner / runner-intel inputs)"
+          exit 1
+        fi
+        echo "Building for $host on macOS $(sw_vers -productVersion), Homebrew at $(brew --prefix)"
 
     - name: Install dependencies
       shell: bash
@@ -192,9 +257,9 @@ jobs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache
-        key: ccache-macos-arm64-${{ github.sha }}
+        key: ccache-macos-${{ matrix.arch }}-${{ github.sha }}
         restore-keys: |
-          ccache-macos-arm64-
+          ccache-macos-${{ matrix.arch }}-
 
     - name: setup python dependencies
       shell: bash
@@ -241,7 +306,7 @@ jobs:
 
     # No check_nsclient step, unlike the Linux jobs: mickem/check_nsclient
     # publishes linux and windows binaries only, so there is nothing to fetch
-    # for darwin/arm64 and the build is configured with
+    # for darwin and the build is configured with
     # -DCHECK_NSCLIENT_MISSING=ON. When a macOS build of it is published, drop
     # that flag and add the same download step the Linux jobs use.
 
@@ -262,7 +327,7 @@ jobs:
           -DBUILD_VERSION=${{ inputs.version || '0.0.0' }} \
           -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_INSTALL_PREFIX=/usr/local \
-          -DCMAKE_OSX_ARCHITECTURES=arm64 \
+          -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
           -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_DEPLOYMENT_TARGET" \
           -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
           -DPROTOBUF_ROOT="$PROTOBUF_ROOT" \
@@ -362,7 +427,13 @@ jobs:
         # Turns the staged tree into something that runs on a Mac without
         # Homebrew. Also re-signs, which on arm64 is what makes the binaries
         # loadable at all after their install names are rewritten.
-        packaging/macos/bundle_dylibs.sh "$GITHUB_WORKSPACE/stage" usr/local/lib/nsclient
+        #
+        # The library directory from pkg.env rather than spelled out: it is
+        # the one CMake installed into. On Intel it sits under the same
+        # /usr/local Homebrew itself lives in, which the script does not mind -
+        # it goes by what each binary references, not by where things are.
+        . tmp/nscp/files/macos/pkg.env
+        packaging/macos/bundle_dylibs.sh "$GITHUB_WORKSPACE/stage" "${NSCP_PKGLIBDIR#/}"
 
     # --- Developer ID signing -------------------------------------------------
     # Everything from here to the package being built only runs when `sign` is
@@ -528,6 +599,21 @@ jobs:
         component="$NSCP_PKG_COMPONENT_FILE"
         product="$NSCP_PKG_PRODUCT_FILE"
 
+        # CMake named the package for the processor it configured on; the
+        # artifact, the integration job and release.yml look for it under
+        # this leg's architecture. They are the same thing unless something
+        # upstream is wrong, and this is the cheapest place to find out.
+        expected="NSCP-${NSCP_VERSION}-macos-${{ matrix.arch }}.pkg"
+        if [ "$product" != "$expected" ]; then
+          echo "::error::CMake named the package $product, expected $expected"
+          exit 1
+        fi
+        grep -o 'hostArchitectures="[^"]*"' tmp/nscp/files/macos/distribution.xml
+        if ! grep -q 'hostArchitectures="${{ matrix.arch }}"' tmp/nscp/files/macos/distribution.xml; then
+          echo "::error::the installer's host-architecture gate is not ${{ matrix.arch }}"
+          exit 1
+        fi
+
         # --install-location /: the staged tree already carries the full
         # absolute paths, including /Library/LaunchDaemons.
         pkgbuild \
@@ -539,7 +625,7 @@ jobs:
           --ownership recommended \
           "$out/$component"
 
-        # The product archive adds the licence pane and the arm64 host
+        # The product archive adds the licence pane and the host-architecture
         # requirement; see files/macos/distribution.xml.in.
         # Signed with the Developer ID Installer certificate when there is
         # one. The component package inside needs no signature of its own: the
@@ -558,6 +644,8 @@ jobs:
         rm -f "$out/$component"
         rm -rf "$out/resources"
         echo "product=$product" >> "$GITHUB_OUTPUT"
+        # Named after the package, so the two cannot disagree.
+        echo "tarball=${product%.pkg}.tar.gz" >> "$GITHUB_OUTPUT"
         echo "version=$NSCP_VERSION" >> "$GITHUB_OUTPUT"
         echo "label=$NSCP_LAUNCHD_LABEL" >> "$GITHUB_OUTPUT"
 
@@ -636,15 +724,16 @@ jobs:
         # which is a broken install command for a user and a red job for the
         # integration tests. /usr/local and /Library are on the writable data
         # volume, so entries starting there restore cleanly.
-        tar -czf "$GITHUB_WORKSPACE/out/NSCP-${NSCP_VERSION}-macos-arm64.tar.gz" \
+        tarball="$GITHUB_WORKSPACE/out/${{ steps.pkg.outputs.tarball }}"
+        tar -czf "$tarball" \
           --uid 0 --gid 0 --uname root --gname wheel \
           -C "$GITHUB_WORKSPACE/stage" usr/local Library
         echo "--- tarball contents (top two levels) ---"
-        tar -tzf "$GITHUB_WORKSPACE/out/NSCP-${NSCP_VERSION}-macos-arm64.tar.gz" |
+        tar -tzf "$tarball" |
           awk -F/ '{print $1"/"$2}' | sort -u | head -20
         # The guard for the paragraph above: nothing may sit above /usr/local
         # or /Library, or the extraction regresses.
-        if tar -tzf "$GITHUB_WORKSPACE/out/NSCP-${NSCP_VERSION}-macos-arm64.tar.gz" |
+        if tar -tzf "$tarball" |
             grep -v -E '^(usr/local|Library)/' ; then
           echo "::error::the tarball carries entries outside /usr/local and /Library (see above)"
           exit 1
@@ -683,7 +772,7 @@ jobs:
     - uses: actions/upload-artifact@v7
       if: ${{ !inputs.extract-docs }}
       with:
-        name: NSCP-${{ inputs.version || '0.0.0' }}-macos-arm64
+        name: NSCP-${{ inputs.version || '0.0.0' }}-macos-${{ matrix.arch }}
         path: out/
         if-no-files-found: error
 
@@ -697,7 +786,21 @@ jobs:
       run: |
         set -euo pipefail
         . tmp/nscp/files/macos/pkg.env
+        # The directories the payload shares with the rest of the machine, as
+        # they are before and after. On Intel these are Homebrew's own.
+        shared_dirs() {
+          (cd "$GITHUB_WORKSPACE/stage" && find . -type d) | sed 's|^\.||' | while read -r d; do
+            [ -n "$d" ] || continue
+            case "$d" in "${NSCP_PKGLIBDIR}"*|*/nsclient|*/nsclient/*) continue ;; esac
+            [ -d "$d" ] && stat -f '%Su:%Sg %Lp %N' "$d"
+          done | sort -k3
+        }
+        shared_dirs > "$RUNNER_TEMP/dirs-before.txt" || true
         sudo installer -pkg "$GITHUB_WORKSPACE/out/${{ steps.pkg.outputs.product }}" -target / -verbose
+        shared_dirs > "$RUNNER_TEMP/dirs-after.txt" || true
+        echo "--- shared directories: before / after the install ---"
+        cat "$RUNNER_TEMP/dirs-before.txt"
+        diff "$RUNNER_TEMP/dirs-before.txt" "$RUNNER_TEMP/dirs-after.txt" && echo "(unchanged)" || true
 
         echo "--- the service account ---"
         dscl . -read "/Users/${NSCP_SERVICE_USER}" UniqueID PrimaryGroupID
@@ -727,7 +830,7 @@ jobs:
 
         # --load-all dlopens every module in the package, which is the only
         # thing that proves the install names were rewritten correctly: a
-        # module whose Boost reference still points at /opt/homebrew would
+        # module whose Boost reference still points into Homebrew would
         # otherwise not be noticed until whoever first enabled it.
         echo "--- the binary runs, loads every module, and reads its settings ---"
         sudo "${NSCP_SBINDIR}/nscp" settings --load-all --list --add-defaults
@@ -745,13 +848,24 @@ jobs:
   # The jest scenario suite against the package, the way build-debian.yml runs
   # it against the .deb. Same standing as the build: not in branch protection
   # yet, runs everywhere the build does.
+  #
+  # The same matrix as the build, so each package is tested on a runner of its
+  # own architecture. `needs` waits for every build leg and fails as a whole
+  # when one of them does, which would leave the architecture that did build
+  # untested; so this runs unless the run was cancelled, and the leg whose
+  # package is missing fails at its download step.
   integration-tests:
-    name: integration-tests (macos, arm64)
+    name: integration-tests (macos, ${{ matrix.arch }})
     needs: build-macos
     # A docs-only build produces no package to test.
-    if: ${{ !inputs.extract-docs }}
+    if: ${{ !cancelled() && !inputs.extract-docs }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.arch == 'arm64' && '["arm64"]' || inputs.arch == 'x86_64' && '["x86_64"]' || '["arm64","x86_64"]') }}
     uses: ./.github/workflows/integration-tests-macos.yml
     with:
       version: ${{ inputs.version || '0.0.0' }}
-      artifact-name: NSCP-${{ inputs.version || '0.0.0' }}-macos-arm64
-      runner: ${{ inputs.runner || 'macos-15' }}
+      arch: ${{ matrix.arch }}
+      artifact-name: NSCP-${{ inputs.version || '0.0.0' }}-macos-${{ matrix.arch }}
+      runner: ${{ matrix.arch == 'x86_64' && (inputs.runner-intel || 'macos-15-intel') || (inputs.runner || 'macos-15') }}

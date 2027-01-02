@@ -87,7 +87,8 @@ jobs:
       version: ${{ needs.get-version.outputs.version }}
       # Every supported RedHat release; the feature build takes the newest only.
       targets: all
-  # macOS arm64. Not in branch protection yet: the port is new, the runner is
+  # macOS, Apple silicon and Intel (one package each; build-macos.yml runs a
+  # leg per architecture). Not in branch protection yet: the port is new, the runner is
   # billed at 10x on private repos (free here, this repository is public), and a
   # build nobody has watched for a few weeks has no business blocking a merge.
   # It still runs on every pull request, because the alternative is finding out
