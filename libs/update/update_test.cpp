@@ -5,6 +5,7 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 
+#include <algorithm>
 #include <bytes/base64.hpp>
 #include <memory>
 #include <string>
