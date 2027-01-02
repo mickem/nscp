@@ -502,6 +502,70 @@ os_updates = off
 guest = summary
 ```
 
+## Exporters
+
+The metrics of other Prometheus exporters the agent fronts, served by
+the [`PrometheusExporters`](../../scenarios/prometheus-exporters.md) module
+(experimental). These are separate from the agent's own metrics above: each
+exporter has an address of its own and its exposition is passed through
+unchanged.
+
+### One exporter's metrics
+
+| Key       | Value                               |
+|-----------|-------------------------------------|
+| Verb      | GET                                 |
+| Address   | /api/v2/exporters/`<name>`/metrics  |
+| Privilege | exporters.get                       |
+
+`<name>` is the exporter's name under `/settings/exporters/targets`. The
+request's `Accept` header is sent on to the exporter and the exporter's
+`Content-Type` is returned, so the format is the one the exporter and the
+scraper agree on. Nothing else of the request reaches the exporter: no query
+string, no other header, no body.
+
+| Status | Meaning                                                                  |
+|--------|--------------------------------------------------------------------------|
+| 200    | The exporter's exposition.                                               |
+| 400    | `<name>` is not a valid exporter name.                                   |
+| 403    | Not logged in, or the role lacks `exporters.get`.                        |
+| 404    | No exporter with that name is configured.                                |
+| 502    | The exporter did not answer, answered an error, or sent a body that is not text or is larger than 16 MiB. |
+| 503    | The `PrometheusExporters` module is not loaded.                          |
+
+```
+GET /api/v2/exporters/node/metrics
+```
+
+```
+# HELP node_load1 1m load average.
+# TYPE node_load1 gauge
+node_load1 0.21
+```
+
+### List the exporters
+
+| Key       | Value               |
+|-----------|---------------------|
+| Verb      | GET                 |
+| Address   | /api/v2/exporters   |
+| Privilege | exporters.list      |
+
+```json
+[
+  {
+    "name": "node",
+    "url": "http://127.0.0.1:9100/metrics",
+    "timeout": 10,
+    "metrics": "/api/v2/exporters/node/metrics"
+  }
+]
+```
+
+`url` is where the agent reads the exporter and `timeout` how many seconds a
+scrape waits for it. Whether an exporter answers is not part of the list: ask
+`check_exporter`, or scrape it.
+
 ## Legacy /metrics
 
 Earlier documentation described a root `/metrics` endpoint (no `/api/`

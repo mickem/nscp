@@ -27,6 +27,7 @@ export const WEB_TABLE: KeyTable = {
     "legacy query auth user agents": { builtIn: fixed("Icinga/check_nscp_api") },
     ...httpTlsKeys(),
     "max request size": { builtIn: fixed("3MiB") },
+    "exporters module": { builtIn: fixed("") },
     "openmetrics format": { builtIn: fixed("openmetrics") },
   },
   [WEB_RESULTS]: {

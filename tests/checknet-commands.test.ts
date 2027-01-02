@@ -15,6 +15,7 @@
  * setupQueryNscp). Every check *target* is a separate Node listener on loopback,
  * so a check never re-enters nscp's own WEB server (which would deadlock).
  */
+import { execFileSync } from "child_process";
 import * as dgram from "dgram";
 import * as http from "http";
 import * as https from "https";
@@ -35,6 +36,7 @@ import {
   perfOf,
   perfValue,
   setupQueryNscp,
+  itOnDarwin,
 } from "@fixtures/index";
 
 jest.setTimeout(120_000);
@@ -1744,6 +1746,130 @@ describe("CheckNet commands", () => {
     const m = messageOf(q).match(/^tcp\/LISTEN=(\d+)$/);
     expect(m).not.toBeNull();
     expect(Number(m?.[1])).toBeGreaterThan(0);
+  });
+
+  itOnDarwin("check_connections agrees with netstat on macOS", async () => {
+    // The macOS reader walks the kernel's pcblist_n export, whose layout is in
+    // Apple's private headers: the two offsets it reads are spelled out in the
+    // code rather than taken from the SDK. netstat reads the same export with
+    // Apple's own structures, so it is the reference - if a macOS release
+    // moves a field, or the reader goes back to a list that leaves out the
+    // userspace network stack's connections, the two stop agreeing here.
+    //
+    // Sockets come and go between the two reads, so netstat is sampled before
+    // and after the check and each count has to land between the two samples;
+    // a busy moment gets another try.
+    interface Counts {
+      tcp4: number;
+      tcp6: number;
+      udp4: number;
+      udp6: number;
+      listen: number;
+      established: number;
+      // Every TCP state as the tool spelled it, for the failure message.
+      states: Record<string, number>;
+    }
+    const netstat = (): Counts => {
+      const c: Counts = { tcp4: 0, tcp6: 0, udp4: 0, udp6: 0, listen: 0, established: 0, states: {} };
+      for (const proto of ["tcp", "udp"] as const) {
+        const out = execFileSync("netstat", ["-an", "-p", proto], { encoding: "utf8" });
+        for (const line of out.split("\n")) {
+          // "tcp4", "tcp6" or "tcp46": the last is a dual-stack socket, which
+          // the check counts as IPv6.
+          const m = line.match(/^(tcp|udp)(4|6|46)\s/);
+          if (!m) continue;
+          const key = `${m[1]}${m[2] === "4" ? "4" : "6"}` as "tcp4" | "tcp6" | "udp4" | "udp6";
+          c[key]++;
+          if (m[1] !== "tcp") continue;
+          const state = line.trim().split(/\s+/).pop() ?? "";
+          c.states[state] = (c.states[state] ?? 0) + 1;
+          if (state === "LISTEN") c.listen++;
+          if (state === "ESTABLISHED") c.established++;
+        }
+      }
+      return c;
+    };
+    const agent = async (): Promise<Counts> => {
+      const q = await executeQuery(key, "check_connections", {
+        filter: "none",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "${protocol}/${state}=${connections}",
+      });
+      expect(q.result).toBe(OK);
+      const rows = new Map<string, number>();
+      for (const part of messageOf(q).split(", ")) {
+        const m = part.match(/^(\S+)=(\d+)$/);
+        if (m) rows.set(m[1], Number(m[2]));
+      }
+      expect(rows.has("tcp/all")).toBe(true);
+      const states: Record<string, number> = {};
+      for (const [name, n] of rows) {
+        if (name.startsWith("tcp/") && name !== "tcp/all") states[name.slice(4)] = n;
+      }
+      return {
+        states,
+        tcp4: rows.get("tcp/all") ?? 0,
+        tcp6: rows.get("tcp6/all") ?? 0,
+        udp4: rows.get("udp/all") ?? 0,
+        udp6: rows.get("udp6/all") ?? 0,
+        listen: rows.get("tcp/LISTEN") ?? 0,
+        established: rows.get("tcp/ESTABLISHED") ?? 0,
+      };
+    };
+
+    // Hold some connections of our own open, so there is a known floor under
+    // the counts: eight loopback connections are sixteen ESTABLISHED sockets
+    // (both ends are on this host) and one more listener.
+    const held = 8;
+    const server = net.createServer((socket) => socket.on("error", () => undefined));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const clients: net.Socket[] = [];
+    try {
+      for (let i = 0; i < held; i++) {
+        clients.push(
+          await new Promise<net.Socket>((resolve, reject) => {
+            const socket = net.connect(port, "127.0.0.1", () => resolve(socket));
+            socket.on("error", reject);
+          }),
+        );
+      }
+
+      // No tolerance downwards: a count has to lie between the two netstat
+      // samples, so when the table did not change between them it cannot be
+      // below netstat. One connection the reader cannot see is then enough to
+      // fail. A round in
+      // which sockets came and went is tried again after a pause.
+      const keys: Exclude<keyof Counts, "states">[] = ["tcp4", "tcp6", "udp4", "udp6", "listen", "established"];
+      let report = "";
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+        const before = netstat();
+        const seen = await agent();
+        const after = netstat();
+        // netstat was understood, and both see the sockets held above.
+        expect(before.established).toBeGreaterThanOrEqual(2 * held);
+        expect(before.listen).toBeGreaterThanOrEqual(2);
+        expect(seen.established).toBeGreaterThanOrEqual(2 * held);
+        // The request that runs the check is itself a loopback connection:
+        // two sockets the check sees while it runs, which are in the netstat
+        // samples only if the connection outlives the request. So those two
+        // buckets may be up to two above netstat. Never below: a connection
+        // the reader cannot see still fails.
+        const own = (k: string) => (k === "tcp4" || k === "established" ? 2 : 0);
+        const off = keys.filter((k) => seen[k] < Math.min(before[k], after[k]) || seen[k] > Math.max(before[k], after[k]) + own(k));
+        if (off.length === 0) return;
+        report =
+          off.map((k) => `${k}: check_connections=${seen[k]} netstat=${before[k]}..${after[k]}`).join("; ") +
+          `; states by check_connections: ${JSON.stringify(seen.states)}; by netstat: ${JSON.stringify(after.states)}`;
+      }
+      throw new Error(`check_connections disagrees with netstat: ${report}`);
+    } finally {
+      for (const socket of clients) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("check_connections with a filter that matches nothing reports no data", async () => {

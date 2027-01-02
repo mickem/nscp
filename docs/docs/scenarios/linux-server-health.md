@@ -84,6 +84,24 @@ pressure. `swap_in_bytes`/`swap_out_bytes` give the same figures in bytes/second
 
 ---
 
+## Pressure: Is the Work Suffering?
+
+Load, CPU and memory use say how busy the server is. `check_pressure` says how
+much of the time tasks were held up waiting for the CPU, memory or I/O, from the
+kernel's pressure stall information. `some` is time at least one task was
+stalled, `full` time every one of them was:
+
+```
+check_pressure "warn=resource = 'memory' and some_avg60 > 10" "crit=resource = 'memory' and full_avg60 > 10"
+OK: cpu 6.72% some, 0.00% full, memory 0.00% some, 0.00% full, io 14.39% some, 10.72% full
+```
+
+There are no default thresholds, since normal depends on the workload. It needs
+Linux 4.20 or later with pressure stall information enabled; some distributions
+need the kernel parameter `psi=1`.
+
+---
+
 ## Kernel Activity
 
 `check_kernel_stats` reports the context-switch rate, fork rate and live thread
@@ -172,6 +190,7 @@ alias_load        = check_load "warn=load5 > 4" "crit=load5 > 8"
 alias_cpu         = check_cpu_utilization "warn=total > 90" "crit=total > 95"
 alias_mem         = check_memory "warn=used > 80%" "crit=used > 90%"
 alias_swap        = check_swap_io "warn=swap_out > 100" "crit=swap_out > 1000"
+alias_pressure    = check_pressure "warn=resource = 'memory' and some_avg60 > 10" "crit=resource = 'memory' and full_avg60 > 10"
 alias_disk        = check_drivesize drive=/ "warn=free < 20%" "crit=free < 10%"
 alias_services    = check_service
 ```

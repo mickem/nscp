@@ -81,7 +81,7 @@ void legacy_controller::auth_token(Mongoose::Request &request, Mongoose::StreamR
                   "): this endpoint accepted the password as a URL query parameter and has been disabled. "
                   "Use POST /api/v2/login with HTTP Basic authentication instead, or add this client's User-Agent to "
                   "[/settings/WEB/server] 'legacy query auth user agents' if you cannot upgrade it.");
-    response.setCode(410, "Gone");
+    response.setCode(410);
     response.get_headers()["Content-Type"] = "application/json";
     response.append(
         "{ \"status\" : \"error\", \"message\" : \"The /auth/token endpoint has been removed. "
@@ -137,7 +137,7 @@ void legacy_controller::auth_logout(Mongoose::Request &request, Mongoose::Stream
                   "): this endpoint accepted the session token as a URL query parameter and has been disabled. "
                   "Use DELETE /api/v2/login with the Authorization: Bearer header instead, or add this client's User-Agent to "
                   "[/settings/WEB/server] 'legacy query auth user agents' if you cannot upgrade it.");
-    response.setCode(410, "Gone");
+    response.setCode(410);
     response.get_headers()["Content-Type"] = "application/json";
     response.append(
         "{ \"status\" : \"error\", \"message\" : \"The /auth/logout endpoint has been removed. "

@@ -48,6 +48,7 @@
 #include "metadata_controller.hpp"
 #include "metrics_controller.hpp"
 #include "modules_controller.hpp"
+#include "exporters_controller.hpp"
 #include "openmetrics_controller.hpp"
 #include "openmetrics_renderer.hpp"
 #include "query_controller.hpp"
@@ -152,6 +153,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   std::string allowed_ciphers;
   std::string admin_password;
   std::string max_request_size;
+  std::string exporters_module;
   int threads;
   bool allow_insecure = false;
   bool log_errors = true;
@@ -266,6 +268,12 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
                   "carries a `# TYPE` line, the body ends with `# EOF` and values keep their full precision. `legacy` reproduces the previous body byte "
                   "for byte - `<name> <value>` lines with dots, spaces and colons left in the names, and values truncated to six significant digits - "
                   "for a dashboard or recording rule that has not been migrated yet. The legacy format is deprecated and will be removed in a future release.");
+  settings.alias().add_key_to_settings().add_string(
+      "exporters module", sh::string_key(&exporters_module, ""), "Exporters module",
+      "Which PrometheusExporters module /api/v2/exporters serves. Empty (the default) is the module under its own name, which is the one to "
+      "use unless that module is loaded under an alias: then this is the alias, so that a second web server can front a second set of "
+      "exporters.",
+      true);
   settings.alias()
       .add_key_to_settings()
       // path_key, not string_key + a post-notify expand_path: notify() runs each
@@ -415,8 +423,8 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   // `facts.get` reads the inventory a monitoring server builds its checks from
   // (which volumes, interfaces and services the host has). It does not carry
   // `facts.refresh`, which makes every producer collect at once.
-  ensure_role(roles, settings, role_path, "monitoring", "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get",
-              "checks, queries, metrics and facts");
+  ensure_role(roles, settings, role_path, "monitoring",
+              "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get", "checks, queries, metrics and facts");
   // `queries.execute.noargs` runs a query only when the request carries no
   // arguments at all - the REST twin of the NRPE server's
   // `allow arguments = false`. The caller can run the checks the agent
@@ -428,7 +436,12 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   // metrics endpoints and nothing else. Handing it `monitoring` would give it
   // `queries.execute` - the ability to run any registered command - for no
   // reason, so scraping gets a role of its own.
-  ensure_role(roles, settings, role_path, "metrics", "public,metrics.list,openmetrics.list,login.get", "reading metrics only");
+  // `exporters.get` reads the metrics of the Prometheus exporters the agent
+  // fronts (/api/v2/exporters/<name>/metrics). It is the same scraper asking
+  // for the same kind of data, and there is nothing to read until an exporter
+  // has been configured. `exporters.list` - which says what is configured and
+  // where each exporter listens - stays out of both roles.
+  ensure_role(roles, settings, role_path, "metrics", "public,metrics.list,openmetrics.list,login.get,exporters.get", "reading metrics only");
 
   // A password that comes from an environment variable (NSCP_SETTINGS_...) is
   // not seeded into a row of its own. The row would be a stored copy of a
@@ -677,6 +690,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     server->registerController(new login_controller(2, session));
     server->registerController(new metrics_controller(2, session, get_core(), get_id()));
     server->registerController(new openmetrics_controller(2, session, get_core(), get_id()));
+    server->registerController(new exporters_controller(2, session, get_core(), get_id(), exporters_module));
     server->registerController(new metadata_controller(2, session, get_core(), get_id()));
     server->registerController(new metadata_controller(1, session, get_core(), get_id()));
     server->registerController(new events_controller(2, session, events_));

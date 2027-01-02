@@ -6,10 +6,12 @@
 #include <net/icmp_header.hpp>
 #include <net/ipv4_header.hpp>
 #include <net/pinger.hpp>
+#include <chrono>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // ============================================================================
@@ -916,4 +918,50 @@ TEST(Pinger, AReplyFromAnotherHostIsNotOurs) {
   EXPECT_EQ(1u, second.num_replies_ + second.num_timeouts_);
   if (first.num_replies_ == 1) EXPECT_EQ("127.0.0.1", first.reply_ip_);
   if (second.num_replies_ == 1) EXPECT_EQ("127.0.0.2", second.reply_ip_);
+}
+
+// A timeout that lands between two replies meant for other pingers must end
+// the ping. A raw ICMP socket is handed every echo reply that reaches the
+// host. When two of them are waiting, the first is read and - not being ours -
+// the pinger listens again; that second receive completes at once and its
+// handler is queued behind the timeout, which closes the socket. The handler
+// then ran with no error on a closed socket, listened again, failed with "bad
+// descriptor" and called itself for ever.
+//
+// Set up exactly that: a ping to an address that never answers (192.0.2.1,
+// TEST-NET-1), two replies from 127.0.0.1 to other pingers waiting in its
+// socket, and its timeout already expired before the io_context first runs.
+TEST(Pinger, ATimeoutBetweenTwoForeignRepliesEndsThePing) {
+  boost::asio::io_context io_service;
+  result_container result;
+  std::unique_ptr<pinger> silent;
+  try {
+    silent = std::unique_ptr<pinger>(new pinger(io_service, result, "192.0.2.1", 20, 0x4301, "payload", net::address_family::ipv4));
+    silent->ping();
+  } catch (const std::exception &e) {
+    GTEST_SKIP() << "cannot ping 192.0.2.1 here (no ICMP socket, or no route): " << e.what();
+  }
+
+  // Replies for somebody else. They are never run: their arrival is all that
+  // matters, and loopback delivers them before send_to returns.
+  boost::asio::io_context other_io;
+  result_container other_result;
+  std::vector<std::unique_ptr<pinger>> others;
+  try {
+    for (unsigned short i = 0; i < 2; i++) {
+      others.push_back(std::unique_ptr<pinger>(new pinger(other_io, other_result, "127.0.0.1", 1000, static_cast<unsigned short>(0x4310 + i), "payload")));
+      others.back()->ping();
+    }
+  } catch (const std::exception &e) {
+    GTEST_SKIP() << "cannot ping 127.0.0.1 here: " << e.what();
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+  // With nothing left to do run_for() returns well inside the limit and the
+  // io_context is stopped; a handler that re-queues itself keeps it busy until
+  // the limit and leaves it not stopped.
+  io_service.run_for(std::chrono::seconds(3));
+  EXPECT_TRUE(io_service.stopped()) << "the pinger was still busy after its timeout";
+  EXPECT_EQ(1u, result.num_timeouts_);
+  EXPECT_EQ(0u, result.num_replies_);
 }

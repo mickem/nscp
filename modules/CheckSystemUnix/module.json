@@ -38,7 +38,8 @@
 		"check_process_history"	: "Check the history of processes seen since NSClient++ started (requires 'process history = true').",
 		"check_process_history_new"	: "Check for processes first seen within a recent time window (requires 'process history = true').",
 		"check_kernel_stats"	: "Check kernel activity: context-switch rate, fork rate and live thread count.",
-		"check_swap_io"		: "Check the swap in/out paging rate."
+		"check_swap_io"		: "Check the swap in/out paging rate.",
+		"check_pressure"	: { "description": "Check how much of the time tasks are stalled waiting for CPU, memory or I/O (Linux pressure stall information, /proc/pressure; none on macOS).", "experimental": true }
 	},
 
 	"metrics" : "produce",

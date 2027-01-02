@@ -1502,6 +1502,55 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(q.result).toBe(OK);
   });
 
+  // --- check_pressure (Linux) ----------------------------------------------------
+
+  // Whether this kernel reports pressure stall information: a file that exists
+  // but refuses to be read (PSI disabled) counts as no.
+  const hasPressure = () => {
+    try {
+      return fs.readFileSync("/proc/pressure/memory", "utf8").includes("some ");
+    } catch {
+      return false;
+    }
+  };
+
+  it("check_pressure reports the stall averages, or why there are none", async () => {
+    if (onWindows) return;
+    // Pinned to what no percentage reaches, so the host's load is no matter.
+    const q = await executeQuery(key, "check_pressure", {
+      warning: "some_avg60 > 1000",
+      critical: "full_avg10 > 1000",
+    });
+    if (!hasPressure()) {
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(/pressure stall information/);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/memory \d+\.\d\d% some, \d+\.\d\d% full/);
+    const perf = perfOf(q);
+    for (const window of ["avg10", "avg60", "avg300"]) {
+      for (const kind of ["some", "full"]) {
+        const entry = perf[`memory_${kind}_${window}`];
+        expect(entry).toBeDefined();
+        expect(entry.unit).toBe("%");
+        expect(entry.value as number).toBeGreaterThanOrEqual(0);
+        expect(entry.value as number).toBeLessThanOrEqual(100);
+      }
+    }
+  });
+
+  it("check_pressure filters by resource and alerts on a threshold", async () => {
+    if (onWindows || !hasPressure()) return;
+    const q = await executeQuery(key, "check_pressure", {
+      filter: "resource = 'memory'",
+      critical: "some_avg300 >= 0",
+    });
+    expect(q.result).toBe(CRITICAL);
+    expect(messageOf(q)).toContain("memory");
+    expect(messageOf(q)).not.toMatch(/\bio \d|\bcpu \d/);
+  });
+
   // --- check_hostname (both platforms) -----------------------------------------
 
   it("check_hostname reports host identity", async () => {

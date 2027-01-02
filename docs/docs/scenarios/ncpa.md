@@ -33,7 +33,7 @@ NSClient++ serves that API from what it already has. Each NCPA node is answered 
 |--------------------------|-----------------------------------------------|
 | `cpu`                    | `check_cpu`                                   |
 | `memory/virtual`, `memory/swap` | `check_memory`, `check_pagefile`, `check_swap_io` |
-| `disk/logical/<mount>`   | `check_drivesize`                             |
+| `disk/logical/<mount>`   | `check_drivesize`, and for `opts` and the name limits `CheckDisk`'s `storage.volumes` facts |
 | `disk/physical/<device>` | `check_disk_io` (Linux and macOS)             |
 | `interface/<name>`       | `check_network`                               |
 | `services`               | `check_service`                               |
@@ -93,6 +93,9 @@ token = pbkdf2-sha256$100000$ed8f976c...$3a8ee9db...
 ; /settings/system/windows/facts on Windows
 [/settings/system/unix/facts]
 os = true
+
+[/settings/disk/facts]
+storage.volumes = true
 ```
 
 The token is stored as a hash, so it cannot be read back out of the configuration. The agent checks the clear text `check_ncpa.py` sends against it.
@@ -441,7 +444,7 @@ Check these before relying on it, since they are where the answers differ from a
 | What | Difference |
 |---|---|
 | `windowscounters/`, `logs/`, `disk/mount`, and `disk/physical` on Windows | Not served. Use `plugins/` with `check_pdh`, `check_eventlog` or `check_disk_io`. |
-| `cpu/user`, `cpu/system`, `cpu/idle` | Percentages here; NCPA reports milliseconds of CPU time. `cpu/percent` means the same in both. |
+| `cpu/user`, `cpu/system`, `cpu/idle` | Percentages here; NCPA reports the seconds of CPU time since boot, labelled `ms`. `cpu/percent` means the same in both. |
 | Process checks | Names are matched with case. The CPU use is the last second's, and on Windows it needs `process cpu = true` under `/settings/system/windows`, which `nscp ncpa install` sets. |
 | Custom plugins in NCPA's `plugins/` directory | Register them as [external scripts](external-scripts.md); they are then served under the same `plugins/<name>`. |
 

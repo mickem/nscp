@@ -86,8 +86,10 @@ ICMPv6 echo request (type 128) on an ICMPv6 socket. Two consequences:
   `-1` there instead of an invented value. `-1` is the "not known" marker
   generally — an unanswered host reports it too, and the `total` row ignores
   those rather than letting them win its minimum.
-* Raw ICMP sockets need privileges (root / `CAP_NET_RAW` on Linux,
-  Administrator on Windows) for both families, exactly as before.
+* Both families need the same kind of socket. Windows needs Administrator for
+  it. Linux and macOS need root (or `CAP_NET_RAW` on Linux) for a raw socket,
+  and the check falls back to an unprivileged datagram ICMP socket when it is
+  refused one - see *Privileges* on `check_ping`.
 
 
 ## Enable module
@@ -356,6 +358,15 @@ Those states are what makes this more useful than a plain connection count:
   out 2MSL), but a large plateau can exhaust ephemeral ports on a host that
   makes many short-lived outbound connections.
 
+The counts come from `/proc/net` on Linux, the IP Helper API on Windows and
+the `pcblist` sysctls on macOS. Each system numbers and names its TCP states
+differently; the check reports one set of names (`ESTABLISHED`, `LISTEN`,
+`SYN_SENT`, `SYN_RECV`, `FIN_WAIT1`, `FIN_WAIT2`, `TIME_WAIT`, `CLOSE`,
+`CLOSE_WAIT`, `LAST_ACK`, `CLOSING`), so a filter on `state` means the same
+thing everywhere. A socket that listens on IPv4 and IPv6 at once counts under
+`tcp6` / `udp6`, which is where Linux lists it. No privilege is needed on any
+platform.
+
 Because a healthy count is entirely workload dependent, baseline the host before
 tightening the defaults, and prefer thresholding the specific state you care
 about over the total.
@@ -429,13 +440,15 @@ OK: total/all: 231|'total_all_close_wait'=0;0;0 'total_all_closing'=0;0;0 'total
 <a id="check_connections_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                      | Provides                                     | Privilege | Notes  |
-|----------|-----------------------------------------------------------------------------|----------------------------------------------|-----------|--------|
-| Windows  | IP Helper API `GetExtendedTcpTable` / `GetExtendedUdpTable` (IPv4 and IPv6) | connection counts per protocol and TCP state | none      | note 1 |
-| Linux    | `/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`, `/proc/net/udp6`        | connection counts per protocol and TCP state | none      | note 2 |
+| Platform | Source                                                                                      | Provides                                     | Privilege | Notes  |
+|----------|---------------------------------------------------------------------------------------------|----------------------------------------------|-----------|--------|
+| Windows  | IP Helper API `GetExtendedTcpTable` / `GetExtendedUdpTable` (IPv4 and IPv6)                 | connection counts per protocol and TCP state | none      | note 1 |
+| Linux    | `/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`, `/proc/net/udp6`                        | connection counts per protocol and TCP state | none      | note 2 |
+| macOS    | `sysctl` `net.inet.tcp.pcblist_n` and `net.inet.udp.pcblist_n` (the tables `netstat` reads) | connection counts per protocol and TCP state | none      | note 3 |
 
 1. *Without it:* "Failed to enumerate connections via iphlpapi"
 2. Counts the agent's own network namespace. *Without it:* "Failed to read /proc/net/{tcp,tcp6,udp,udp6}" when all four are empty or unreadable.
+3. Includes the connections of the userspace network stack (Safari, system daemons), which the older `pcblist64` leaves out. *Without it:* "Failed to read net.inet.tcp.pcblist_n: ..." naming the reason.
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -2856,9 +2869,10 @@ on the network: with `ttl=1` only a directly attached neighbour can answer.
 check_ping host=gw.example.com ttl=1
 ```
 
-`ttl` is **`unknown`** when no reply carried one — nothing came back, or the
+`ttl` is **`unknown`** when no reply carried one — nothing came back, the
 check ran over IPv6, where the hop limit is not available without ancillary
-data the check does not request. Like `jitter` it is an optional number: while
+data the check does not request, or the reply arrived on an unprivileged
+socket on Linux (see *Privileges* below). Like `jitter` it is an optional number: while
 unknown it renders as `unknown`, every numeric comparison on it is false (so
 `ttl < 20` will not fire on an unanswered host — use `loss` for that), no ttl
 perfdata is emitted, and `ttl = 'unknown'` tests for the state directly.
@@ -2866,6 +2880,32 @@ perfdata is emitted, and `ttl = 'unknown'` tests for the state directly.
 On the `total` row `ttl` is the **lowest** value across hosts (the reply closest
 to running out of hops), and hosts with no TTL are ignored rather than dragging
 the fleet-wide value to "unknown".
+
+#### Privileges
+
+An ICMP echo goes out on a raw socket, which needs root (or `CAP_NET_RAW`) on
+Linux and macOS and Administrator on Windows. An agent that runs as an
+unprivileged service account is refused one, so on Linux and macOS the check
+then opens a datagram ICMP socket instead - the kind the system's own `ping`
+uses - and carries on. Nothing has to be configured in the check.
+
+| Agent runs as            | Windows     | Linux                                                      | macOS            |
+|--------------------------|-------------|------------------------------------------------------------|------------------|
+| Administrator / root     | Raw socket  | Raw socket                                                 | Raw socket       |
+| An unprivileged account  | Refused     | Datagram socket, if `net.ipv4.ping_group_range` allows it  | Datagram socket  |
+
+* **macOS** gives a datagram ICMP socket to any account, so the packaged agent
+  (which runs as `_nsclient`) can ping out of the box.
+* **Linux** gives one to the groups inside the `net.ipv4.ping_group_range`
+  sysctl. Many distributions open it to everyone; where it is closed (`1 0`),
+  either widen it to include the agent's group or grant the agent
+  `CAP_NET_RAW`. When neither socket can be opened the check fails with the
+  raw socket's error, `open: Operation not permitted`.
+* Over a datagram socket on Linux the kernel delivers the reply without its IP
+  header, so **`ttl` is `unknown`** there. `loss`, `time` and `jitter` are
+  unaffected, and macOS keeps the header and so the TTL.
+* A datagram socket only lets echo requests out. The `size`, `count`, `ttl=`
+  and `payload` options work on both kinds.
 
 #### Packet size
 
@@ -2975,11 +3015,11 @@ Invalid size: 99999 (expected 0-65507)
 <a id="check_ping_sources"></a>
 #### Data sources and privileges
 
-| Source                                                         | Provides                | Privilege | Requires                                                                | Notes  |
-|----------------------------------------------------------------|-------------------------|-----------|-------------------------------------------------------------------------|--------|
-| ICMP / ICMPv6 echo over a raw socket (`boost::asio::ip::icmp`) | loss, time, jitter, ttl | elevated  | Name resolution of the host<br>ICMP echo allowed between agent and host | note 1 |
+| Source                                                                                      | Provides                | Privilege   | Requires                                                                | Notes  |
+|---------------------------------------------------------------------------------------------|-------------------------|-------------|-------------------------------------------------------------------------|--------|
+| ICMP / ICMPv6 echo over a raw socket, or a datagram ICMP socket when the raw one is refused | loss, time, jitter, ttl | conditional | Name resolution of the host<br>ICMP echo allowed between agent and host | note 1 |
 
-1. Administrator or LocalSystem on Windows; root or `CAP_NET_RAW` on Linux (the socket is `SOCK_RAW`, so `net.ipv4.ping_group_range` does not help); root on macOS.
+1. Elevated on Windows (Administrator or LocalSystem), where a raw socket is the only kind. None on macOS, which opens a datagram ICMP socket for any account. On Linux none when the agent's group is inside `net.ipv4.ping_group_range`, otherwise root or `CAP_NET_RAW`. *Without it:* The check fails with "open: Operation not permitted" (or "Permission denied"). Over a datagram socket on Linux `ttl` is `unknown`, because the kernel does not hand up the IP header.
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 

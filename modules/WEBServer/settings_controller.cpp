@@ -590,7 +590,7 @@ void settings_controller::command(Mongoose::Request &request, boost::smatch &wha
           refused["apply_command"] = "nscp settings --apply-pending";
         }
         refused["enable_command"] = "nscp settings --service-writable on";
-        response.setCode(409, "Conflict");
+        response.setCode(409);
         // Said explicitly: only a 200 is taken for JSON by default, and the
         // client has to read this answer to tell it from a failure.
         response.get_headers()["Content-Type"] = "application/json";

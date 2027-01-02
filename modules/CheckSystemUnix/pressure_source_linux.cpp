@@ -12,15 +12,26 @@
 
 namespace pressure {
 
-sample read_pressure() {
-  sample out;
+std::vector<resource> read_resources() {
+  std::vector<resource> out;
   for (const char *name : {"cpu", "memory", "io"}) {
     const std::string content = procfs::read_file(std::string("/proc/pressure/") + name);
     if (content.empty()) continue;
     resource r;
     r.name = name;
-    if (parse_psi(content, r)) out.resources.push_back(r);
+    if (parse_psi(content, r)) out.push_back(r);
   }
+  return out;
+}
+
+const char *unavailable_reason() {
+  return "No pressure stall information: /proc/pressure is missing or cannot be read (it needs Linux 4.20 or later with PSI enabled; some distributions "
+         "need the kernel parameter psi=1)";
+}
+
+sample read_pressure() {
+  sample out;
+  out.resources = read_resources();
   unsigned long long faults = 0;
   if (parse_vmstat_value(procfs::read_file("/proc/vmstat"), "pgmajfault", faults)) {
     out.has_major_faults = true;

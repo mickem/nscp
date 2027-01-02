@@ -200,6 +200,7 @@ TEST_F(CheckSystemModule, EveryCheckIsDispatched) {
       {&CheckSystem::check_temperature, "check_temperature"},
       {&CheckSystem::check_sensors, "check_sensors"},
       {&CheckSystem::check_battery, "check_battery"},
+      {&CheckSystem::check_pressure, "check_pressure"},
   };
   for (const auto &c : checks) {
     const response_type r = run(c.first, c.second, {"no-such-option=1"});

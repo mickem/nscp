@@ -18,6 +18,7 @@
 
 #include "event_store.hpp"
 #include "events_controller.hpp"
+#include "exporters_controller.hpp"
 #include "failures_controller.hpp"
 #include "log_controller.hpp"
 #include "login_controller.hpp"
@@ -609,6 +610,146 @@ TEST_F(RestControllersTest, OpenMetricsAnswersInTheDialectTheScraperAskedFor) {
   const auto openmetrics = send(controller, request);
   EXPECT_EQ(openmetrics->getBody(), "openmetrics body");
   EXPECT_EQ(openmetrics->get_headers()["Content-Type"].find("application/openmetrics-text; version=1.0.0"), 0u);
+}
+
+// --- /exporters -------------------------------------------------------------
+
+class ExportersControllerTest : public RestControllersTest {
+ protected:
+  exporters_controller controller{2, session, &core, 1};
+
+  static void serve_exec(const std::string &message, const PB::Common::ResultCode code = PB::Common::ResultCode::OK) {
+    g_core.on_exec = [code, message](const exec_call &, PB::Commands::ExecuteResponseMessage &out) {
+      PB::Commands::ExecuteResponseMessage::Response *payload = out.add_payload();
+      payload->set_result(code);
+      payload->set_message(message);
+      return true;
+    };
+  }
+  static string_list arguments_of(const exec_call &call) {
+    return string_list(call.request.payload(0).arguments().begin(), call.request.payload(0).arguments().end());
+  }
+};
+
+TEST_F(ExportersControllerTest, EachRouteNeedsItsOwnGrant) {
+  serve_exec("Status: 200\nContent-Type: text/plain\n\nup 1\n");
+  expect_forbidden(controller, "GET", "/api/v2/exporters");
+  expect_forbidden(controller, "GET", "/api/v2/exporters/node/metrics");
+
+  // Reading the agent's own metrics says nothing about an exporter's.
+  grant("openmetrics.list");
+  grant("metrics.list");
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/node/metrics")->getCode(), HTTP_FORBIDDEN);
+  // And reading an exporter does not list what is configured.
+  grant("exporters.get");
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters")->getCode(), HTTP_FORBIDDEN);
+  EXPECT_TRUE(g_core.execs.empty());
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/node/metrics")->getCode(), HTTP_OK);
+}
+
+// `exporters module` names the instance to ask when the module is loaded
+// under an alias; without it the module is asked by its own name.
+TEST_F(ExportersControllerTest, AsksTheModuleNamedByTheSetting) {
+  grant("exporters.get");
+  serve_exec("Status: 200\nContent-Type: text/plain\n\nup 1\n");
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/node/metrics")->getCode(), HTTP_OK);
+  EXPECT_EQ(g_core.execs.back().target, "PrometheusExporters");
+
+  exporters_controller aliased{2, session, &core, 1, "second"};
+  EXPECT_EQ(send(aliased, "GET", "/api/v2/exporters/node/metrics")->getCode(), HTTP_OK);
+  EXPECT_EQ(g_core.execs.back().target, "second");
+
+  // And says which one it was when that instance is not there.
+  g_core.on_exec = [](const exec_call &, PB::Commands::ExecuteResponseMessage &) { return true; };
+  const auto missing = send(aliased, "GET", "/api/v2/exporters/node/metrics");
+  EXPECT_EQ(missing->getCode(), HTTP_SERVICE_UNAVAILABLE);
+  EXPECT_NE(missing->getBody().find("The second module did not answer"), std::string::npos) << missing->getBody();
+}
+
+TEST_F(ExportersControllerTest, ServesTheExportersBodyAndContentType) {
+  grant("exporters.get");
+  serve_exec("Status: 200\nContent-Type: application/openmetrics-text; version=1.0.0; charset=utf-8\n\n# TYPE up gauge\nup 1\n\n# EOF\n");
+  Mongoose::Request request = make_request("GET", "/api/v2/exporters/node/metrics");
+  request.get_headers()["Accept"] = "application/openmetrics-text;version=1.0.0";
+  const auto response = send(controller, request);
+  EXPECT_EQ(response->getCode(), HTTP_OK);
+  // Byte for byte, the empty line inside the body included.
+  EXPECT_EQ(response->getBody(), "# TYPE up gauge\nup 1\n\n# EOF\n");
+  EXPECT_EQ(response->get_headers()["Content-Type"], "application/openmetrics-text; version=1.0.0; charset=utf-8");
+  EXPECT_EQ(response->get_headers()["Vary"], "Accept");
+
+  ASSERT_EQ(g_core.execs.size(), 1u);
+  EXPECT_EQ(g_core.execs.back().target, "PrometheusExporters");
+  EXPECT_EQ(g_core.execs.back().request.payload(0).command(), "scrape");
+  EXPECT_EQ(arguments_of(g_core.execs.back()),
+            (string_list{"--name", "node", "--with-headers", "--accept=application/openmetrics-text;version=1.0.0"}));
+}
+
+TEST_F(ExportersControllerTest, ACallerCanOnlyNameAnExporter) {
+  grant("exporters.get");
+  serve_exec("Status: 200\n\nup 1\n");
+  // Nothing that is not a plain name reaches the module as an argument.
+  for (const std::string &bad : string_list{"--help", "a.b", "a%20b", "a:9100", std::string(65, 'a')}) {
+    EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/" + bad + "/metrics")->getCode(), HTTP_BAD_REQUEST) << bad;
+  }
+  EXPECT_TRUE(g_core.execs.empty());
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/win_1-b/metrics")->getCode(), HTTP_OK);
+  // No Accept from the caller: the module's default applies.
+  EXPECT_EQ(arguments_of(g_core.execs.back()), (string_list{"--name", "win_1-b", "--with-headers"}));
+}
+
+TEST_F(ExportersControllerTest, TheModulesStatusBecomesTheHttpStatus) {
+  grant("exporters.get");
+  serve_exec("Status: 404\nContent-Type: text/plain; charset=utf-8\n\nNo exporter named 'node' is configured.\n");
+  const auto missing = send(controller, "GET", "/api/v2/exporters/node/metrics");
+  EXPECT_EQ(missing->getCode(), HTTP_NOT_FOUND);
+  EXPECT_EQ(missing->getBody(), "No exporter named 'node' is configured.\n");
+
+  serve_exec("Status: 502\nContent-Type: text/plain; charset=utf-8\n\nExporter 'node' could not be read: connection refused\n");
+  const auto down = send(controller, "GET", "/api/v2/exporters/node/metrics");
+  EXPECT_EQ(down->getCode(), 502);
+  EXPECT_NE(down->getBody().find("connection refused"), std::string::npos);
+}
+
+TEST_F(ExportersControllerTest, AModuleThatIsNotLoadedIsA503) {
+  grant("exporters.get");
+  grant("exporters.list");
+  // Nothing answers: the core has no such module.
+  g_core.on_exec = [](const exec_call &, PB::Commands::ExecuteResponseMessage &) { return true; };
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/node/metrics")->getCode(), HTTP_SERVICE_UNAVAILABLE);
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters")->getCode(), HTTP_SERVICE_UNAVAILABLE);
+
+  serve_exec("it broke", PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/node/metrics")->getCode(), HTTP_SERVER_ERROR);
+  // An answer that is not framed is never passed on as metrics.
+  serve_exec("up 1\n");
+  EXPECT_EQ(send(controller, "GET", "/api/v2/exporters/node/metrics")->getCode(), HTTP_SERVER_ERROR);
+}
+
+TEST_F(ExportersControllerTest, ListsWhatTheModuleReports) {
+  grant("exporters.list");
+  serve_exec(R"([{"name":"node","state":"running"}])");
+  const auto response = send(controller, "GET", "/api/v2/exporters");
+  EXPECT_EQ(response->getBody(), R"([{"name":"node","state":"running"}])");
+  EXPECT_EQ(response->get_headers()["Content-Type"], "application/json");
+  EXPECT_EQ(g_core.execs.back().request.payload(0).command(), "list");
+  EXPECT_EQ(arguments_of(g_core.execs.back()), string_list{"--json"});
+}
+
+TEST(ExportersFraming, ReadsStatusTypeAndBody) {
+  exporters_web::framed_reply reply;
+  ASSERT_TRUE(exporters_web::parse_framed("Status: 200\nContent-Type: text/plain\n\na 1\n\nb 2\n", reply));
+  EXPECT_EQ(reply.status, 200);
+  EXPECT_EQ(reply.content_type, "text/plain");
+  EXPECT_EQ(reply.body, "a 1\n\nb 2\n");
+  ASSERT_TRUE(exporters_web::parse_framed("Status: 502\n\n", reply));
+  EXPECT_EQ(reply.status, 502);
+  EXPECT_EQ(reply.content_type, "");
+  EXPECT_EQ(reply.body, "");
+  for (const std::string &bad : string_list{"", "up 1\n", "Status: 200", "Status: 200\n", "Status: abc\n\n", "Status: 99\n\n", "Status: 1000\n\n", "Content-Type: x\n\nbody",
+                                "Status 200\n\n"}) {
+    EXPECT_FALSE(exporters_web::parse_framed(bad, reply)) << bad;
+  }
 }
 
 // --- /tags ------------------------------------------------------------------

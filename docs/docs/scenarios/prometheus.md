@@ -86,9 +86,10 @@ built-in `full` role has `*` (everything), so the `admin` user can scrape
 without further configuration — but a dedicated user is better practice.
 
 The WEB module ships a `metrics` role for exactly this
-(`public,metrics.list,openmetrics.list,login.get`): it reads
-`/api/v2/openmetrics` and `/api/v2/metrics` and can do nothing else — in
-particular it cannot run checks.
+(`public,metrics.list,openmetrics.list,login.get,exporters.get`): it reads
+`/api/v2/openmetrics`, `/api/v2/metrics` and the metrics of any
+[exporter the agent fronts](prometheus-exporters.md), and can do nothing else
+— in particular it cannot run checks.
 
 ```ini
 [/settings/WEB/server/users/prometheus]

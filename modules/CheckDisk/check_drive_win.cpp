@@ -1086,6 +1086,12 @@ std::vector<storage_facts::volume> storage_facts::gather() {
     if (drive_type != DRIVE_REMOTE) {
       ULARGE_INTEGER available, total, total_free;
       if (GetDiskFreeSpaceEx(root.c_str(), &available, &total, &total_free)) v.size_bytes = total.QuadPart;
+      DWORD component = 0, flags = 0;
+      if (GetVolumeInformation(root.c_str(), nullptr, 0, nullptr, &component, &flags, nullptr, 0)) {
+        v.options = (flags & FILE_READ_ONLY_VOLUME) ? "ro" : "rw";
+        if (flags & FILE_VOLUME_IS_COMPRESSED) v.options += ",compressed";
+        v.max_file_length = component;
+      }
     }
     volumes.push_back(v);
   }

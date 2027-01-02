@@ -346,6 +346,7 @@ describe("NCPA server", () => {
             CheckDisk: "enabled",
           },
           [FACTS]: { os: "true" },
+          "/settings/disk/facts": { "storage.volumes": "true" },
           // The processes' CPU use is the collector's on Windows.
           ...(onWindows ? { "/settings/system/windows": { "process cpu": true } } : {}),
         },
@@ -525,6 +526,10 @@ describe("NCPA server", () => {
         "processor",
         ...(os.type() === "Linux" ? ["os_release"] : []),
       ]);
+      const processor = { x64: "x86_64", arm64: "aarch64" }[os.arch() as "x64" | "arm64"];
+      if (onWindows) expect(system.processor).toBe(process.env.PROCESSOR_IDENTIFIER);
+      else if (onDarwin) expect(system.processor).toMatch(/^(arm|i386)$/);
+      else expect(system.processor).toBe(processor);
       // time.tzname: the names of standard and of daylight time.
       expect(system.timezone).toHaveLength(2);
       expect(system.timezone.every((zone: string) => zone !== "")).toBe(true);
@@ -635,6 +640,48 @@ describe("NCPA server", () => {
       expect(unwrap((await get(`/api/plugins?token=${TOKEN}`).expect(200)).body)).toEqual(
         expect.arrayContaining(["check_cpu"]),
       );
+    });
+
+    it("counts the users with their names in the text", async () => {
+      const user = (await get(`/api/user?token=${TOKEN}`).expect(200)).body.user;
+      expect(user.countlist).toEqual([user.count[0], `[${user.list[0].join(",")}] users`]);
+      const res = await get(
+        `/api/user/countlist?token=${TOKEN}&check=1&warning=1000&critical=2000`,
+      ).expect(200);
+      expect(res.body.stdout).toMatch(
+        /^OK: Countlist was \d+ \[.*\] users \| 'countlist'=\d+;1000;2000;$/,
+      );
+    });
+
+    it("shows the mount options and the name limits of the disks the facts list", async () => {
+      type Disk = {
+        fstype: string;
+        opts?: string;
+        max_file_length?: number;
+        max_path_length?: number;
+      };
+      // A container may have no such file system, and then nothing to look at.
+      const stored = async () =>
+        Object.values(
+          (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical as Record<
+            string,
+            Disk
+          >,
+        ).filter((d) => ["ext4", "xfs", "btrfs", "NTFS"].includes(d.fstype));
+      // The facts round that reads them can still be running.
+      const deadline = Date.now() + 30_000;
+      let disks = await stored();
+      while (Date.now() < deadline && disks.some((d) => d.opts === undefined)) {
+        await new Promise((r) => setTimeout(r, 500));
+        disks = await stored();
+      }
+      if (onWindows) expect(disks.length).toBeGreaterThan(0);
+      for (const d of disks) {
+        expect(d.opts).toMatch(/^r[ow](,|$)/);
+        expect(d.max_file_length).toBe(255);
+        if (onWindows) expect(d.max_path_length).toBeUndefined();
+        else expect(d.max_path_length).toBe(4096);
+      }
     });
 
     (onWindows ? it : it.skip)(
@@ -995,6 +1042,7 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
+      expect(iniValue(nscp.settingsFile, "/settings/disk/facts", "storage.volumes")).toBe("true");
       if (onWindows) {
         expect(iniValue(nscp.settingsFile, "/settings/system/windows", "process cpu")).toBe("true");
       }

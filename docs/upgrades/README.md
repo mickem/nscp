@@ -92,6 +92,72 @@ unknown `action`, a directory that is neither `next` nor a version number, and
 a body without a bold title. `--render docs/docs` writes the assembled pages over the stubs, for
 a documentation build that does not run mkdocs from this repository.
 
+## The feed
+
+The build also publishes the notes as data, `upgrades.json` at the root of the
+site (`https://nsclient.org/upgrades.json`; `python3 docs/hooks/notes.py --json
+FILE` writes it without building the site). It is not a second list to keep in
+step with the page: the same hook writes both from the same note files in the
+same build. The published one is built by the site repository
+(`www.nsclient.org`), which carries a copy of the hook and of the notes of the
+releases that are out - so it has no `next`. The agent's web UI reads it to
+show an operator what an upgrade would change for them - *Upgrade notes* in
+the menu, and a card on the dashboard - and a command line client is meant to
+read the same file. So its shape is a contract:
+
+```json
+{
+  "schema": 1,
+  "page": "https://nsclient.org/docs/setup/upgrading/",
+  "areas": {"service": ["core", "filters", "packaging"], "docs": ["docs"]},
+  "names": {"CheckSystemUnix": "CheckSystem"},
+  "versions": [
+    {"version": "next", "released": false, "notes": [
+      {"id": "check-ping-unprivileged", "title": "…", "icon": "🔧",
+       "modules": ["CheckNet"], "action": "none", "security": false,
+       "body": "**…** Markdown, links absolute."}
+    ]},
+    {"version": "0.30.2", "released": true, "notes": []}
+  ]
+}
+```
+
+`versions` is newest first, `next` (`released: false`) above every release;
+`id` is the note's file name and is unique within its version; `title` is the
+bold lead-in as plain text; `body` is the note as written, with its links
+pointed at the site. A reader picks the notes for an upgrade *from* one
+version *to* another like this, and every reader has to agree on it:
+
+1. keep the versions newer than *from*, up to and including *to* (compare the
+   numbers part by part; `next` is newer than any of them);
+2. of their notes, keep those tagged with a module the agent has enabled, or
+   with one of the `areas.service` tags - the agent itself, which every
+   installation runs. A note tagged only `docs` concerns no agent.
+
+A tag is the module's directory, which is not always the name the agent
+reports: `CheckSystemUnix` builds as `CheckSystem`. `names` maps such a tag to
+the reported name (`MODULE_NAMES` in `notes.py`; the test holds it to the
+`module.json` files), and a reader compares `names[tag]`, or the tag itself
+where it has no entry, with the agent's module list. Two tags can then share a
+name, and an agent does not say which of the two it is: one running
+`CheckSystem` is shown the notes tagged `CheckSystem` and those tagged
+`CheckSystemUnix`. A reader that does not know which modules the agent runs -
+the list is loading, or the caller may not read it - must not treat that as
+"none": it waits, or shows every module's notes and says so.
+
+`action` (`required`, `conditional`, `none`) and `security` are there to
+narrow the result further. The web UI's copy of these rules is
+`web/src/upgrades/feed.ts`.
+
+Adding a key is not a change of shape: readers ignore what they do not know.
+Anything an existing reader would misread - a key renamed or removed, a new
+`action` - is, and needs `FEED_SCHEMA` in `notes.py` raised; a reader refuses a
+`schema` newer than the one it was written for rather than guess. The web UI
+fetches the file from the browser, so the site has to serve it with
+`Access-Control-Allow-Origin`, and the agent's Content-Security-Policy names
+the host (`libs/mongoose-cpp/Helpers.cpp`): moving the file means changing
+both.
+
 ## What goes here
 
 The same content as the release's *Upgrade notes*: breaking changes, behaviour

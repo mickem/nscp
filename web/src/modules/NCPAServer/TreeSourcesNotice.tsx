@@ -1,7 +1,7 @@
 // Says whether what the built-in tree is answered from is there - the system
-// module, CheckDisk, CheckSecurity and the `os` facts - and switches the facts on when
-// they are off. The facts key belongs to the system module, so this writes its
-// settings rather than staging them with the page's own.
+// module, CheckDisk, CheckSecurity and the `os` and `storage.volumes` facts - and
+// switches the facts on when they are off. The facts keys belong to the other
+// modules, so this writes their settings rather than staging them with the page's own.
 import { Alert, AlertTitle, Button, Stack } from "@mui/material";
 import { useState } from "react";
 import { useGetModulesQuery, useGetSettingsDescriptionsQuery, useUpdateSettingsMutation } from "../../api/api.ts";
@@ -19,11 +19,14 @@ export default function TreeSourcesNotice() {
     modules?.map((m) => m.id),
   );
   const facts = state.osFactsOff;
-  // The key is off because a variable of the agent says so: not ours to flip.
-  const factsVariable =
-    facts === null ? undefined : descriptions.find((d) => d.path === facts.path && d.key === "os")?.overridden_by;
+  const volumes = state.volumeFactsOff;
+  // A key that is off because a variable of the agent says so is not ours to flip.
+  const variableFor = (off: { path: string } | null, key: string) =>
+    off === null ? undefined : descriptions.find((d) => d.path === off.path && d.key === key)?.overridden_by;
+  const factsVariable = variableFor(facts, "os");
+  const volumesVariable = variableFor(volumes, "storage.volumes");
 
-  if (!state.systemMissing && !state.usersMissing && !state.diskMissing && facts === null) {
+  if (!state.systemMissing && !state.usersMissing && !state.diskMissing && facts === null && volumes === null) {
     return (
       <Alert severity="success" variant="outlined">
         cpu, memory, interface, services, processes and system are answered by CheckSystem's checks and os facts, disk
@@ -32,10 +35,10 @@ export default function TreeSourcesNotice() {
     );
   }
 
-  const collect = async (path: string) => {
+  const collect = async (path: string, key: string) => {
     setBusy(true);
     try {
-      await updateSettings({ path, key: "os", value: "true" }).unwrap();
+      await updateSettings({ path, key, value: "true" }).unwrap();
     } finally {
       setBusy(false);
     }
@@ -67,7 +70,7 @@ export default function TreeSourcesNotice() {
           role="alert"
           action={
             factsVariable ? undefined : (
-              <Button color="inherit" size="small" disabled={busy} onClick={() => void collect(facts.path)}>
+              <Button color="inherit" size="small" disabled={busy} onClick={() => void collect(facts.path, "os")}>
                 Collect OS facts
               </Button>
             )
@@ -78,6 +81,29 @@ export default function TreeSourcesNotice() {
           which are not collected.{" "}
           {factsVariable
             ? `They are switched off by the environment variable ${factsVariable}; change it and restart the agent.`
+            : "The change takes effect when the configuration is saved and reloaded."}
+        </Alert>
+      )}
+      {volumes !== null && (
+        <Alert
+          severity="info"
+          action={
+            volumesVariable ? undefined : (
+              <Button
+                color="inherit"
+                size="small"
+                disabled={busy}
+                onClick={() => void collect(volumes.path, "storage.volumes")}
+              >
+                Collect volume facts
+              </Button>
+            )
+          }
+        >
+          A disk shows no opts, max_file_length and max_path_length: they come from CheckDisk's volume facts, which are
+          not collected.{" "}
+          {volumesVariable
+            ? `They are switched off by the environment variable ${volumesVariable}; change it and restart the agent.`
             : "The change takes effect when the configuration is saved and reloaded."}
         </Alert>
       )}

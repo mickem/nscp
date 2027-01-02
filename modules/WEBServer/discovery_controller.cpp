@@ -54,11 +54,11 @@ void discovery_controller::run_probe(Mongoose::Request &request, boost::smatch &
   if (result.code == 404) {
     response.setCodeNotFound(result.body);
   } else if (result.code == 409) {
-    response.setCode(409, "Conflict");
+    response.setCode(409);
     response.get_headers()["Content-Type"] = "application/json";
     response.append(result.body);
   } else if (result.code == 429) {
-    response.setCode(429, "Too Many Requests");
+    response.setCode(429);
     response.append(result.body);
   } else if (result.code != 200) {
     response.setCodeServerError(result.body);

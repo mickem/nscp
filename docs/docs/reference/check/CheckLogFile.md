@@ -232,6 +232,7 @@ CRITICAL: Hostname=web02 WaitingUpdates=7, Hostname=db01 WaitingUpdates=23|'coun
 |----------|---------------------------------------------------|----------------|-------------|--------|
 | Windows  | `CreateFileW` + `ReadFile` on a local or UNC path | rows and cells | conditional | note 1 |
 | Linux    | `open` + `read` on a local path                   | rows and cells | conditional | note 2 |
+| macOS    | `open` + `read` on a local path                   | rows and cells | conditional | note 2 |
 
 1. The agent's account must be able to read the file (for a UNC path, the share). Paths are also held against `file access` in `[/settings/logfile]`. *Without it:* "Failed to open &lt;path&gt;: &lt;error&gt;"
 2. The agent's account must be able to read the file. Paths are also held against `file access` in `[/settings/logfile]`. *Without it:* "Failed to open &lt;path&gt;: &lt;error&gt;"
@@ -679,6 +680,8 @@ UNKNOWN: Nothing found|'count'=0;0;0
 | Windows  | Agent storage (`logfile.bookmarks` context)       | the resume position for `bookmark=` | none        |        |
 | Linux    | The named text file(s), read with `std::ifstream` | lines and their split columns       | conditional | note 1 |
 | Linux    | Agent storage (`logfile.bookmarks` context)       | the resume position for `bookmark=` | none        |        |
+| macOS    | The named text file(s), read with `std::ifstream` | lines and their split columns       | conditional | note 1 |
+| macOS    | Agent storage (`logfile.bookmarks` context)       | the resume position for `bookmark=` | none        |        |
 
 1. The agent's account must be able to read each file. Paths are also held against `file access` in `[/settings/logfile]`. *Without it:* "Failed to open file: &lt;path&gt;"
 

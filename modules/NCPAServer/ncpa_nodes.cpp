@@ -390,7 +390,7 @@ bool find_target(const std::vector<std::string> &path, const platform os, const 
     return false;
   }
   if (path.size() == 2 && path[0] == "system" && path[1] == "uptime") return set("uptime", sh::spec("uptime", sh::above, sh::unit_seconds), false);
-  if (path.size() == 2 && path[0] == "user" && path[1] == "count") return set("user", sh::spec("count", sh::above), false);
+  if (path.size() == 2 && path[0] == "user" && (path[1] == "count" || path[1] == "countlist")) return set("user", sh::spec("count", sh::above), false);
   return false;
 }
 
@@ -418,6 +418,15 @@ bool scale_range(const std::string &text, const double factor, const std::string
 void read_string(const PB::Facts::Object &object, const std::string &key, std::string &out) {
   for (const PB::Facts::Field &field : object.fields()) {
     if (field.key() == key && field.value().kind_case() == PB::Facts::Value::kStringValue) out = field.value().string_value();
+  }
+}
+
+// A positive whole number, whichever of the two integer kinds it was written as.
+void read_number(const PB::Facts::Object &object, const std::string &key, long long &out) {
+  for (const PB::Facts::Field &field : object.fields()) {
+    if (field.key() != key) continue;
+    if (field.value().kind_case() == PB::Facts::Value::kIntValue) out = field.value().int_value();
+    if (field.value().kind_case() == PB::Facts::Value::kUintValue) out = static_cast<long long>(field.value().uint_value());
   }
 }
 
@@ -452,6 +461,26 @@ os_facts parse_os_facts(const std::string &envelope) {
       read_string(*release, key, v);
       if (!v.empty()) out.release.emplace_back(key, v);
     }
+  }
+  return out;
+}
+
+volume_map parse_volume_facts(const std::string &envelope) {
+  volume_map out;
+  PB::Facts::FactsResponseMessage message;
+  if (envelope.empty() || !message.ParseFromString(envelope) || message.payload_size() == 0) return out;
+  const PB::Facts::FactsResponseMessage::Response &payload = message.payload(0);
+  if (!payload.has_facts() || payload.facts().kind_case() != PB::Facts::Value::kListValue) return out;
+  for (const PB::Facts::Value &record : payload.facts().list_value().values()) {
+    if (record.kind_case() != PB::Facts::Value::kObjectValue) continue;
+    std::string id;
+    volume_facts v;
+    read_string(record.object_value(), "id", id);
+    read_string(record.object_value(), "type", v.type);
+    read_string(record.object_value(), "options", v.options);
+    read_number(record.object_value(), "max_file_length", v.max_file_length);
+    read_number(record.object_value(), "max_path_length", v.max_path_length);
+    if (!id.empty()) out[id] = v;
   }
   return out;
 }
@@ -757,8 +786,8 @@ bool parse_cpu(const std::string &message, node_ptr &out) {
   }
   const auto cpu = std::make_shared<parent_node>("cpu");
   cpu->add(leaf("count", values_type{value::from_int(static_cast<long long>(rows.size()))}, "cores", false));
-  // NCPA reports cpu/{user,system,idle} as cumulative milliseconds of CPU time
-  // (psutil.cpu_times()); check_cpu measures the same quantities as a share of
+  // NCPA reports cpu/{user,system,idle} as the CPU time since boot
+  // (psutil.cpu_times(), seconds that NCPA labels "ms"); check_cpu measures the same quantities as a share of
   // its window, and that is what these report - with a "%" unit that says so.
   cpu->add(leaf("idle", std::move(idle), "%", false));
   cpu->add(leaf("percent", std::move(load), "%", false));
@@ -894,6 +923,22 @@ bool parse_disk_io(const std::string &message, std::vector<disk_io_row> &rows) {
   return true;
 }
 
+void add_volume_facts(std::vector<disk_row> &rows, const volume_map &volumes, const platform os) {
+  for (disk_row &r : rows) {
+    const auto it = volumes.find(r.drive);
+    if (it == volumes.end()) continue;
+    const volume_facts &v = it->second;
+    r.opts = v.options;
+    if (os == platform::windows && !r.opts.empty()) {
+      if (r.opts.compare(0, 2, "ro") == 0) r.opts += ",readonly";
+      // A volume mounted in a folder (C:\data\) has no type in psutil.
+      if (r.drive.size() <= 3 && !v.type.empty()) r.opts += "," + v.type;
+    }
+    r.max_file_length = v.max_file_length;
+    r.max_path_length = v.max_path_length;
+  }
+}
+
 node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io_row> &physical) {
   const auto logical = std::make_shared<parent_node>("logical");
   for (const disk_row &r : rows) {
@@ -906,10 +951,11 @@ node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io
     const double percent = r.size > 0 ? std::round((1000.0 * r.used) / r.size) / 10.0 : 0;
     const auto device = leaf("device_name", values_type{value::from_string(r.device)}, "", false);
     // NCPA's order, which is the order of the check line's secondary values.
-    // The values it reads from elsewhere - max_file_length, max_path_length,
-    // opts - have no source here and are left out.
+    // max_file_length, max_path_length and opts are from the facts, and left
+    // out of a disk they do not have.
     d->add(leaf("used_percent", values_type{value::from_double(percent)}, "%"));
     d->add(leaf("used", values_type{as_int(r.used)}, "B"));
+    if (r.max_file_length > 0) d->add(leaf("max_file_length", values_type{as_int(static_cast<double>(r.max_file_length))}, ""));
     const bool inodes = r.inodes >= 0;
     if (inodes) d->add(leaf("inodes_used", values_type{as_int(r.inodes_used)}, "inodes"));
     d->add(leaf("free", values_type{as_int(r.free)}, "B"));
@@ -920,6 +966,8 @@ node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io
     }
     if (!r.filesystem.empty()) d->add(leaf("fstype", values_type{value::from_string(r.filesystem)}, ""));
     d->add(leaf("total", values_type{as_int(r.size)}, "B"));
+    if (r.max_path_length > 0) d->add(leaf("max_path_length", values_type{as_int(static_cast<double>(r.max_path_length))}, ""));
+    if (!r.opts.empty()) d->add(leaf("opts", values_type{value::from_string(r.opts)}, ""));
     if (inodes) {
       // NCPA rounds this one up, to a whole percent.
       const double ip = r.inodes > 0 ? std::ceil((100.0 * r.inodes_used) / r.inodes) : 0;
@@ -1380,6 +1428,16 @@ std::string machine_name(const os_facts &os) {
   return os.arch;
 }
 
+// What Python's platform.processor() answers: the CPU's identifier on Windows
+// and `uname -p` elsewhere. On Linux that is the machine name or, where the
+// distribution's uname does not know it (Debian), nothing; the machine name
+// says more.
+std::string processor_name(const os_facts &os) {
+  if (os.family == "windows" && !os.processor.empty()) return os.processor;
+  if (os.family == "darwin") return os.arch == "arm64" ? "arm" : os.arch == "x86_64" ? "i386" : os.arch;
+  return machine_name(os);
+}
+
 // What Python's platform.release() answers on Windows: its own name for the
 // product, by the version it is at least ("10.0.26100" on a server is
 // "2025Server"). Empty for a version that cannot be read.
@@ -1432,8 +1490,7 @@ node_ptr build_system(const os_facts &os, const std::string &host_name, const tr
   text("agent_version", options.expose_version ? options.agent_version : std::string("hidden"));
   // NCPA reports platform.system(): Linux, Windows, Darwin.
   text("system", str::no_locale::capitalize(os.family));
-  // What Python's platform.processor() answers on Linux: the architecture.
-  text("processor", os.arch);
+  text("processor", processor_name(os));
   // NCPA reads the os-release file, which only Linux has; the fact holds the
   // same fields on macOS too.
   if (os.family == "linux" && !os.release.empty()) {
@@ -1451,6 +1508,8 @@ node_ptr build_user(const std::vector<std::string> &users) {
   names.reserve(users.size());
   for (const std::string &name : users) names.push_back(value::from_string(name));
   user->add(leaf("list", std::move(names), "users", false));
+  // The count with the names in its unit, so a check's text says who is on.
+  user->add(leaf("countlist", values_type{value::from_int(static_cast<long long>(users.size()))}, "[" + boost::algorithm::join(users, ",") + "] users"));
   return user;
 }
 
@@ -1552,7 +1611,10 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       if (!physical.empty()) return build_disk({}, physical);
       return std::make_shared<parent_node>("disk");
     }
-    if (!logical_bound) return build_disk(rows, physical);
+    if (!logical_bound) {
+      if (src.volumes) add_volume_facts(rows, src.volumes(), src.os_platform);
+      return build_disk(rows, physical);
+    }
     std::vector<disk_row> one;
     for (const disk_row &r : rows) {
       if (disk_name(r.drive) == check->subject && !excluded_filesystem(r.filesystem)) one.push_back(r);
