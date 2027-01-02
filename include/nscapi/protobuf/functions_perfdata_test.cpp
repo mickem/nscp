@@ -16,7 +16,7 @@ std::string do_parse(const std::string& str, const std::size_t max_length = nsca
 }
 
 TEST(PerfDataTest, fractions) {
-  EXPECT_EQ("'aaa'=1.23374g;0.12345;4.47538;2.23747;5.94849", do_parse("aaa=1.2337399999999999999g;0.123456;4.4753845;2.2374742;5.9484945"));
+  EXPECT_EQ("'aaa'=1.23374g;0.12346;4.47538;2.23747;5.94849", do_parse("aaa=1.2337399999999999999g;0.123456;4.4753845;2.2374742;5.9484945"));
 }
 
 TEST(PerfDataTest, empty_string) { EXPECT_EQ("", do_parse("")); }
@@ -71,7 +71,7 @@ TEST(PerfDataTest, float_value_rounding_2) {
 #if (_MSC_VER == 1700)
   EXPECT_EQ("'aaa'=1.0001g;1.02;1.03;1.04;1.05", do_parse("aaa=1.0001g;1.02;1.03;1.04;1.05"));
 #else
-  EXPECT_EQ("'aaa'=1.00009g;1.02;1.03;1.04;1.05", do_parse("aaa=1.0001g;1.02;1.03;1.04;1.05"));
+  EXPECT_EQ("'aaa'=1.0001g;1.02;1.03;1.04;1.05", do_parse("aaa=1.0001g;1.02;1.03;1.04;1.05"));
 #endif
 }
 

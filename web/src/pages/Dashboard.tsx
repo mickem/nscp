@@ -14,6 +14,7 @@ import DiskIoWidget from "../components/DiskIoWidget.tsx";
 import DiskFreeWidget from "../components/DiskFreeWidget.tsx";
 import TagsWidget from "../components/TagsWidget.tsx";
 import FailedChecksWidget from "../components/FailedChecksWidget.tsx";
+import UpgradeNotesWidget from "../components/UpgradeNotesWidget.tsx";
 
 const REFRESH_RATES = [
   { label: "Off", value: 0 },
@@ -187,6 +188,7 @@ export default function Dashboard() {
         )}
         <TagsWidget />
         <FailedChecksWidget />
+        <UpgradeNotesWidget />
       </Grid>
     </Box>
   );

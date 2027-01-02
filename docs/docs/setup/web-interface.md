@@ -96,9 +96,9 @@ allow insecure = false
 |--------------|----------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
 | `full`       | `*`                                                                                          | Administration: settings, modules, scripts.                              |
 | `client`     | `public,info.get,info.get.version,queries.list,queries.get,queries.execute,aliases.list,login.get,modules.list` | A monitoring client that also browses the agent.       |
-| `monitoring` | `public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get`       | A monitoring server running checks with arguments, scraping metrics and reading the facts inventory. |
+| `monitoring` | `public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get`       | A monitoring server running checks with arguments, scraping metrics and reading the facts inventory. |
 | `restricted` | `public,queries.execute.noargs,aliases.list,login.get`                                       | A monitoring server that may run checks but **not pass arguments**.      |
-| `metrics`    | `public,metrics.list,openmetrics.list,login.get`                                             | A Prometheus scraper: reads metrics, runs nothing.                       |
+| `metrics`    | `public,metrics.list,openmetrics.list,login.get,exporters.get`                                             | A Prometheus scraper: reads metrics, runs nothing.                       |
 | `legacy`     | `legacy,login.get`                                                                           | Old clients only — see the warning below. Not created on a fresh install. |
 
 The `metrics` role covers `/api/v2/metrics` and `/api/v2/openmetrics` and
@@ -379,6 +379,22 @@ and its *Show info* switch adds the sections and keys only a module that is not
 enabled would use. See
 [Checking the configuration](../concepts/settings.md#checking-the-configuration)
 for what is reported and why.
+
+## Seeing what an upgrade would change
+
+**Upgrade notes** in the menu lists the [upgrade notes](upgrading.md) between
+the version the agent runs and a newer one, and leaves out those about modules
+the agent does not have enabled. *Upgrading from* starts at the installed
+version and *to* at the newest release; both can be changed, and three
+switches narrow the list to what may need action, to what is
+security-relevant, or widen it to every module. A card on the dashboard says
+whether a newer release is out and how many of its notes concern this agent.
+
+The notes are downloaded from `https://nsclient.org/upgrades.json` by your
+browser; the agent makes no connection. *Stop downloading it in this browser*
+on the page turns that off. See the
+[security notice](../security/notices.md#web-ui-the-browser-may-fetch-the-upgrade-notes-from-nsclientorg)
+for what the request carries.
 
 ## Adding certificates to NSClient++
 

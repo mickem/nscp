@@ -210,9 +210,7 @@ check_result render_check(const values_type &vals, const std::string &unit, cons
   std::string perfdata;
   for (std::size_t i = 0; i < vals.size(); ++i) {
     std::string perf = "=" + vals[i].format() + perf_unit + ";";
-    // Thresholds only describe the primary value of a parent check, so a
-    // secondary child (primary_total != 0) emits empty threshold fields.
-    if (ropts.primary_total == 0) {
+    if (ropts.perfdata_thresholds) {
       perf += opts.warning + ";" + opts.critical + ";";
     } else {
       perf += ";;";

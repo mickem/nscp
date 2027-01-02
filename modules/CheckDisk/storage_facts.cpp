@@ -23,6 +23,9 @@ void publish(const std::vector<volume> &volumes, const std::time_t taken_at, nsc
     // Zero is "not read" (a remote volume, a drive with no media), and the
     // builder writes a number as it is given, so the guard is here.
     if (v.size_bytes > 0) record.value("size_bytes", v.size_bytes);
+    record.value("options", v.options);
+    if (v.max_file_length > 0) record.value("max_file_length", v.max_file_length);
+    if (v.max_path_length > 0) record.value("max_path_length", v.max_path_length);
   }
   out.gathered(set_storage, taken_at);
 }

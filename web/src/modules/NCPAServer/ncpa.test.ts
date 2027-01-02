@@ -25,11 +25,11 @@ function key(k: string, value: string, defaultValue = "", path = PATH, plugin = 
 
 // What CheckSystem, CheckDisk and CheckSecurity register when they are
 // loaded, with the `os` facts key at `os`.
-const loaded = (os: string) => [
+const loaded = (os: string, volumes = "true") => [
   key("os", os, "false"),
   key("hardware", "", "false"),
   key("files", "", "", "/settings/security", "CheckSecurity"),
-  key("os", "", "false", "/settings/disk/facts", "CheckDisk"),
+  key("storage.volumes", volumes, "false", "/settings/disk/facts", "CheckDisk"),
 ];
 
 describe("treeSources", () => {
@@ -39,7 +39,13 @@ describe("treeSources", () => {
       usersMissing: false,
       diskMissing: false,
       osFactsOff: null,
+      volumeFactsOff: null,
     });
+  });
+
+  it("names where the volume facts are switched on when they are off", () => {
+    expect(treeSources(loaded("true", "")).volumeFactsOff).toEqual({ path: "/settings/disk/facts" });
+    expect(treeSources(loaded("true", "")).osFactsOff).toBeNull();
   });
 
   it("names where the os facts are switched on when they are off", () => {
@@ -59,8 +65,15 @@ describe("treeSources", () => {
       usersMissing: true,
       diskMissing: false,
       osFactsOff: null,
+      volumeFactsOff: null,
     });
-    expect(treeSources([])).toEqual({ systemMissing: true, usersMissing: true, diskMissing: true, osFactsOff: null });
+    expect(treeSources([])).toEqual({
+      systemMissing: true,
+      usersMissing: true,
+      diskMissing: true,
+      osFactsOff: null,
+      volumeFactsOff: null,
+    });
   });
 
   it("reports a missing CheckSecurity", () => {

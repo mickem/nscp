@@ -135,13 +135,13 @@ common:
           title: Role for legacy API
         metrics:
           advanced: false
-          default_value: public,metrics.list,openmetrics.list,login.get
+          default_value: public,metrics.list,openmetrics.list,login.get,exporters.get
           description: Default role for reading metrics only
           sample: false
           title: Role for reading metrics only
         monitoring:
           advanced: false
-          default_value: public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get
+          default_value: public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get
           description: Default role for checks, queries, metrics and facts
           sample: false
           title: Role for checks, queries, metrics and facts
@@ -283,6 +283,14 @@ darwin:
             `allow anonymous access` with a tightly-scoped `anonymous` role) so something remains callable.
           sample: false
           title: DISABLE ADMIN USER
+        exporters module:
+          advanced: true
+          default_value: ''
+          description: 'Which PrometheusExporters module /api/v2/exporters serves. Empty (the default)
+            is the module under its own name, which is the one to use unless that module is loaded under
+            an alias: then this is the alias, so that a second web server can front a second set of exporters.'
+          sample: false
+          title: Exporters module
         legacy query auth user agents:
           advanced: false
           default_value: Icinga/check_nscp_api
@@ -560,6 +568,14 @@ unix:
             `allow anonymous access` with a tightly-scoped `anonymous` role) so something remains callable.
           sample: false
           title: DISABLE ADMIN USER
+        exporters module:
+          advanced: true
+          default_value: ''
+          description: 'Which PrometheusExporters module /api/v2/exporters serves. Empty (the default)
+            is the module under its own name, which is the one to use unless that module is loaded under
+            an alias: then this is the alias, so that a second web server can front a second set of exporters.'
+          sample: false
+          title: Exporters module
         legacy query auth user agents:
           advanced: false
           default_value: Icinga/check_nscp_api
@@ -833,6 +849,14 @@ windows:
             `allow anonymous access` with a tightly-scoped `anonymous` role) so something remains callable.
           sample: false
           title: DISABLE ADMIN USER
+        exporters module:
+          advanced: true
+          default_value: ''
+          description: 'Which PrometheusExporters module /api/v2/exporters serves. Empty (the default)
+            is the module under its own name, which is the one to use unless that module is loaded under
+            an alias: then this is the alias, so that a second web server can front a second set of exporters.'
+          sample: false
+          title: Exporters module
         legacy query auth user agents:
           advanced: false
           default_value: Icinga/check_nscp_api

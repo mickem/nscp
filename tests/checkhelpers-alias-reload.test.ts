@@ -87,10 +87,14 @@ describe("CheckHelpers alias reload", () => {
 
     // The reload is scheduled rather than immediate, and takes the listener
     // and its sessions down with it: keep asking, logging in again when the
-    // old session is gone, until the alias stops answering OK.
+    // old session is gone, until the core has forgotten the alias. A call that
+    // the core had already routed when the reload began waits for it to finish
+    // and is then answered by CheckHelpers, "No alias found": ask again. The
+    // core that never forgets answers that until the deadline.
     const deadline = Date.now() + 60_000;
     let dropped = { result: OK } as Awaited<ReturnType<typeof executeQuery>>;
-    while (dropped.result === OK && Date.now() < deadline) {
+    const pending = () => dropped.result === OK || /No alias found/.test(messageOf(dropped));
+    while (pending() && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 500));
       try {
         dropped = await executeQuery(key, "tch_drop");

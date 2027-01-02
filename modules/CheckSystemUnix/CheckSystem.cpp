@@ -41,6 +41,7 @@
 #include "check_os_version.h"
 #include "check_pagefile.h"
 #include "check_pending_reboot.h"
+#include "check_pressure.h"
 #include "check_process.h"
 #include "check_process_history.h"
 #include "check_sensors.h"
@@ -185,8 +186,8 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   settings.alias().add_key_to_settings("facts")
     .add_bool("os", sh::bool_key(&facts_os, false),
         "OS FACTS",
-        "Collect the `os` fact set: the OS family, the distribution's product name, the kernel version, the CPU architecture, whether the host is "
-        "virtualized and the DNS domain it is in. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname and sysctl "
+        "Collect the `os` fact set: the OS family, the distribution and its release, the kernel version and build, the CPU architecture, whether the host is "
+        "virtualized, the DNS domain it is in and the time zone. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname and sysctl "
         "on macOS), and nothing is collected while this is off.")
 
     .add_bool("hardware", sh::bool_key(&facts_hardware, false),
@@ -349,6 +350,9 @@ void CheckSystem::check_kernel_stats(const PB::Commands::QueryRequestMessage::Re
 }
 void CheckSystem::check_swap_io(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   swap_io_check::check_swap_io(request, response);
+}
+void CheckSystem::check_pressure(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  pressure_check::check_pressure(request, response);
 }
 void CheckSystem::check_uptime(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   checks::check_uptime(request, response, timezone_);

@@ -76,6 +76,7 @@ struct filter_obj_handler : native_context {
     registry_.add_int_var("ival", [](data_ptr o) { return o->ival; }, "Plain int keyword").add_int_perf();
     registry_.add_int_var("zval", parsers::where::type_size, [](data_ptr o) { return o->zval; }, "Byte-count keyword (size units)").add_int_perf("B");
     registry_.add_float("fval", [](data_ptr o) { return o->fval; }, "Float keyword").add_float_perf();
+    registry_.add_precise_float("rate", [](data_ptr o) { return o->fval; }, "Float keyword with its own text").add_float_perf();
     registry_.add_string_var("sval", [](data_ptr o) { return o->sval; }, "String keyword");
     registry_.add_optional_int_var("oval", [](data_ptr o) { return o->oval; }, "unknown", "Optional int keyword").add_int_perf();
     registry_.add_string_var("dval", [](data_ptr o) { return o->dval_s; }, [](data_ptr o) { return o->dval_i; }, "Dual string/int keyword");
@@ -334,6 +335,38 @@ TEST(FilterMatrixFloat, QuotedNumericLiteralComparesAsNumber) {
       // Non-numeric quoted text cannot convert into the float domain:
       // silently false for every row (same contract as the int keyword).
       {"fval = 'x'", ""},
+  });
+}
+
+TEST(FilterMatrixFloat, InAndNotIn) {
+  run_matrix({
+      {"fval in (5, 7)", "b"},
+      {"fval in (1.5, 0.5)", "a, d"},
+      {"fval in (5, 0.5)", "b, d"},
+      {"fval not in (5, 0.5)", "a, c"},
+      {"fval in ('5', '0.5')", "b, d"},
+      {"fval in (2, 3)", ""},
+      {"pval in (0, 1.5)", "a, d"},
+      {"pval in (0, 10)", "d"},
+      // b has no value: neither in the list nor outside it.
+      {"pval not in (0, 10)", "a, c"},
+  });
+}
+
+TEST(FilterMatrixFloat, TwoKeywords) {
+  run_matrix({
+      {"rate > fval", ""},
+      {"rate >= rate", "a, b, c, d"},
+      {"rate > ival", "a, c"},
+      {"ival > rate", "d"},
+  });
+}
+
+TEST(FilterMatrixFloat, LikeComparesTheText) {
+  run_matrix({
+      {"ival like '5'", "b, d"},
+      {"rate like '10'", "c"},
+      {"rate regexp '^5$'", "b"},
   });
 }
 

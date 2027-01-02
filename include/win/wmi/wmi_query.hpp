@@ -91,6 +91,9 @@ struct row {
   // signed, so get_int turns negative at 2^31. Such a counter starts over at
   // 2^32, which is left as it is: a reader takes it for an ordinary restart.
   long long get_counter(const std::string& col) const;
+  // Whether get_counter() reads the column from 32 bits, so that the counter
+  // starts over at 4294967296.
+  bool is_32_bit(const std::string& col) const;
   // For optional fields: boost::none when the property is NULL or unset; still
   // throws for a property that does not exist or a value that is not numeric.
   boost::optional<long long> get_int_opt(const std::string& col) const;

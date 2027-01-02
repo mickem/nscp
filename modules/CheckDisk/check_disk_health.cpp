@@ -7,14 +7,14 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <set>
-#include <string>
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
+#include <set>
 #include <str/format.hpp>
 #include <str/xtos.hpp>
+#include <string>
 
 namespace disk_health_check {
 
@@ -189,12 +189,13 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_perf("B", "", "_total");
 
   // I/O metrics
+  // Decimals, as a quiet disk does less than one operation a second.
   registry_.add_int_var("read_bytes_per_sec", &filter_obj::get_read_bytes_per_sec, "Bytes read per second")
       .add_int_var("write_bytes_per_sec", &filter_obj::get_write_bytes_per_sec, "Bytes written per second")
       .add_int_var("total_bytes_per_sec", &filter_obj::get_total_bytes_per_sec, "Total bytes per second (read + write)")
-      .add_int_var("reads_per_sec", &filter_obj::get_reads_per_sec, "Read IOPS")
-      .add_int_var("writes_per_sec", &filter_obj::get_writes_per_sec, "Write IOPS")
-      .add_int_var("iops", &filter_obj::get_iops, "Total IOPS (reads + writes)")
+      .add_precise_float("reads_per_sec", &filter_obj::get_reads_per_sec, "Read IOPS")
+      .add_precise_float("writes_per_sec", &filter_obj::get_writes_per_sec, "Write IOPS")
+      .add_precise_float("iops", &filter_obj::get_iops, "Total IOPS (reads + writes)")
       .add_int_var("queue_length", &filter_obj::get_queue_length, "Current disk queue length")
       .add_int_perf("", "", "_queue_length")
       .add_int_var("percent_disk_time", &filter_obj::get_percent_disk_time, "Percent of time the disk is busy")

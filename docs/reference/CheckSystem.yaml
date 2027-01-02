@@ -3746,10 +3746,10 @@ unix:
         os:
           advanced: false
           default_value: 'false'
-          description: 'Collect the `os` fact set: the OS family, the distribution''s product name, the
-            kernel version, the CPU architecture, whether the host is virtualized and the DNS domain it
-            is in. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname
-            and sysctl on macOS), and nothing is collected while this is off.'
+          description: 'Collect the `os` fact set: the OS family, the distribution and its release, the
+            kernel version and build, the CPU architecture, whether the host is virtualized, the DNS domain
+            it is in and the time zone. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id
+            (uname and sysctl on macOS), and nothing is collected while this is off.'
           sample: false
           title: OS FACTS
         services.installed:
@@ -7506,9 +7506,9 @@ windows:
           advanced: false
           default_value: 'false'
           description: 'Collect the `os` fact set: the OS family, product name and kernel version, the
-            CPU architecture, whether the host is virtualized and the DNS domain it is in. Cheap - every
-            value is read from the cached version info, GetNativeSystemInfo, CPUID and GetComputerNameEx,
-            and nothing is collected while this is off.'
+            CPU architecture, whether the host is virtualized, the DNS domain it is in and the time zone.
+            Cheap - every value is read from the cached version info, GetNativeSystemInfo, CPUID, GetComputerNameEx
+            and GetTimeZoneInformation, and nothing is collected while this is off.'
           sample: false
           title: OS FACTS
         services.installed:
@@ -9983,19 +9983,19 @@ windows:
         is_simple: false
         long_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
           record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
-          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then
-          answers with its empty state. With mode=both the total counts an interface once,
-          whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and
-          its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check
+          then answers with its empty state. With mode=both the total counts an interface once, whichever
+          of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members
+          are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
         name: total
         repeatable: false
         required: false
         short_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
           record named ''total'', ''only'' reports the total alone. Rates and counters are sums; the total
-          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then
-          answers with its empty state. With mode=both the total counts an interface once,
-          whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and
-          its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
+          has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check
+          then answers with its empty state. With mode=both the total counts an interface once, whichever
+          of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members
+          are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
       - content_type: 2
         default_value: '10000'
         is_simple: false

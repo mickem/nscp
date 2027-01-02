@@ -4365,11 +4365,12 @@ page = 8.05G, physical = 7.85G
     packet, error and discard rates. Each is derived from the cumulative 
     `Win32_PerfRawData_Tcpip_Network*` counters, so a healthy NIC reports 
     approximately `0` errors/discards per second and any sustained non-zero 
-    rate is an alertable signal. All six emit perfdata.
+    rate is an alertable signal. All six emit perfdata. Errors and discards are
+    never rounded down to nothing: a single one in the sample reads as 1 per second.
 
     | Variable       | Description                            |
     |----------------|----------------------------------------|
-    | `packets_in`   | Packets received per second.           |
+    | `packets_in`   | Packets delivered per second.          |
     | `packets_out`  | Packets sent per second.               |
     | `errors_in`    | Inbound packet errors per second.      |
     | `errors_out`   | Outbound packet errors per second.     |
@@ -4381,6 +4382,34 @@ page = 8.05G, physical = 7.85G
                   "warning=errors_in > 0 or errors_out > 0" \
                   "critical=discards_in > 10 or discards_out > 10"
     ```
+
+    Packets per second have up to three decimals, so a quiet adapter does not read
+    as an idle one (`received_packets` and `sent_packets` on Linux and macOS). The
+    other rates are whole numbers.
+
+    `packets_in` and `received_packets_total` count the packets that were handed on,
+    unicast and non-unicast. Discarded and damaged ones are not among them, where
+    the performance counter `Packets Received/sec` has the discarded ones in it.
+
+    The counters those rates are taken from are there as well, as they stand since
+    boot, under the same names on every platform:
+
+    * `received_total` and `sent_total` in bytes, `received_packets_total` and
+      `sent_packets_total`;
+    * `rx_errors`, `tx_errors`, `rx_dropped` and `tx_dropped`.
+
+    They only grow, so a threshold on one stays exceeded until the machine is
+    restarted: alert on the rates and graph the counters. On the first sample after
+    an adapter appears there is nothing to compare with, and its rates are 0. The
+    same goes for the sample in which a counter starts over, which those that
+    Windows keeps in 32 bits do at 4294967296.
+
+    #### Linux and macOS
+
+    `errors_in`, `errors_out`, `discards_in` and `discards_out` are the errors and
+    drops per second here too, at least 1 when there was any, and the counters since
+    boot have the names above. macOS does not count the packets it drops on the way out, so `tx_dropped` and
+    `discards_out` are 0 there.
 
     #### NIC team membership
 
@@ -4433,13 +4462,7 @@ page = 8.05G, physical = 7.85G
     speed is unknown. On Linux and macOS its `link_status` is `up` when at least
     one of the interfaces is, `down` when all of them are and `unknown` otherwise.
     The `is_total` keyword is 1 on the total and 0 on an interface, for a threshold
-    that should treat the two differently. On Linux and macOS:
-
-    ```
-    check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
-    ```
-
-    On Windows, where the error keywords are `errors_in` and `errors_out`:
+    that should treat the two differently:
 
     ```
     check_network total=true "critical=(is_total = 1 and throughput > 100000000) or errors_in > 0"
@@ -4606,11 +4629,12 @@ page = 8.05G, physical = 7.85G
     packet, error and discard rates. Each is derived from the cumulative 
     `Win32_PerfRawData_Tcpip_Network*` counters, so a healthy NIC reports 
     approximately `0` errors/discards per second and any sustained non-zero 
-    rate is an alertable signal. All six emit perfdata.
+    rate is an alertable signal. All six emit perfdata. Errors and discards are
+    never rounded down to nothing: a single one in the sample reads as 1 per second.
 
     | Variable       | Description                            |
     |----------------|----------------------------------------|
-    | `packets_in`   | Packets received per second.           |
+    | `packets_in`   | Packets delivered per second.          |
     | `packets_out`  | Packets sent per second.               |
     | `errors_in`    | Inbound packet errors per second.      |
     | `errors_out`   | Outbound packet errors per second.     |
@@ -4622,6 +4646,34 @@ page = 8.05G, physical = 7.85G
                   "warning=errors_in > 0 or errors_out > 0" \
                   "critical=discards_in > 10 or discards_out > 10"
     ```
+
+    Packets per second have up to three decimals, so a quiet adapter does not read
+    as an idle one (`received_packets` and `sent_packets` on Linux and macOS). The
+    other rates are whole numbers.
+
+    `packets_in` and `received_packets_total` count the packets that were handed on,
+    unicast and non-unicast. Discarded and damaged ones are not among them, where
+    the performance counter `Packets Received/sec` has the discarded ones in it.
+
+    The counters those rates are taken from are there as well, as they stand since
+    boot, under the same names on every platform:
+
+    * `received_total` and `sent_total` in bytes, `received_packets_total` and
+      `sent_packets_total`;
+    * `rx_errors`, `tx_errors`, `rx_dropped` and `tx_dropped`.
+
+    They only grow, so a threshold on one stays exceeded until the machine is
+    restarted: alert on the rates and graph the counters. On the first sample after
+    an adapter appears there is nothing to compare with, and its rates are 0. The
+    same goes for the sample in which a counter starts over, which those that
+    Windows keeps in 32 bits do at 4294967296.
+
+    #### Linux and macOS
+
+    `errors_in`, `errors_out`, `discards_in` and `discards_out` are the errors and
+    drops per second here too, at least 1 when there was any, and the counters since
+    boot have the names above. macOS does not count the packets it drops on the way out, so `tx_dropped` and
+    `discards_out` are 0 there.
 
     #### NIC team membership
 
@@ -4674,13 +4726,7 @@ page = 8.05G, physical = 7.85G
     speed is unknown. On Linux and macOS its `link_status` is `up` when at least
     one of the interfaces is, `down` when all of them are and `unknown` otherwise.
     The `is_total` keyword is 1 on the total and 0 on an interface, for a threshold
-    that should treat the two differently. On Linux and macOS:
-
-    ```
-    check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
-    ```
-
-    On Windows, where the error keywords are `errors_in` and `errors_out`:
+    that should treat the two differently:
 
     ```
     check_network total=true "critical=(is_total = 1 and throughput > 100000000) or errors_in > 0"
@@ -4775,12 +4821,27 @@ CRITICAL: eth0: up, ifb0: down, ifb1: down, lo: unknown
 **Alert on interface errors rather than volume:**
 
 Errors and drops are a cabling, driver or duplex-mismatch signal, and are
-invisible to a throughput threshold. They are cumulative counters since boot, so
-alert on any increase from your own baseline rather than on an absolute number.
+invisible to a throughput threshold. `errors_in`, `errors_out`, `discards_in`
+and `discards_out` are per second, so the check recovers when they stop:
+
+```
+check_network "filter=name = 'eth0'" "warn=none" "crit=errors_in > 0 or discards_in > 10"
+OK: eth0 >0B/s <0B/s|'eth0_discards_in'=0;;10 'eth0_errors_in'=0;;0
+```
+
+`rx_errors`, `tx_errors`, `rx_dropped` and `tx_dropped` are the counters since
+boot, for a threshold above your own baseline:
 
 ```
 check_network "crit=rx_errors > 0 or tx_errors > 0" "warn=none" "detail-syntax=${name}: rx_err=${rx_errors} tx_err=${tx_errors}"
 OK: eth0: rx_err=0 tx_err=0, ifb0: rx_err=0 tx_err=0, ifb1: rx_err=0 tx_err=0, lo: rx_err=0 tx_err=0|'eth0_rx_errors'=0;0;0 'eth0_tx_errors'=0;0;0 'ifb0_rx_errors'=0;0;0 'ifb0_tx_errors'=0;0;0
+```
+
+**What an interface has carried since boot:**
+
+```
+check_network "filter=name = 'eth0'" "warn=none" "crit=rx_dropped > 1000" "detail-syntax=${name}: received %(format_bytes(received_total)) in ${received_packets_total} packets, ${rx_dropped} dropped"
+OK: eth0: received 44.742MB in 20153 packets, 0 dropped|'eth0_rx_dropped'=0;;1000
 ```
 
 **Threshold on link utilisation instead of raw bytes:**
@@ -4853,22 +4914,22 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 <a id="check_network_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                                                                      | Provides                                                                      | Privilege        | Requires                                                                                                                                                | Notes  |
-|----------|---------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
-| Windows  | WMI `root\CIMV2` `Win32_PerfRawData_Tcpip_NetworkInterface` (`mode=interface`) or `Win32_PerfRawData_Tcpip_NetworkAdapter` (`mode=adapter`) | received, sent, throughput, packet, error and discard rates                   | *not determined* | Windows Management Instrumentation service (`Winmgmt`)<br>WMI Performance Adapter service (`wmiApSrv`), which maintains the `Win32_PerfRawData` classes | note 1 |
-| Windows  | WMI `root\CIMV2` `Win32_NetworkAdapter` (`PhysicalAdapter=True`)                                                                            | MAC, speed, speed_bps, enabled, net_connection_id and the usage_* percentages | *not determined* |                                                                                                                                                         | note 2 |
-| Windows  | WMI `root\StandardCimv2` `MSFT_NetLbfoTeamMember`                                                                                           | team, team_status                                                             | *not determined* |                                                                                                                                                         | note 3 |
-| Linux    | `/proc/net/dev`                                                                                                                             | byte, packet and error counters and the rates derived from them               | none             |                                                                                                                                                         | note 4 |
-| Linux    | `/sys/class/net/<name>/` (`operstate`, `address`, `speed`)                                                                                  | status, MAC, speed                                                            | none             |                                                                                                                                                         | note 5 |
-| macOS    | `sysctl` `NET_RT_IFLIST2` (64-bit interface counters)                                                                                       | byte, packet and error counters, MAC, link speed                              | *not determined* |                                                                                                                                                         | note 6 |
-| macOS    | `ioctl(SIOCGIFMEDIA)` per interface, else the `IFF_UP` / `IFF_RUNNING` flags                                                                | status                                                                        | *not determined* |                                                                                                                                                         |        |
+| Platform | Source                                                                                                                                      | Provides                                                                                                     | Privilege        | Requires                                                                                                                                                | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `root\CIMV2` `Win32_PerfRawData_Tcpip_NetworkInterface` (`mode=interface`) or `Win32_PerfRawData_Tcpip_NetworkAdapter` (`mode=adapter`) | received, sent, throughput, packet, error and discard rates, and the counters since boot they are taken from | *not determined* | Windows Management Instrumentation service (`Winmgmt`)<br>WMI Performance Adapter service (`wmiApSrv`), which maintains the `Win32_PerfRawData` classes | note 1 |
+| Windows  | WMI `root\CIMV2` `Win32_NetworkAdapter` (`PhysicalAdapter=True`)                                                                            | MAC, speed, speed_bps, enabled, net_connection_id and the usage_* percentages                                | *not determined* |                                                                                                                                                         | note 2 |
+| Windows  | WMI `root\StandardCimv2` `MSFT_NetLbfoTeamMember`                                                                                           | team, team_status                                                                                            | *not determined* |                                                                                                                                                         | note 3 |
+| Linux    | `/proc/net/dev`                                                                                                                             | byte, packet, error and drop counters and the rates derived from them                                        | none             |                                                                                                                                                         | note 4 |
+| Linux    | `/sys/class/net/<name>/` (`operstate`, `address`, `speed`)                                                                                  | status, MAC, speed                                                                                           | none             |                                                                                                                                                         | note 5 |
+| macOS    | `sysctl` `NET_RT_IFLIST2` (64-bit interface counters)                                                                                       | byte, packet, error and inbound drop counters, MAC, link speed                                               | *not determined* |                                                                                                                                                         | note 6 |
+| macOS    | `ioctl(SIOCGIFMEDIA)` per interface, else the `IFF_UP` / `IFF_RUNNING` flags                                                                | status                                                                                                       | *not determined* |                                                                                                                                                         |        |
 
 1. Sampled by the CheckSystem auxiliary collector about every 12 seconds; rates are computed from the cumulative raw counters. *Without it:* If the class is missing the collector logs "Failed to fetch network metrics, disabling..." and stops collecting
 2. Team aggregates have no row here, so these keywords are empty for them.
 3. Best-effort; disables itself when the LBFO provider is absent (client SKUs, older Windows).
 4. Sampled once a second by the background collector.
 5. Best-effort; virtual interfaces often report no speed.
-6. Sampled once a second by the background collector. *Without it:* The collector fails to sample with "sysctl NET_RT_IFLIST2 failed: ..."
+6. Sampled once a second by the background collector. Outbound drops are not counted. *Without it:* The collector fails to sample with "sysctl NET_RT_IFLIST2 failed: ..."
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -4882,12 +4943,12 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 
 
 
-    | Option                        | Default Value | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-    |-------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | [mode](#check_network_mode)   | interface     | Which WMI source to report from: 'interface' (default; Win32_PerfRawData_Tcpip_NetworkInterface, physical adapters only), 'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources)                                                                                                                                                                                                                                                                                      |
-    | [total](#check_network_total) | false         | Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''. |
-    | [w](#check_network_w)         | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-    | [c](#check_network_c)         | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | Option                        | Default Value | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+    |-------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | [mode](#check_network_mode)   | interface     | Which WMI source to report from: 'interface' (default; Win32_PerfRawData_Tcpip_NetworkInterface, physical adapters only), 'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources)                                                                                                                                                                                                                                                                                |
+    | [total](#check_network_total) | false         | Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''. |
+    | [w](#check_network_w)         | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+    | [c](#check_network_c)         | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 
 
@@ -4899,7 +4960,7 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 
     <h5 id="check_network_total">total:</h5>
 
-    Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''.
+    Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''.
 
     *Default Value:* `false`
 
@@ -4957,12 +5018,12 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 
 
 
-    | Option                                      | Default Value | Description                                                                                                                                                                                                                                                                                                 |
-    |---------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | [warmup-state](#check_network_warmup-state) | unknown       | Return status to use while the background collector has not produced its first sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.                                                                                                                                     |
-    | [total](#check_network_total)               | false         | Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. |
-    | [w](#check_network_w)                       | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                                                                                                                                                       |
-    | [c](#check_network_c)                       | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                                                                                                                                                    |
+    | Option                                      | Default Value | Description                                                                                                                                                                                                                                                                                           |
+    |---------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | [warmup-state](#check_network_warmup-state) | unknown       | Return status to use while the background collector has not produced its first sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.                                                                                                                               |
+    | [total](#check_network_total)               | false         | Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. |
+    | [w](#check_network_w)                       | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                                                                                                                                                 |
+    | [c](#check_network_c)                       | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                                                                                                                                              |
 
 
 
@@ -4975,7 +5036,7 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 
     <h5 id="check_network_total">total:</h5>
 
-    Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state.
+    Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state.
 
     *Default Value:* `false`
 
@@ -5033,68 +5094,86 @@ OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10
 
 === "Windows"
 
-    | Option            | Description                                                                                                                                                                                                         |
-    |-------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | MAC               | The MAC address                                                                                                                                                                                                     |
-    | convert_bytes()   | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.                                                                                                            |
-    | discards_in       | Inbound packets discarded per second                                                                                                                                                                                |
-    | discards_out      | Outbound packets discarded per second                                                                                                                                                                               |
-    | enabled           | True if the network interface is enabled                                                                                                                                                                            |
-    | errors_in         | Inbound packet errors per second                                                                                                                                                                                    |
-    | errors_out        | Outbound packet errors per second                                                                                                                                                                                   |
-    | format_bytes()    | Format a number as a human-readable byte string.                                                                                                                                                                    |
-    | format_number()   | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                |
-    | is_total          | 1 on the record total=true adds (the sum of the interfaces), 0 on an interface                                                                                                                                      |
-    | link_status       | Network connection status                                                                                                                                                                                           |
-    | name              | Network interface name                                                                                                                                                                                              |
-    | net_connection_id | Network connection id                                                                                                                                                                                               |
-    | packets_in        | Packets received per second                                                                                                                                                                                         |
-    | packets_out       | Packets sent per second                                                                                                                                                                                             |
-    | received          | Bytes received per second                                                                                                                                                                                           |
-    | received_human    | Bytes received per second, formatted as a human-readable string (auto-scaled).                                                                                                                                      |
-    | scale()           | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).                                                                                                  |
-    | sent              | Bytes sent per second                                                                                                                                                                                               |
-    | sent_human        | Bytes sent per second, formatted as a human-readable string (auto-scaled).                                                                                                                                          |
-    | source            | WMI source: 'interface' or 'adapter'                                                                                                                                                                                |
-    | speed             | The network interface speed (raw WMI value, e.g. "1000000000" or "Unknown")                                                                                                                                         |
-    | speed_bps         | Negotiated link speed in bits/sec, parsed from the WMI Speed property. BEST-EFFORT: 0 when the speed is Unknown/empty (virtual adapters, some teams). Filter on speed_bps > 0 before relying on usage_in/out/total. |
-    | team              | NIC team this adapter belongs to (empty if not a team member / LBFO unavailable)                                                                                                                                    |
-    | team_status       | Raw MSFT_NetLbfoTeamMember.OperationalStatus of this team member (empty if not a team member)                                                                                                                       |
-    | throughput        | Bytes total per second                                                                                                                                                                                              |
-    | total_human       | Bytes total per second, formatted as a human-readable string (auto-scaled).                                                                                                                                         |
-    | usage_in          | Percent of negotiated link speed used by received traffic. BEST-EFFORT: reads as 0 when speed is unknown - filter on speed_bps > 0 to distinguish idle from unknown.                                                |
-    | usage_out         | Percent of negotiated link speed used by sent traffic. BEST-EFFORT: reads as 0 when speed is unknown - filter on speed_bps > 0 to distinguish idle from unknown.                                                    |
-    | usage_total       | Percent of negotiated link speed used by total traffic. BEST-EFFORT: reads as 0 when speed is unknown - filter on speed_bps > 0 to distinguish idle from unknown.                                                   |
+    | Option                 | Description                                                                                                                                                                                                         |
+    |------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | MAC                    | The MAC address                                                                                                                                                                                                     |
+    | convert_bytes()        | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.                                                                                                            |
+    | discards_in            | Inbound packets discarded per second                                                                                                                                                                                |
+    | discards_out           | Outbound packets discarded per second                                                                                                                                                                               |
+    | enabled                | True if the network interface is enabled                                                                                                                                                                            |
+    | errors_in              | Inbound packet errors per second                                                                                                                                                                                    |
+    | errors_out             | Outbound packet errors per second                                                                                                                                                                                   |
+    | format_bytes()         | Format a number as a human-readable byte string.                                                                                                                                                                    |
+    | format_number()        | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                |
+    | is_total               | 1 on the record total=true adds (the sum of the interfaces), 0 on an interface                                                                                                                                      |
+    | link_status            | Network connection status                                                                                                                                                                                           |
+    | name                   | Network interface name                                                                                                                                                                                              |
+    | net_connection_id      | Network connection id                                                                                                                                                                                               |
+    | packets_in             | Packets received per second                                                                                                                                                                                         |
+    | packets_out            | Packets sent per second                                                                                                                                                                                             |
+    | received               | Bytes received per second                                                                                                                                                                                           |
+    | received_human         | Bytes received per second, formatted as a human-readable string (auto-scaled).                                                                                                                                      |
+    | received_packets_total | Packets received since boot                                                                                                                                                                                         |
+    | received_total         | Bytes received since boot                                                                                                                                                                                           |
+    | rx_dropped             | Inbound packets discarded since boot                                                                                                                                                                                |
+    | rx_errors              | Inbound packet errors since boot                                                                                                                                                                                    |
+    | scale()                | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).                                                                                                  |
+    | sent                   | Bytes sent per second                                                                                                                                                                                               |
+    | sent_human             | Bytes sent per second, formatted as a human-readable string (auto-scaled).                                                                                                                                          |
+    | sent_packets_total     | Packets sent since boot                                                                                                                                                                                             |
+    | sent_total             | Bytes sent since boot                                                                                                                                                                                               |
+    | source                 | WMI source: 'interface' or 'adapter'                                                                                                                                                                                |
+    | speed                  | The network interface speed (raw WMI value, e.g. "1000000000" or "Unknown")                                                                                                                                         |
+    | speed_bps              | Negotiated link speed in bits/sec, parsed from the WMI Speed property. BEST-EFFORT: 0 when the speed is Unknown/empty (virtual adapters, some teams). Filter on speed_bps > 0 before relying on usage_in/out/total. |
+    | team                   | NIC team this adapter belongs to (empty if not a team member / LBFO unavailable)                                                                                                                                    |
+    | team_status            | Raw MSFT_NetLbfoTeamMember.OperationalStatus of this team member (empty if not a team member)                                                                                                                       |
+    | throughput             | Bytes total per second                                                                                                                                                                                              |
+    | total_human            | Bytes total per second, formatted as a human-readable string (auto-scaled).                                                                                                                                         |
+    | tx_dropped             | Outbound packets discarded since boot                                                                                                                                                                               |
+    | tx_errors              | Outbound packet errors since boot                                                                                                                                                                                   |
+    | usage_in               | Percent of negotiated link speed used by received traffic. BEST-EFFORT: reads as 0 when speed is unknown - filter on speed_bps > 0 to distinguish idle from unknown.                                                |
+    | usage_out              | Percent of negotiated link speed used by sent traffic. BEST-EFFORT: reads as 0 when speed is unknown - filter on speed_bps > 0 to distinguish idle from unknown.                                                    |
+    | usage_total            | Percent of negotiated link speed used by total traffic. BEST-EFFORT: reads as 0 when speed is unknown - filter on speed_bps > 0 to distinguish idle from unknown.                                                   |
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 === "Linux / macOS"
 
-    | Option           | Description                                                                                                        |
-    |------------------|--------------------------------------------------------------------------------------------------------------------|
-    | MAC              | The hardware (MAC) address                                                                                         |
-    | convert_bytes()  | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.           |
-    | enabled          | True if the interface link is up                                                                                   |
-    | format_bytes()   | Format a number as a human-readable byte string.                                                                   |
-    | format_number()  | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.               |
-    | is_total         | 1 on the record total=true adds (the sum of the interfaces), 0 on an interface                                     |
-    | link_status      | Link operational state (up/down/unknown)                                                                           |
-    | name             | Network interface name                                                                                             |
-    | received         | Bytes received per second                                                                                          |
-    | received_human   | Bytes received per second (human readable, auto-scaled)                                                            |
-    | received_packets | Packets received per second                                                                                        |
-    | rx_errors        | Cumulative receive errors since boot                                                                               |
-    | scale()          | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)). |
-    | sent             | Bytes sent per second                                                                                              |
-    | sent_human       | Bytes sent per second (human readable, auto-scaled)                                                                |
-    | sent_packets     | Packets sent per second                                                                                            |
-    | speed_bps        | Link speed in bits/sec (0 when unknown, e.g. virtual interfaces)                                                   |
-    | throughput       | Bytes total (received + sent) per second                                                                           |
-    | total_human      | Bytes total per second (human readable, auto-scaled)                                                               |
-    | tx_errors        | Cumulative transmit errors since boot                                                                              |
-    | usage_in         | Percent of link speed used by received traffic (0 when speed unknown)                                              |
-    | usage_out        | Percent of link speed used by sent traffic (0 when speed unknown)                                                  |
-    | usage_total      | Percent of link speed used by total traffic (0 when speed unknown)                                                 |
+    | Option                 | Description                                                                                                        |
+    |------------------------|--------------------------------------------------------------------------------------------------------------------|
+    | MAC                    | The hardware (MAC) address                                                                                         |
+    | convert_bytes()        | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.           |
+    | discards_in            | Received packets dropped per second                                                                                |
+    | discards_out           | Packets to send dropped per second                                                                                 |
+    | enabled                | True if the interface link is up                                                                                   |
+    | errors_in              | Receive errors per second                                                                                          |
+    | errors_out             | Transmit errors per second                                                                                         |
+    | format_bytes()         | Format a number as a human-readable byte string.                                                                   |
+    | format_number()        | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.               |
+    | is_total               | 1 on the record total=true adds (the sum of the interfaces), 0 on an interface                                     |
+    | link_status            | Link operational state (up/down/unknown)                                                                           |
+    | name                   | Network interface name                                                                                             |
+    | received               | Bytes received per second                                                                                          |
+    | received_human         | Bytes received per second (human readable, auto-scaled)                                                            |
+    | received_packets       | Packets received per second                                                                                        |
+    | received_packets_total | Packets received since boot                                                                                        |
+    | received_total         | Bytes received since boot                                                                                          |
+    | rx_dropped             | Received packets dropped since boot                                                                                |
+    | rx_errors              | Cumulative receive errors since boot                                                                               |
+    | scale()                | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)). |
+    | sent                   | Bytes sent per second                                                                                              |
+    | sent_human             | Bytes sent per second (human readable, auto-scaled)                                                                |
+    | sent_packets           | Packets sent per second                                                                                            |
+    | sent_packets_total     | Packets sent since boot                                                                                            |
+    | sent_total             | Bytes sent since boot                                                                                              |
+    | speed_bps              | Link speed in bits/sec (0 when unknown, e.g. virtual interfaces)                                                   |
+    | throughput             | Bytes total (received + sent) per second                                                                           |
+    | total_human            | Bytes total per second (human readable, auto-scaled)                                                               |
+    | tx_dropped             | Packets to send dropped since boot (always 0 on macOS, which does not count them)                                  |
+    | tx_errors              | Cumulative transmit errors since boot                                                                              |
+    | usage_in               | Percent of link speed used by received traffic (0 when speed unknown)                                              |
+    | usage_out              | Percent of link speed used by sent traffic (0 when speed unknown)                                                  |
+    | usage_total            | Percent of link speed used by total traffic (0 when speed unknown)                                                 |
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -7793,6 +7872,12 @@ matching process's token to populate `username`/`uid`. It is opt-in because
 `LookupAccountSid` can block for seconds on domain / Azure-AD accounts. Scope the
 check to specific processes when using it on a busy host.
 
+Each account is looked up once and its name is then remembered until the agent
+restarts, for every check that asks for it. An account that could not be
+resolved, because a domain controller did not answer or the account has been
+deleted, leaves `username` empty and is looked up again when it is asked for
+after five minutes.
+
 ```
 check_process process=sqlservr.exe resolve-owner=true "crit=username not like 'NT SERVICE'" "detail-syntax=%(exe) owner=%(username)"
 check_process process=nginx.exe "warn=state != 'running'" "crit=rss > 2G"
@@ -8180,7 +8265,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 1. The scan enables `SeDebugPrivilege`, which the agent holds when it runs as LocalSystem or an administrator. Protected processes (`csrss.exe`, `MsMpEng.exe` and the like) refuse full query rights even then, and other users' processes do without the privilege; both are opened with `PROCESS_QUERY_LIMITED_INFORMATION` only and `limited` is true. Through that right the name (`QueryFullProcessImageName`), creation, kernel, user and time (`GetProcessTimes`) and handles (`GetProcessHandleCount`) are read; gdi_handles and user_handles (`GetGuiResources`) and the memory keywords (`NtQueryInformationProcess(ProcessVmCounters)`) are tried, and whether Windows answers them for a limited handle depends on the Windows version. *Without it:* A process that cannot be opened at all is `unreadable` (dropped by the default filter `state != 'unreadable'`) and all its counters are unknown; for a limited process a counter Windows refuses renders unknown, never satisfies a threshold and emits no perfdata
 2. Needs `PROCESS_VM_READ` on the target, which a limited process never grants, so it is unavailable for protected processes even with `SeDebugPrivilege`, and for other users' processes without it. *Without it:* command_line is empty
 3. Only the top-level windows of the agent's own desktop are seen.
-4. Only with resolve-owner=true; the account lookup can block on domain accounts. The token is also asked for on a limited process, but a protected process may refuse it, and username and uid then stay empty.
+4. Only with resolve-owner=true; the account lookup can block on domain accounts. A name is cached per account until the agent restarts, a failed lookup for five minutes. The token is also asked for on a limited process, but a protected process may refuse it, and username and uid then stay empty.
 5. *Without it:* delta=true returns UNKNOWN naming the setting to enable
 6. Reading another user's `/proc/<pid>/exe` link needs root (ptrace-level access); the agent's own processes need nothing. *Without it:* exe falls back to `/proc/<pid>/comm` (truncated to 15 characters) or the command line, and filename stays empty
 7. Only with resolve-owner=true; cached per uid.
@@ -10655,11 +10740,21 @@ OK: All 1 service(s) are ok.
     actionable than swap *usage*, since a box can sit with swap full but idle, or
     with little swap used yet thrashing hard.
 
-    The keyword vocabulary is identical on both platforms, so warning/critical
+    The keywords of the rates are the same on every platform, so warning/critical
     expressions and detail-syntax port between them. There are **no default
     thresholds**: sustained paging is workload dependent, and a default would warn
     on legitimately busy hosts. Set a threshold on `swap_in` / `swap_out` (pages/s)
     or `swap_in_bytes` / `swap_out_bytes` (bytes/s) for the host in question.
+
+    ##### Bytes since boot (Linux and macOS)
+
+    `swap_in_total_bytes` and `swap_out_total_bytes` are what has been swapped since
+    the machine started. They need one reading, so with `rates=false` the check
+    answers at once instead of measuring for a second; the per-second keywords are
+    then `unknown` and no threshold matches them. The two only grow, so they are for
+    a graph: a threshold on one stays exceeded until the machine is restarted.
+
+    Windows has no such counter, and neither the keywords nor `rates`.
 
     ##### Windows
 
@@ -10694,11 +10789,21 @@ OK: All 1 service(s) are ok.
     actionable than swap *usage*, since a box can sit with swap full but idle, or
     with little swap used yet thrashing hard.
 
-    The keyword vocabulary is identical on both platforms, so warning/critical
+    The keywords of the rates are the same on every platform, so warning/critical
     expressions and detail-syntax port between them. There are **no default
     thresholds**: sustained paging is workload dependent, and a default would warn
     on legitimately busy hosts. Set a threshold on `swap_in` / `swap_out` (pages/s)
     or `swap_in_bytes` / `swap_out_bytes` (bytes/s) for the host in question.
+
+    ##### Bytes since boot (Linux and macOS)
+
+    `swap_in_total_bytes` and `swap_out_total_bytes` are what has been swapped since
+    the machine started. They need one reading, so with `rates=false` the check
+    answers at once instead of measuring for a second; the per-second keywords are
+    then `unknown` and no threshold matches them. The two only grow, so they are for
+    a graph: a threshold on one stays exceeded until the machine is restarted.
+
+    Windows has no such counter, and neither the keywords nor `rates`.
 
     ##### Windows
 
@@ -10767,23 +10872,30 @@ check_swap_io "crit=swap_out_bytes > 10485760" "detail-syntax=in ${swap_in_bytes
 OK: in 172032B/s, out 28672B/s|'io_swap_in_bytes'=172032B;;; 'io_swap_out_bytes'=28672B;;10485760;
 ```
 
+**The bytes swapped since boot, without waiting for a rate (Linux and macOS):**
+
+```
+check_swap_io rates=false
+OK: 0 swap device(s) in 0 bytes, out 0 bytes since boot|'io_swap_in_total_bytes'=0 'io_swap_out_total_bytes'=0
+```
+
 
 
 <a id="check_swap_io_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                       | Provides                                         | Privilege        | Notes  |
-|----------|--------------------------------------------------------------|--------------------------------------------------|------------------|--------|
-| Windows  | PDH `\Memory\Pages Input/sec` and `\Memory\Pages Output/sec` | swap_in, swap_out, swap_in_bytes, swap_out_bytes | *not determined* | note 1 |
-| Windows  | `NtQuerySystemInformation(SystemPageFileInformation)`        | swap_count (number of paging files)              | *not determined* |        |
-| Linux    | `/proc/vmstat` (`pswpin`, `pswpout`)                         | swap_in, swap_out, swap_in_bytes, swap_out_bytes | none             | note 2 |
-| Linux    | `/proc/swaps`                                                | swap_count                                       | none             |        |
-| macOS    | `host_statistics64(HOST_VM_INFO64)` (`swapins`, `swapouts`)  | swap_in, swap_out, swap_in_bytes, swap_out_bytes | *not determined* | note 3 |
-| macOS    | `sysctl vm.swapusage`                                        | swap_count (1 while any swap file exists)        | *not determined* |        |
+| Platform | Source                                                       | Provides                                                                                    | Privilege        | Notes  |
+|----------|--------------------------------------------------------------|---------------------------------------------------------------------------------------------|------------------|--------|
+| Windows  | PDH `\Memory\Pages Input/sec` and `\Memory\Pages Output/sec` | swap_in, swap_out, swap_in_bytes, swap_out_bytes                                            | *not determined* | note 1 |
+| Windows  | `NtQuerySystemInformation(SystemPageFileInformation)`        | swap_count (number of paging files)                                                         | *not determined* |        |
+| Linux    | `/proc/vmstat` (`pswpin`, `pswpout`)                         | swap_in, swap_out, swap_in_bytes, swap_out_bytes, swap_in_total_bytes, swap_out_total_bytes | none             | note 2 |
+| Linux    | `/proc/swaps`                                                | swap_count                                                                                  | none             |        |
+| macOS    | `host_statistics64(HOST_VM_INFO64)` (`swapins`, `swapouts`)  | swap_in, swap_out, swap_in_bytes, swap_out_bytes, swap_in_total_bytes, swap_out_total_bytes | *not determined* | note 3 |
+| macOS    | `sysctl vm.swapusage`                                        | swap_count (1 while any swap file exists)                                                   | *not determined* |        |
 
 1. Read when the check runs, two samples one second apart; bytes use the page size from `GetSystemInfo`. These are system-wide paging rates, not per-pagefile I/O. *Without it:* UNKNOWN "Failed to sample paging counters: ..."
-2. Read twice, one second apart, when the check runs. *Without it:* UNKNOWN "Failed to read /proc/vmstat"
-3. Read twice, about one second apart, when the check runs. *Without it:* UNKNOWN "Failed to read VM statistics: ..."
+2. Read twice, one second apart, when the check runs; once with `rates=false`. *Without it:* UNKNOWN "Failed to read /proc/vmstat"
+3. Read twice, about one second apart, when the check runs; once with `rates=false`. *Without it:* UNKNOWN "Failed to read VM statistics: ..."
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -10829,6 +10941,20 @@ OK: in 172032B/s, out 28672B/s|'io_swap_in_bytes'=172032B;;; 'io_swap_out_bytes'
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
 === "Linux / macOS"
+
+
+    | Option                        | Default Value | Description                                                                                                                                                                                                            |
+    |-------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | [rates](#check_swap_io_rates) | true          | Measure the per-second rates, which takes a second. With rates=false the check answers at once with the bytes swapped since boot (swap_in_total_bytes, swap_out_total_bytes), and the per-second keywords are unknown. |
+
+
+
+    <h5 id="check_swap_io_rates">rates:</h5>
+
+    Measure the per-second rates, which takes a second. With rates=false the check answers at once with the bytes swapped since boot (swap_in_total_bytes, swap_out_total_bytes), and the per-second keywords are unknown.
+
+    *Default Value:* `true`
+
 
     **Common options:**
 
@@ -10884,14 +11010,16 @@ OK: in 172032B/s, out 28672B/s|'io_swap_in_bytes'=172032B;;; 'io_swap_out_bytes'
 
 === "Linux / macOS"
 
-    | Option         | Description                                                                                |
-    |----------------|--------------------------------------------------------------------------------------------|
-    | name           | Always 'swap' (single aggregate row)                                                       |
-    | swap_count     | Number of active swap devices (on macOS 1 while the dynamic swap files are in use, else 0) |
-    | swap_in        | Pages swapped in per second                                                                |
-    | swap_in_bytes  | Bytes swapped in per second (pages x page size)                                            |
-    | swap_out       | Pages swapped out per second                                                               |
-    | swap_out_bytes | Bytes swapped out per second (pages x page size)                                           |
+    | Option               | Description                                                                                |
+    |----------------------|--------------------------------------------------------------------------------------------|
+    | name                 | Always 'swap' (single aggregate row)                                                       |
+    | swap_count           | Number of active swap devices (on macOS 1 while the dynamic swap files are in use, else 0) |
+    | swap_in              | Pages swapped in per second                                                                |
+    | swap_in_bytes        | Bytes swapped in per second (pages x page size)                                            |
+    | swap_in_total_bytes  | Bytes swapped in since boot (Linux and macOS)                                              |
+    | swap_out             | Pages swapped out per second                                                               |
+    | swap_out_bytes       | Bytes swapped out per second (pages x page size)                                           |
+    | swap_out_total_bytes | Bytes swapped out since boot (Linux and macOS)                                             |
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -12530,25 +12658,49 @@ Collect the \`network.interfaces\` fact set: one record per network interface ex
 network.interfaces=false
 ```
 
-#### OS FACTS <a id="/settings/system/unix/facts/os"></a>
+=== "Linux"
 
-Collect the \`os\` fact set: the OS family, the distribution's product name, the kernel version, the CPU architecture, whether the host is virtualized and the DNS domain it is in. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname and sysctl on macOS), and nothing is collected while this is off.
+    #### OS FACTS <a id="/settings/system/unix/facts/os"></a>
 
-
-| Key            | Description                                                 |
-|----------------|-------------------------------------------------------------|
-| Path:          | [/settings/system/unix/facts](#/settings/system/unix/facts) |
-| Key:           | os                                                          |
-| Default value: | `false`                                                     |
+    Collect the \`os\` fact set: the OS family, the distribution and its release, the kernel version and build, the CPU architecture, whether the host is virtualized, the DNS domain it is in and the time zone. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname and sysctl on macOS), and nothing is collected while this is off.
 
 
-**Sample:**
+    | Key            | Description                                                 |
+    |----------------|-------------------------------------------------------------|
+    | Path:          | [/settings/system/unix/facts](#/settings/system/unix/facts) |
+    | Key:           | os                                                          |
+    | Default value: | `false`                                                     |
 
-```
-[/settings/system/unix/facts]
-# OS FACTS
-os=false
-```
+
+    **Sample:**
+
+    ```
+    [/settings/system/unix/facts]
+    # OS FACTS
+    os=false
+    ```
+
+=== "macOS"
+
+    #### OS FACTS <a id="/settings/system/unix/facts/os"></a>
+
+    Collect the \`os\` fact set: the OS family, the distribution's product name, the kernel version, the CPU architecture, whether the host is virtualized and the DNS domain it is in. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname and sysctl on macOS), and nothing is collected while this is off.
+
+
+    | Key            | Description                                                 |
+    |----------------|-------------------------------------------------------------|
+    | Path:          | [/settings/system/unix/facts](#/settings/system/unix/facts) |
+    | Key:           | os                                                          |
+    | Default value: | `false`                                                     |
+
+
+    **Sample:**
+
+    ```
+    [/settings/system/unix/facts]
+    # OS FACTS
+    os=false
+    ```
 
 #### INSTALLED SERVICES FACTS <a id="/settings/system/unix/facts/services.installed"></a>
 
@@ -13565,7 +13717,7 @@ network.interfaces=false
 
 #### OS FACTS <a id="/settings/system/windows/facts/os"></a>
 
-Collect the \`os\` fact set: the OS family, product name and kernel version, the CPU architecture, whether the host is virtualized and the DNS domain it is in. Cheap - every value is read from the cached version info, GetNativeSystemInfo, CPUID and GetComputerNameEx, and nothing is collected while this is off.
+Collect the \`os\` fact set: the OS family, product name and kernel version, the CPU architecture, whether the host is virtualized, the DNS domain it is in and the time zone. Cheap - every value is read from the cached version info, GetNativeSystemInfo, CPUID, GetComputerNameEx and GetTimeZoneInformation, and nothing is collected while this is off.
 
 
 | Key            | Description                                                       |

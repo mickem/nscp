@@ -277,6 +277,11 @@ const SETTINGS_DESCRIPTIONS_FIXTURE = [
  * body or a custom route handler.
  */
 export async function mockApi(page: Page, overrides: Overrides = {}) {
+  // The dashboard fetches the upgrade notes from the documentation site on
+  // its own. No spec may depend on, or load, the real one: refuse it here,
+  // and let the spec that is about the notes serve a feed of its own (a
+  // route registered later wins).
+  await page.route("https://nsclient.org/**", (route) => route.abort());
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
 

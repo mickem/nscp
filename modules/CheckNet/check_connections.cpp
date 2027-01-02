@@ -5,35 +5,15 @@
 
 #include <boost/algorithm/string.hpp>
 #include <boost/program_options.hpp>
-#include <fstream>
 #include <map>
 #include <memory>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
-#include <set>
-#include <sstream>
 #include <string>
 #include <vector>
 
 #include "check_connections_internal.hpp"
-
-// clang-format off
-#ifdef WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <iphlpapi.h>
-#include <win/iphlpapi_api.hpp>
-#pragma comment(lib, "ws2_32.lib")
-#endif
-// clang-format on
 
 namespace po = boost::program_options;
 
@@ -68,55 +48,10 @@ namespace {
 
 using check_connections_filter::filter_obj;
 
-#if defined(__linux__)
-
-using check_connections_internal::linux_tcp_state;
-
-// Count rows in /proc/net/<file>. Each data line has the form:
-//   "  N: local rem state ..."
-// We only need the 4th field (state) as a hex byte.
-void count_proc_net(const std::string &path, const std::string &proto, bool is_tcp, std::map<std::string, long long> &per_state, long long &proto_total) {
-  std::ifstream f(path);
-  if (!f) return;
-  std::string line;
-  // Skip header.
-  if (!std::getline(f, line)) return;
-  while (std::getline(f, line)) {
-    std::vector<std::string> parts;
-    std::istringstream iss(line);
-    std::string tok;
-    while (iss >> tok) parts.push_back(tok);
-    if (parts.size() < 4) continue;
-    proto_total++;
-    if (!is_tcp) {
-      per_state["UDP_" + proto]++;
-      continue;
-    }
-    unsigned int state_val = 0;
-    try {
-      state_val = std::stoul(parts[3], nullptr, 16);
-    } catch (...) {
-      continue;
-    }
-    per_state[linux_tcp_state(state_val)]++;
-  }
-}
-
-bool collect_connections_linux(std::vector<std::shared_ptr<filter_obj> > &out, std::string &error) {
-  std::map<std::string, long long> per_state;
-  long long tcp4 = 0, tcp6 = 0, udp4 = 0, udp6 = 0;
-
-  count_proc_net("/proc/net/tcp", "tcp", true, per_state, tcp4);
-  count_proc_net("/proc/net/tcp6", "tcp6", true, per_state, tcp6);
-  count_proc_net("/proc/net/udp", "udp", false, per_state, udp4);
-  count_proc_net("/proc/net/udp6", "udp6", false, per_state, udp6);
-
-  if (tcp4 == 0 && tcp6 == 0 && udp4 == 0 && udp6 == 0) {
-    error = "Failed to read /proc/net/{tcp,tcp6,udp,udp6}";
-    return false;
-  }
-
-  // Per-protocol bucket.
+// Turn the platform reader's counts into the rows the filter sees: one per
+// protocol, one per TCP state and the total. The same on every platform, so a
+// reader only has to count.
+void build_buckets(const check_connections_internal::connection_counts &counts, std::vector<std::shared_ptr<filter_obj> > &out) {
   auto add_proto = [&](const std::string &proto, const std::string &family, long long n) {
     auto o = std::make_shared<filter_obj>();
     o->protocol = proto;
@@ -125,14 +60,12 @@ bool collect_connections_linux(std::vector<std::shared_ptr<filter_obj> > &out, s
     o->count = n;
     out.push_back(o);
   };
-  add_proto("tcp", "ipv4", tcp4);
-  add_proto("tcp6", "ipv6", tcp6);
-  add_proto("udp", "ipv4", udp4);
-  add_proto("udp6", "ipv6", udp6);
+  add_proto("tcp", "ipv4", counts.tcp4);
+  add_proto("tcp6", "ipv6", counts.tcp6);
+  add_proto("udp", "ipv4", counts.udp4);
+  add_proto("udp6", "ipv6", counts.udp6);
 
-  // Per-state bucket (TCP only).
-  for (const auto &kv : per_state) {
-    if (kv.first.rfind("UDP_", 0) == 0) continue;
+  for (const auto &kv : counts.tcp_states) {
     auto o = std::make_shared<filter_obj>();
     o->protocol = "tcp";
     o->family = "any";
@@ -141,208 +74,34 @@ bool collect_connections_linux(std::vector<std::shared_ptr<filter_obj> > &out, s
     out.push_back(o);
   }
 
-  // Total bucket.
-  auto total = std::make_shared<filter_obj>();
-  total->protocol = "total";
-  total->family = "any";
-  total->state = "all";
-  total->total = tcp4 + tcp6 + udp4 + udp6;
-  total->count = total->total;
-  total->udp = udp4 + udp6;
-  total->established = per_state["ESTABLISHED"];
-  total->listen = per_state["LISTEN"];
-  total->syn_sent = per_state["SYN_SENT"];
-  total->syn_recv = per_state["SYN_RECV"];
-  total->time_wait = per_state["TIME_WAIT"];
-  total->close_wait = per_state["CLOSE_WAIT"];
-  total->closing = per_state["CLOSING"];
-  total->fin_wait = per_state["FIN_WAIT1"] + per_state["FIN_WAIT2"];
-  total->last_ack = per_state["LAST_ACK"];
-  out.push_back(total);
-
-  return true;
-}
-
-#endif  // __linux__
-
-#ifdef WIN32
-
-// Compatibility layouts for IPv6 owner-PID tables returned by GetExtendedTcpTable/GetExtendedUdpTable.
-// Some SDK/header combinations do not expose MIB_TCP6TABLE_OWNER_PID and MIB_UDP6TABLE_OWNER_PID.
-struct tcp6_row_owner_pid_compat {
-  UCHAR local_addr[16];
-  DWORD local_scope_id;
-  DWORD local_port;
-  UCHAR remote_addr[16];
-  DWORD remote_scope_id;
-  DWORD remote_port;
-  DWORD state;
-  DWORD owning_pid;
-};
-
-struct tcp6_table_owner_pid_compat {
-  DWORD dwNumEntries;
-  tcp6_row_owner_pid_compat table[1];
-};
-
-struct udp6_row_owner_pid_compat {
-  UCHAR local_addr[16];
-  DWORD local_scope_id;
-  DWORD local_port;
-  DWORD owning_pid;
-};
-
-struct udp6_table_owner_pid_compat {
-  DWORD dwNumEntries;
-  udp6_row_owner_pid_compat table[1];
-};
-
-const char *win_tcp_state(DWORD s) {
-  switch (s) {
-    case MIB_TCP_STATE_CLOSED:
-      return "CLOSE";
-    case MIB_TCP_STATE_LISTEN:
-      return "LISTEN";
-    case MIB_TCP_STATE_SYN_SENT:
-      return "SYN_SENT";
-    case MIB_TCP_STATE_SYN_RCVD:
-      return "SYN_RECV";
-    case MIB_TCP_STATE_ESTAB:
-      return "ESTABLISHED";
-    case MIB_TCP_STATE_FIN_WAIT1:
-      return "FIN_WAIT1";
-    case MIB_TCP_STATE_FIN_WAIT2:
-      return "FIN_WAIT2";
-    case MIB_TCP_STATE_CLOSE_WAIT:
-      return "CLOSE_WAIT";
-    case MIB_TCP_STATE_CLOSING:
-      return "CLOSING";
-    case MIB_TCP_STATE_LAST_ACK:
-      return "LAST_ACK";
-    case MIB_TCP_STATE_TIME_WAIT:
-      return "TIME_WAIT";
-    case MIB_TCP_STATE_DELETE_TCB:
-      return "DELETE_TCB";
-    default:
-      return "UNKNOWN";
-  }
-}
-
-bool collect_connections_windows(std::vector<std::shared_ptr<filter_obj> > &out, std::string &error) {
-  std::map<std::string, long long> per_state;
-  long long tcp4 = 0, tcp6 = 0, udp4 = 0, udp6 = 0;
-  auto &api = win::load_iphlpapi();
-
-  // TCP IPv4 (legacy API fallback keeps XP compatibility).
-  if (api.get_tcp_table) {
-    ULONG size = 0;
-    api.get_tcp_table(NULL, &size, FALSE);
-    std::vector<char> buf(size);
-    if (size && api.get_tcp_table(reinterpret_cast<PMIB_TCPTABLE>(buf.data()), &size, FALSE) == NO_ERROR) {
-      auto *table = reinterpret_cast<PMIB_TCPTABLE>(buf.data());
-      tcp4 = table->dwNumEntries;
-      for (DWORD i = 0; i < table->dwNumEntries; ++i) {
-        per_state[win_tcp_state(table->table[i].dwState)]++;
-      }
-    }
-  }
-
-  // TCP IPv6 (available on newer systems; loaded dynamically).
-  if (api.get_extended_tcp_table) {
-    DWORD size = 0;
-    api.get_extended_tcp_table(NULL, &size, FALSE, AF_INET6, TCP_TABLE_OWNER_PID_ALL, 0);
-    std::vector<char> buf(size);
-    if (size && api.get_extended_tcp_table(buf.data(), &size, FALSE, AF_INET6, TCP_TABLE_OWNER_PID_ALL, 0) == NO_ERROR) {
-      auto *table = reinterpret_cast<tcp6_table_owner_pid_compat *>(buf.data());
-      tcp6 = table->dwNumEntries;
-      for (DWORD i = 0; i < table->dwNumEntries; ++i) {
-        per_state[win_tcp_state(table->table[i].state)]++;
-      }
-    }
-  }
-
-  // UDP IPv4 (legacy API fallback keeps XP compatibility).
-  if (api.get_udp_table) {
-    ULONG size = 0;
-    api.get_udp_table(NULL, &size, FALSE);
-    std::vector<char> buf(size);
-    if (size && api.get_udp_table(reinterpret_cast<PMIB_UDPTABLE>(buf.data()), &size, FALSE) == NO_ERROR) {
-      auto *table = reinterpret_cast<PMIB_UDPTABLE>(buf.data());
-      udp4 = table->dwNumEntries;
-    }
-  }
-
-  // UDP IPv6 (available on newer systems; loaded dynamically).
-  if (api.get_extended_udp_table) {
-    DWORD size = 0;
-    api.get_extended_udp_table(NULL, &size, FALSE, AF_INET6, UDP_TABLE_OWNER_PID, 0);
-    std::vector<char> buf(size);
-    if (size && api.get_extended_udp_table(buf.data(), &size, FALSE, AF_INET6, UDP_TABLE_OWNER_PID, 0) == NO_ERROR) {
-      auto *table = reinterpret_cast<udp6_table_owner_pid_compat *>(buf.data());
-      udp6 = table->dwNumEntries;
-    }
-  }
-
-  if (tcp4 == 0 && tcp6 == 0 && udp4 == 0 && udp6 == 0) {
-    error = "Failed to enumerate connections via iphlpapi";
-    return false;
-  }
-
-  auto add_proto = [&](const std::string &proto, const std::string &family, long long n) {
-    auto o = std::make_shared<filter_obj>();
-    o->protocol = proto;
-    o->family = family;
-    o->state = "all";
-    o->count = n;
-    out.push_back(o);
+  auto state = [&](const char *name) {
+    const auto it = counts.tcp_states.find(name);
+    return it == counts.tcp_states.end() ? 0LL : it->second;
   };
-  add_proto("tcp", "ipv4", tcp4);
-  add_proto("tcp6", "ipv6", tcp6);
-  add_proto("udp", "ipv4", udp4);
-  add_proto("udp6", "ipv6", udp6);
-
-  for (const auto &kv : per_state) {
-    auto o = std::make_shared<filter_obj>();
-    o->protocol = "tcp";
-    o->family = "any";
-    o->state = kv.first;
-    o->count = kv.second;
-    out.push_back(o);
-  }
-
   auto total = std::make_shared<filter_obj>();
   total->protocol = "total";
   total->family = "any";
   total->state = "all";
-  total->total = tcp4 + tcp6 + udp4 + udp6;
+  total->total = counts.tcp4 + counts.tcp6 + counts.udp4 + counts.udp6;
   total->count = total->total;
-  total->udp = udp4 + udp6;
-  total->established = per_state["ESTABLISHED"];
-  total->listen = per_state["LISTEN"];
-  total->syn_sent = per_state["SYN_SENT"];
-  total->syn_recv = per_state["SYN_RECV"];
-  total->time_wait = per_state["TIME_WAIT"];
-  total->close_wait = per_state["CLOSE_WAIT"];
-  total->closing = per_state["CLOSING"];
-  total->fin_wait = per_state["FIN_WAIT1"] + per_state["FIN_WAIT2"];
-  total->last_ack = per_state["LAST_ACK"];
+  total->udp = counts.udp4 + counts.udp6;
+  total->established = state("ESTABLISHED");
+  total->listen = state("LISTEN");
+  total->syn_sent = state("SYN_SENT");
+  total->syn_recv = state("SYN_RECV");
+  total->time_wait = state("TIME_WAIT");
+  total->close_wait = state("CLOSE_WAIT");
+  total->closing = state("CLOSING");
+  total->fin_wait = state("FIN_WAIT1") + state("FIN_WAIT2");
+  total->last_ack = state("LAST_ACK");
   out.push_back(total);
-
-  return true;
 }
-
-#endif  // WIN32
 
 bool collect_connections(std::vector<std::shared_ptr<filter_obj> > &out, std::string &error) {
-#if defined(__linux__)
-  return collect_connections_linux(out, error);
-#elif defined(WIN32)
-  return collect_connections_windows(out, error);
-#else
-  (void)out;
-  error = "check_connections is not implemented on this platform";
-  return false;
-#endif
+  check_connections_internal::connection_counts counts;
+  if (!check_connections_internal::read_connection_counts(counts, error)) return false;
+  build_buckets(counts, out);
+  return true;
 }
 
 }  // namespace

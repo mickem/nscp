@@ -78,9 +78,10 @@ on the network: with `ttl=1` only a directly attached neighbour can answer.
 check_ping host=gw.example.com ttl=1
 ```
 
-`ttl` is **`unknown`** when no reply carried one — nothing came back, or the
+`ttl` is **`unknown`** when no reply carried one — nothing came back, the
 check ran over IPv6, where the hop limit is not available without ancillary
-data the check does not request. Like `jitter` it is an optional number: while
+data the check does not request, or the reply arrived on an unprivileged
+socket on Linux (see *Privileges* below). Like `jitter` it is an optional number: while
 unknown it renders as `unknown`, every numeric comparison on it is false (so
 `ttl < 20` will not fire on an unanswered host — use `loss` for that), no ttl
 perfdata is emitted, and `ttl = 'unknown'` tests for the state directly.
@@ -88,6 +89,32 @@ perfdata is emitted, and `ttl = 'unknown'` tests for the state directly.
 On the `total` row `ttl` is the **lowest** value across hosts (the reply closest
 to running out of hops), and hosts with no TTL are ignored rather than dragging
 the fleet-wide value to "unknown".
+
+#### Privileges
+
+An ICMP echo goes out on a raw socket, which needs root (or `CAP_NET_RAW`) on
+Linux and macOS and Administrator on Windows. An agent that runs as an
+unprivileged service account is refused one, so on Linux and macOS the check
+then opens a datagram ICMP socket instead - the kind the system's own `ping`
+uses - and carries on. Nothing has to be configured in the check.
+
+| Agent runs as            | Windows     | Linux                                                      | macOS            |
+|--------------------------|-------------|------------------------------------------------------------|------------------|
+| Administrator / root     | Raw socket  | Raw socket                                                 | Raw socket       |
+| An unprivileged account  | Refused     | Datagram socket, if `net.ipv4.ping_group_range` allows it  | Datagram socket  |
+
+* **macOS** gives a datagram ICMP socket to any account, so the packaged agent
+  (which runs as `_nsclient`) can ping out of the box.
+* **Linux** gives one to the groups inside the `net.ipv4.ping_group_range`
+  sysctl. Many distributions open it to everyone; where it is closed (`1 0`),
+  either widen it to include the agent's group or grant the agent
+  `CAP_NET_RAW`. When neither socket can be opened the check fails with the
+  raw socket's error, `open: Operation not permitted`.
+* Over a datagram socket on Linux the kernel delivers the reply without its IP
+  header, so **`ttl` is `unknown`** there. `loss`, `time` and `jitter` are
+  unaffected, and macOS keeps the header and so the TTL.
+* A datagram socket only lets echo requests out. The `size`, `count`, `ttl=`
+  and `payload` options work on both kinds.
 
 #### Packet size
 

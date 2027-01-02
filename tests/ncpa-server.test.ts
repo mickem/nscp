@@ -346,6 +346,7 @@ describe("NCPA server", () => {
             CheckDisk: "enabled",
           },
           [FACTS]: { os: "true" },
+          "/settings/disk/facts": { "storage.volumes": "true" },
           // The processes' CPU use is the collector's on Windows.
           ...(onWindows ? { "/settings/system/windows": { "process cpu": true } } : {}),
         },
@@ -511,19 +512,38 @@ describe("NCPA server", () => {
     it("walks system and checks the uptime as words", async () => {
       const res = await get(`/api/system?token=${TOKEN}`).expect(200);
       const system = res.body.system;
-      // NCPA's keys and order, less what no source holds: the time zone, and
-      // the kernel build string NCPA reports as `version` off Windows (on
-      // Windows `version` is the build and `release` is the one left out).
+      // NCPA's keys and order; it reads os-release where there is such a file.
       expect(Object.keys(system)).toEqual([
         "node",
         "machine",
         "uptime",
-        onWindows ? "version" : "time",
-        onWindows ? "time" : "release",
+        "version",
+        "time",
+        "release",
+        "timezone",
         "agent_version",
         "system",
         "processor",
+        ...(os.type() === "Linux" ? ["os_release"] : []),
       ]);
+      const processor = { x64: "x86_64", arm64: "aarch64" }[os.arch() as "x64" | "arm64"];
+      if (onWindows) expect(system.processor).toBe(process.env.PROCESSOR_IDENTIFIER);
+      else if (onDarwin) expect(system.processor).toMatch(/^(arm|i386)$/);
+      else expect(system.processor).toBe(processor);
+      // time.tzname: the names of standard and of daylight time.
+      expect(system.timezone).toHaveLength(2);
+      expect(system.timezone.every((zone: string) => zone !== "")).toBe(true);
+      if (onWindows) {
+        expect(system.release).toMatch(/^(\d+|\d{4}Server(R2)?)$/);
+      } else {
+        expect(system.version).toBe(os.version());
+        expect(system.release).toBe(os.release());
+      }
+      if (os.type() === "Linux") {
+        expect(system.os_release.id).toMatch(/^[a-z0-9._-]+$/);
+        const id = await get(`/api/system/os_release/id?token=${TOKEN}&check=1`).expect(200);
+        expect(id.body.stdout).toContain(`OK: Id was ${system.os_release.id}`);
+      }
       expect(system.node.toLowerCase()).toBe(os.hostname().toLowerCase());
       // platform.machine(): AMD64 / ARM64 on Windows, uname -m elsewhere.
       const windowsMachine: Record<string, string> = { x86_64: "AMD64", arm64: "ARM64" };
@@ -620,6 +640,48 @@ describe("NCPA server", () => {
       expect(unwrap((await get(`/api/plugins?token=${TOKEN}`).expect(200)).body)).toEqual(
         expect.arrayContaining(["check_cpu"]),
       );
+    });
+
+    it("counts the users with their names in the text", async () => {
+      const user = (await get(`/api/user?token=${TOKEN}`).expect(200)).body.user;
+      expect(user.countlist).toEqual([user.count[0], `[${user.list[0].join(",")}] users`]);
+      const res = await get(
+        `/api/user/countlist?token=${TOKEN}&check=1&warning=1000&critical=2000`,
+      ).expect(200);
+      expect(res.body.stdout).toMatch(
+        /^OK: Countlist was \d+ \[.*\] users \| 'countlist'=\d+;1000;2000;$/,
+      );
+    });
+
+    it("shows the mount options and the name limits of the disks the facts list", async () => {
+      type Disk = {
+        fstype: string;
+        opts?: string;
+        max_file_length?: number;
+        max_path_length?: number;
+      };
+      // A container may have no such file system, and then nothing to look at.
+      const stored = async () =>
+        Object.values(
+          (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical as Record<
+            string,
+            Disk
+          >,
+        ).filter((d) => ["ext4", "xfs", "btrfs", "NTFS"].includes(d.fstype));
+      // The facts round that reads them can still be running.
+      const deadline = Date.now() + 30_000;
+      let disks = await stored();
+      while (Date.now() < deadline && disks.some((d) => d.opts === undefined)) {
+        await new Promise((r) => setTimeout(r, 500));
+        disks = await stored();
+      }
+      if (onWindows) expect(disks.length).toBeGreaterThan(0);
+      for (const d of disks) {
+        expect(d.opts).toMatch(/^r[ow](,|$)/);
+        expect(d.max_file_length).toBe(255);
+        if (onWindows) expect(d.max_path_length).toBeUndefined();
+        else expect(d.max_path_length).toBe(4096);
+      }
     });
 
     (onWindows ? it : it.skip)(
@@ -980,6 +1042,7 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
+      expect(iniValue(nscp.settingsFile, "/settings/disk/facts", "storage.volumes")).toBe("true");
       if (onWindows) {
         expect(iniValue(nscp.settingsFile, "/settings/system/windows", "process cpu")).toBe("true");
       }

@@ -264,6 +264,7 @@ const CHECKS: Record<string, Entry> = {
   check_memory: ["memory"],
   check_pagefile: ["memory"],
   check_swap_io: ["memory"],
+  check_pressure: ["system", "cpu", "memory"],
   check_kernel_memory: ["memory", "system"],
   check_kernel_stats: ["system"],
   check_uptime: { tags: ["system"], icon: TimerIcon },
@@ -330,6 +331,8 @@ const CHECKS: Record<string, Entry> = {
   submit_icinga: ["submit"],
   submit_smtp: ["submit"],
   submit_syslog: ["submit"],
+  // PrometheusExporters
+  check_exporter: ["web", "network"],
 };
 
 export const DEFAULT_CHECK_ICON: SvgIconComponent = PlaylistAddCheckIcon;

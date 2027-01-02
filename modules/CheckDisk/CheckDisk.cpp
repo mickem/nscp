@@ -209,9 +209,10 @@ bool CheckDisk::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     .add_bool(storage_facts::id_volumes, sh::bool_key(&facts_volumes, false),
         "STORAGE VOLUMES FACTS",
         "Collect the `storage.volumes` fact set: one record per volume check_drivesize drive=* would report - its mount point (the record id, the "
-        "same value check_drivesize calls `drive`), the device behind it, the filesystem, the drive type, the label and the size. Not the free "
+        "same value check_drivesize calls `drive`), the device behind it, the filesystem, the drive type, the label, the size, the mount options "
+        "and the longest file name and path. Not the free "
         "space: that is monitoring, and it lives in check_drivesize. Cheap - the same enumeration the check does, re-read every facts round because "
-        "volumes come and go - and a remote volume is listed without a size rather than asked for one, so a dead share cannot stall the round. "
+        "volumes come and go - and a remote volume is listed without a size and limits rather than asked for them, so a dead share cannot stall the round. "
         "Nothing is collected while this is off.")
     ;
   // clang-format on

@@ -111,7 +111,7 @@ bool results_controller::require_enabled(Mongoose::StreamResponse &response) con
   // an empty `channel`, or either of them changed by a settings reload
   // without a restart, leaves the store off as well - so name both and say
   // that they are read at startup.
-  response.setCode(HTTP_SERVICE_UNAVAILABLE, REASON_SERVICE_UNAVAILABLE);
+  response.setCode(HTTP_SERVICE_UNAVAILABLE);
   response.append(
       "Passive result cache is disabled. Under /settings/WEB/server/results set enabled=true and channel to a non-empty submission channel, then "
       "restart the service: both are read when the web server starts, not on a settings reload.");

@@ -56,6 +56,14 @@ std::string checked_process(const std::string &pid, const std::string &user, con
 // The fields of a record, separated.
 std::string record_of(const std::vector<std::string> &fields) { return boost::algorithm::join(fields, "\x1f"); }
 
+ncpa::os_facts os_of(const std::string &family, const std::string &version, const std::string &arch) {
+  ncpa::os_facts out;
+  out.family = family;
+  out.version = version;
+  out.arch = arch;
+  return out;
+}
+
 // What the checks print for the queries the tree sends. Out of order on
 // purpose: check_cpu lists core_10 before core_2.
 struct fake_agent {
@@ -123,7 +131,8 @@ struct fake_agent {
   ncpa::request_params params;
   // The messages above are what the checks print off Windows.
   platform os_platform = platform::posix;
-  ncpa::os_facts os{"linux", "6.18.44", "x86_64"};
+  ncpa::os_facts os = os_of("linux", "6.18.44", "x86_64");
+  ncpa::volume_map volumes;
 
   ncpa::tree_sources sources() {
     ncpa::tree_sources src;
@@ -133,6 +142,7 @@ struct fake_agent {
       return status[q.command];
     };
     src.os = [this]() { return os; };
+    src.volumes = [this]() { return volumes; };
     src.host_name = "vm";
     src.options.agent_version = "0.30.0";
     src.now = 1797751114.5;
@@ -651,21 +661,61 @@ TEST(ncpa_system, walks_like_the_real_agent) {
   fake_agent agent;
   int status = 0;
   std::string error;
-  // golden system.json, less what no source holds: the kernel build string
-  // (`version` off Windows) and the time zone.
+  agent.os.name = "Ubuntu 24.04.1 LTS";
+  agent.os.kernel_build = "#1 SMP PREEMPT_DYNAMIC";
+  agent.os.zone_standard = "CET";
+  agent.os.zone_daylight = "CEST";
+  agent.os.release = {{"name", "Ubuntu"}, {"id", "ubuntu"}, {"version_codename", "noble"}};
+  // golden system.json, and os_release as NCPA 3.5 adds it at the end.
   EXPECT_EQ(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error)),
-            golden(R"({"system":{"node":"vm","machine":"x86_64","uptime":[1.325E3,"s"],"time":1.7977511145E9,"release":"6.18.44",)"
-                   R"("agent_version":"0.30.0","system":"Linux","processor":"x86_64"}})"));
+            golden(R"({"system":{"node":"vm","machine":"x86_64","uptime":[1.325E3,"s"],"version":"#1 SMP PREEMPT_DYNAMIC","time":1.7977511145E9,)"
+                   R"("release":"6.18.44","timezone":["CET","CEST"],"agent_version":"0.30.0","system":"Linux","processor":"x86_64",)"
+                   R"("os_release":{"name":"Ubuntu","id":"ubuntu","version_codename":"noble"}}})"));
+  EXPECT_EQ(check(agent, {"system", "os_release", "id"}, walk_context()).stdout_text, "OK: Id was ubuntu | 'id'=ubuntu;;;");
+
+  // tzname has two names in a zone without daylight time too.
+  agent.os.zone_standard = "UTC";
+  agent.os.zone_daylight = "";
+  const json::object utc = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
+  EXPECT_EQ(json::serialize(utc.at("timezone")), R"(["UTC","UTC"])");
+
+  // No os-release file on a Mac, whatever the fact says.
+  agent.os.family = "darwin";
+  const json::object mac = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
+  EXPECT_FALSE(mac.contains("os_release"));
+  EXPECT_EQ(mac.at("version").as_string(), "#1 SMP PREEMPT_DYNAMIC");
+}
+
+TEST(ncpa_system, windows_release_is_pythons_name_for_the_product) {
+  const auto release = [](const std::string &name, const std::string &version) -> std::string {
+    fake_agent agent;
+    agent.os = os_of("windows", version, "x86_64");
+    agent.os.name = name;
+    int status = 0;
+    std::string error;
+    const json::object system = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
+    return system.contains("release") ? std::string(system.at("release").as_string().c_str()) : "(none)";
+  };
+  EXPECT_EQ(release("Windows Server 2025", "10.0.26100"), "2025Server");
+  EXPECT_EQ(release("Windows Server 2022", "10.0.20348"), "2022Server");
+  EXPECT_EQ(release("Windows Server 2016", "10.0.14393"), "2016Server");
+  EXPECT_EQ(release("Windows Server 2012 R2", "6.3.9600"), "2012ServerR2");
+  EXPECT_EQ(release("Windows 11", "10.0.26100"), "11");
+  EXPECT_EQ(release("Windows 10", "10.0.19045"), "10");
+  EXPECT_EQ(release("Windows XP", "5.1.2600"), "XP");
+  EXPECT_EQ(release("Windows", "4.0.1381"), "(none)");
+  EXPECT_EQ(release("Windows", "unknown"), "(none)");
 }
 
 TEST(ncpa_system, windows_reports_its_build_as_the_version) {
   fake_agent agent;
-  agent.os = ncpa::os_facts{"windows", "10.0.20348", "x86_64"};
+  agent.os = os_of("windows", "10.0.20348", "x86_64");
   int status = 0;
   std::string error;
   const json::object system = json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").as_object();
   EXPECT_EQ(system.at("version").as_string(), "10.0.20348");
-  EXPECT_FALSE(system.contains("release"));
+  EXPECT_EQ(system.at("release").as_string(), "10");
+  EXPECT_FALSE(system.contains("os_release"));
   EXPECT_EQ(system.at("system").as_string(), "Windows");
   // platform.machine() on Windows.
   EXPECT_EQ(system.at("machine").as_string(), "AMD64");
@@ -674,7 +724,7 @@ TEST(ncpa_system, windows_reports_its_build_as_the_version) {
 TEST(ncpa_system, machine_is_spelled_as_each_platform_spells_it) {
   const auto machine = [](const std::string &family, const std::string &arch) {
     fake_agent agent;
-    agent.os = ncpa::os_facts{family, "1", arch};
+    agent.os = os_of(family, "1", arch);
     int status = 0;
     std::string error;
     return json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").at("machine").as_string();
@@ -685,6 +735,24 @@ TEST(ncpa_system, machine_is_spelled_as_each_platform_spells_it) {
   EXPECT_EQ(machine("linux", "x86_64"), "x86_64");
   EXPECT_EQ(machine("linux", "arm64"), "aarch64");
   EXPECT_EQ(machine("darwin", "arm64"), "arm64");
+}
+
+TEST(ncpa_system, processor_is_what_python_answers) {
+  const auto processor = [](const std::string &family, const std::string &arch, const std::string &identifier) {
+    fake_agent agent;
+    agent.os = os_of(family, "1", arch);
+    agent.os.processor = identifier;
+    int status = 0;
+    std::string error;
+    return json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").at("processor").as_string();
+  };
+  const std::string intel = "Intel64 Family 15 Model 107 Stepping 1, GenuineIntel";
+  EXPECT_EQ(processor("windows", "x86_64", intel), intel);
+  EXPECT_EQ(processor("windows", "x86_64", ""), "AMD64");
+  EXPECT_EQ(processor("linux", "x86_64", ""), "x86_64");
+  EXPECT_EQ(processor("linux", "arm64", ""), "aarch64");
+  EXPECT_EQ(processor("darwin", "arm64", ""), "arm");
+  EXPECT_EQ(processor("darwin", "x86_64", ""), "i386");
 }
 
 TEST(ncpa_system, without_os_facts_only_what_the_agent_knows_is_reported) {
@@ -746,13 +814,16 @@ TEST(ncpa_user, walks_and_checks_like_the_real_agent) {
   int status = 0;
   std::string error;
   // golden user.json: {"user": {"count": [0, "users"], "list": [[], "users"], ...}}
-  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)), R"({"user":{"count":[0,"users"],"list":[[],"users"]}})");
+  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)),
+            R"({"user":{"count":[0,"users"],"list":[[],"users"],"countlist":[0,"[] users"]}})");
   agent.messages["check_users"] = "2:alice,bob";
-  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)), R"({"user":{"count":[2,"users"],"list":[["alice","bob"],"users"]}})");
+  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)),
+            R"({"user":{"count":[2,"users"],"list":[["alice","bob"],"users"],"countlist":[2,"[alice,bob] users"]}})");
   walk_context ctx;
   ctx.opts = thresholds("5", "10");
   // golden user-count-check.json: "OK: Count was 0 users | 'count'=0;5;10;"
   EXPECT_EQ(check(agent, {"user", "count"}, ctx).stdout_text, "OK: Count was 2 users | 'count'=2;5;10;");
+  EXPECT_EQ(check(agent, {"user", "countlist"}, ctx).stdout_text, "OK: Countlist was 2 [alice,bob] users | 'countlist'=2;5;10;");
   const std::list<std::string> &args = last_query(agent).arguments;
   EXPECT_NE(std::find(args.begin(), args.end(), "warning=count > 5"), args.end());
 }
@@ -781,7 +852,25 @@ TEST(ncpa_facts, the_os_set_is_read_from_the_core_envelope) {
   add("family", "linux");
   add("name", "Ubuntu 24.04.1 LTS");
   add("version", "6.8.0-45-generic");
+  add("kernel_build", "#45-Ubuntu SMP");
+  const auto nested = [os](const std::string &object, const std::vector<std::pair<std::string, std::string>> &values) {
+    PB::Facts::Field *f = os->add_fields();
+    f->set_key(object);
+    for (const auto &v : values) {
+      PB::Facts::Field *inner = f->mutable_value()->mutable_object_value()->add_fields();
+      inner->set_key(v.first);
+      inner->mutable_value()->set_string_value(v.second);
+    }
+  };
+  nested("timezone", {{"daylight", "CEST"}, {"name", "Europe/Stockholm"}, {"standard", "CET"}});
+  nested("release", {{"id", "ubuntu"}, {"name", "Ubuntu"}, {"version_codename", "noble"}});
   const ncpa::os_facts facts = ncpa::parse_os_facts(message.SerializeAsString());
+  EXPECT_EQ(facts.name, "Ubuntu 24.04.1 LTS");
+  EXPECT_EQ(facts.kernel_build, "#45-Ubuntu SMP");
+  EXPECT_EQ(facts.zone_standard, "CET");
+  EXPECT_EQ(facts.zone_daylight, "CEST");
+  const std::vector<std::pair<std::string, std::string>> release = {{"name", "Ubuntu"}, {"id", "ubuntu"}, {"version_codename", "noble"}};
+  EXPECT_EQ(facts.release, release);
   EXPECT_EQ(facts.family, "linux");
   EXPECT_EQ(facts.version, "6.8.0-45-generic");
   EXPECT_EQ(facts.arch, "x86_64");
@@ -867,6 +956,79 @@ TEST(ncpa_disk, walks_like_the_real_agent) {
   // check_drivesize's own default, kept: an empty DVD drive is not a disk.
   EXPECT_EQ(arg(q, "filter="), "mounted = 1");
   EXPECT_EQ(arg(q, "byte-unit="), "B");
+}
+
+TEST(ncpa_disk, the_facts_add_the_options_and_the_limits) {
+  fake_agent agent;
+  ncpa::volume_facts root;
+  root.type = "fixed";
+  root.options = "rw,relatime";
+  root.max_file_length = 255;
+  root.max_path_length = 4096;
+  agent.volumes["/"] = root;
+  int status = 0;
+  std::string error;
+  const node_ptr disk = ncpa::build_section("disk", agent.sources(), nullptr, status, error);
+  // Where NCPA has them in its order.
+  EXPECT_EQ(walk(at(disk, {"logical", "|"})),
+            golden(R"({"|":{"used_percent":[1.38E1,"%"],"used":[1150050304,"B"],"max_file_length":255,"inodes_used":[60000,"inodes"],)"
+                   R"("free":[6770000000,"B"],"device_name":["/dev/sda1"],"inodes_free":[464288,"inodes"],"inodes":[524288,"inodes"],"fstype":"ext4",)"
+                   R"("total":[8350298112,"B"],"max_path_length":4096,"opts":"rw,relatime","inodes_used_percent":[12,"%"]}})"));
+  // A mount the facts do not list goes without.
+  EXPECT_EQ(walk(at(disk, {"logical", "|boot|efi"})).find("opts"), std::string::npos);
+}
+
+TEST(ncpa_disk, windows_options_are_spelled_as_psutil_spells_them) {
+  const auto opts = [](const std::string &drive, const std::string &type, const std::string &options, const platform os) {
+    std::vector<ncpa::disk_row> rows(1);
+    rows[0].drive = drive;
+    ncpa::volume_facts v;
+    v.type = type;
+    v.options = options;
+    ncpa::add_volume_facts(rows, {{drive, v}}, os);
+    return rows[0].opts;
+  };
+  EXPECT_EQ(opts("C:\\", "fixed", "rw", platform::windows), "rw,fixed");
+  EXPECT_EQ(opts("D:\\", "cdrom", "ro", platform::windows), "ro,readonly,cdrom");
+  EXPECT_EQ(opts("E:\\", "fixed", "ro,compressed", platform::windows), "ro,compressed,readonly,fixed");
+  // Mounted in a folder; and a network drive, whose options are not read.
+  EXPECT_EQ(opts("C:\\data\\", "fixed", "rw", platform::windows), "rw");
+  EXPECT_EQ(opts("Z:\\", "remote", "", platform::windows), "");
+  EXPECT_EQ(opts("/mnt", "fixed", "ro", platform::posix), "ro");
+}
+
+TEST(ncpa_disk, reads_the_volume_facts) {
+  PB::Facts::FactsResponseMessage message;
+  PB::Facts::List *list = message.add_payload()->mutable_facts()->mutable_list_value();
+  const auto text = [](PB::Facts::Object *o, const std::string &key, const std::string &v) {
+    PB::Facts::Field *f = o->add_fields();
+    f->set_key(key);
+    f->mutable_value()->set_string_value(v);
+  };
+  PB::Facts::Object *root = list->add_values()->mutable_object_value();
+  text(root, "id", "/");
+  text(root, "type", "fixed");
+  text(root, "options", "rw,relatime");
+  PB::Facts::Field *file = root->add_fields();
+  file->set_key("max_file_length");
+  file->mutable_value()->set_int_value(255);
+  PB::Facts::Field *path = root->add_fields();
+  path->set_key("max_path_length");
+  path->mutable_value()->set_uint_value(4096);
+  text(list->add_values()->mutable_object_value(), "type", "a record without an id");
+  list->add_values()->set_string_value("not a record");
+
+  const ncpa::volume_map volumes = ncpa::parse_volume_facts(message.SerializeAsString());
+  ASSERT_EQ(volumes.size(), 1u);
+  const ncpa::volume_facts &v = volumes.at("/");
+  EXPECT_EQ(v.type, "fixed");
+  EXPECT_EQ(v.options, "rw,relatime");
+  EXPECT_EQ(v.max_file_length, 255);
+  EXPECT_EQ(v.max_path_length, 4096);
+  // A core without facts, or with the set off.
+  EXPECT_TRUE(ncpa::parse_volume_facts("").empty());
+  EXPECT_TRUE(ncpa::parse_volume_facts("junk").empty());
+  EXPECT_TRUE(ncpa::parse_volume_facts(PB::Facts::FactsResponseMessage().SerializeAsString()).empty());
 }
 
 TEST(ncpa_disk, a_mount_without_a_device_has_an_empty_device_name) {
@@ -1032,6 +1194,16 @@ TEST(ncpa_physical, a_platform_without_the_busy_time_leaves_it_out) {
   EXPECT_EQ(walk(at(walk_section(agent, {"disk", "physical"}), {"physical"})),
             R"({"physical":{"disk0":{"read_time":[5,"ms"],"read_bytes":[1,"B"],"write_count":[4,"c"],"write_time":[6,"ms"],)"
             R"("write_bytes":[2,"B"],"read_count":[3,"c"]}}})");
+}
+
+// check_disk_io gives operations with decimals; NCPA's node is a count.
+TEST(ncpa_physical, a_rate_with_decimals_is_shown_as_a_whole_number) {
+  fake_agent agent;
+  agent.messages["check_disk_io"] = "1:" + record_of({"sda", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0.8", "3.4"});
+  walk_context ctx;
+  ctx.opts.delta = true;
+  EXPECT_EQ(check(agent, {"disk", "physical", "sda", "read_count"}, ctx).stdout_text, "OK: Read_count was 1 c/s | 'read_count'=1c/s;;;");
+  EXPECT_EQ(check(agent, {"disk", "physical", "sda", "write_count"}, ctx).stdout_text, "OK: Write_count was 3 c/s | 'write_count'=3c/s;;;");
 }
 
 TEST(ncpa_physical, a_walk_of_the_disks_has_both_and_one_of_the_volumes_only_them) {

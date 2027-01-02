@@ -36,6 +36,56 @@
  * A response to a request
  */
 namespace Mongoose {
+
+// The reason phrase that goes with a status code, for every status the web
+// server answers with. One table rather than a string at each call: a
+// controller says `setCode(409)` and the phrase cannot drift from the code.
+// 500 keeps the short "Error" this server has always sent. A code that is not
+// listed gets the phrase of its class, which is all a client may rely on.
+inline const char *reason_for(const int status) {
+  switch (status) {
+    case HTTP_OK:
+      return REASON_OK;
+    case 202:
+      return "Accepted";
+    case 204:
+      return "No Content";
+    case HTTP_NOT_MODIFIED:
+      return REASON_NOT_MODIFIED;
+    case HTTP_BAD_REQUEST:
+      return REASON_BAD_REQUEST;
+    case 401:
+      return "Unauthorized";
+    case HTTP_FORBIDDEN:
+      return REASON_FORBIDDEN;
+    case HTTP_NOT_FOUND:
+      return REASON_NOT_FOUND;
+    case 405:
+      return "Method Not Allowed";
+    case 409:
+      return "Conflict";
+    case 410:
+      return "Gone";
+    case HTTP_PAYLOAD_TOO_LARGE:
+      return REASON_PAYLOAD_TOO_LARGE;
+    case 429:
+      return "Too Many Requests";
+    case HTTP_SERVER_ERROR:
+      return REASON_SERVER_ERROR;
+    case 502:
+      return "Bad Gateway";
+    case HTTP_SERVICE_UNAVAILABLE:
+      return REASON_SERVICE_UNAVAILABLE;
+    case 504:
+      return "Gateway Timeout";
+    default:
+      if (status >= 500) return REASON_SERVER_ERROR;
+      if (status >= 400) return REASON_BAD_REQUEST;
+      if (status >= 300) return "Redirect";
+      return REASON_OK;
+  }
+}
+
 class NSCP_MONGOOSE_EXPORT Response {
  public:
   Response();
@@ -94,8 +144,14 @@ class NSCP_MONGOOSE_EXPORT Response {
    * Sets the response code
    */
   virtual void setCode(int code_, std::string reason_);
+  /**
+   * Sets the response code, with the reason phrase that belongs to it
+   * (reason_for).
+   */
+  void setCode(const int code_) { setCode(code_, reason_for(code_)); }
 
   virtual void setCodeOk();
+  const std::string& get_reason() const { return reason; }
   /**
    * Get a cookie from the cookie list.
    * @param key the key of the cookie

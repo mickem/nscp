@@ -262,7 +262,7 @@ TEST(ncpa_render, a_secondary_child_renders_name_colon_value_without_thresholds)
   ropts.use_prefix = false;
   ropts.use_perfdata = false;
   ropts.secondary_data = true;
-  ropts.primary_total = 100;
+  ropts.perfdata_thresholds = false;
 
   const check_result result = ncpa::render_check(values_type{value::from_double(8)}, "GiB", opts, ropts);
   EXPECT_EQ(result.stdout_text, "Total: 8.00 GiB");

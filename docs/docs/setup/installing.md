@@ -466,8 +466,6 @@ its entry is removed.
 |-------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `check_temperature`, `check_sensors`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                      |
 | `check_pending_reboot`, `check_hardware`                    | Always UNKNOWN: there is no macOS reader for them yet.                                                                                                                |
-| `check_connections`                                         | Answers "not implemented on this platform": it reads `/proc/net` on Linux.                                                                                            |
-| `check_ping`                                                | Reports that it cannot open its socket rather than a round-trip time. It opens a raw ICMP socket, which macOS only lets root do, and the agent runs as `_nsclient`.   |
 | `check_kernel_stats`                                        | Only the `threads` row. `type=ctxt` and `type=processes` are UNKNOWN: Darwin keeps no unprivileged count of context switches or forks.                                |
 
 **Values that are missing from a check that otherwise works.** A value with no

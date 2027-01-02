@@ -109,25 +109,6 @@ common:
             least 10s, e.g. 10m.
           sample: false
           title: GROWTH SPOTS INTERVAL
-    /settings/disk/facts:
-      info:
-        advanced: false
-        description: ''
-        subkey: false
-        title: ''
-      keys:
-        storage.volumes:
-          advanced: false
-          default_value: 'false'
-          description: 'Collect the `storage.volumes` fact set: one record per volume check_drivesize
-            drive=* would report - its mount point (the record id, the same value check_drivesize calls
-            `drive`), the device behind it, the filesystem, the drive type, the label and the size. Not
-            the free space: that is monitoring, and it lives in check_drivesize. Cheap - the same enumeration
-            the check does, re-read every facts round because volumes come and go - and a remote volume
-            is listed without a size rather than asked for one, so a dead share cannot stall the round.
-            Nothing is collected while this is off.'
-          sample: false
-          title: STORAGE VOLUMES FACTS
     /settings/disk/files:
       info:
         advanced: false
@@ -1595,243 +1576,6 @@ common:
         required: false
         short_description: 'Short form of critical: -c N is the same as critical="age > N" and replaces
           the default critical.'
-    check_smart:
-      common_fields:
-      - count
-      - crit_count
-      - crit_list
-      - detail_list
-      - list
-      - ok_count
-      - ok_list
-      - problem_count
-      - problem_list
-      - sep
-      - status
-      - total
-      - warn_count
-      - warn_list
-      common_options:
-        byte-unit: ''
-        crit: ''
-        critical: predict_failure = 1
-        debug: 'false'
-        decimal-separator: ''
-        decimals: '-1'
-        detail-syntax: '${name}: ${summary}'
-        empty-state: unknown
-        empty-syntax: No drives with SMART data found
-        escape-html: 'false'
-        filter: smart_state != 'unsupported'
-        help: ''
-        help-pb: ''
-        help-short: ''
-        list-separator: ', '
-        ok: ''
-        ok-syntax: '%(status): %(list)'
-        perf-config: ''
-        perf-syntax: ${drive}
-        show-all: 'false'
-        show-default: ''
-        show-query: 'false'
-        thousands-separator: ''
-        top-syntax: '${status}: ${problem_list}'
-        warn: ''
-        warning: failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable
-          > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80
-      fields:
-      - generic: false
-        long_description: Every ATA attribute the drive reports, as name=raw pairs
-        name: attributes
-        short_description: ''
-      - generic: false
-        long_description: NVMe available spare capacity in percent; -1 when not reported
-        name: available_spare
-        short_description: ''
-      - generic: false
-        long_description: NVMe available spare threshold in percent, below which the drive raises a critical
-          warning; -1 when not reported
-        name: available_spare_threshold
-        short_description: ''
-      - generic: false
-        long_description: Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive;
-          0 when not kept
-        name: crc_errors
-        short_description: ''
-      - generic: false
-        long_description: 'NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability,
-          8 read-only, 16 backup, 32 PMR'
-        name: critical_warning
-        short_description: ''
-      - generic: false
-        long_description: The NVMe critical warning bits spelled out (available spare below threshold,
-          temperature out of range, ...)
-        name: critical_warning_text
-        short_description: ''
-      - generic: false
-        long_description: Bytes read by the host over the drive's life (NVMe); -1 when not reported
-        name: data_read
-        short_description: ''
-      - generic: false
-        long_description: Bytes written by the host over the drive's life (NVMe); -1 when not reported
-        name: data_written
-        short_description: ''
-      - generic: false
-        long_description: Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0)
-        name: drive
-        short_description: ''
-      - generic: false
-        long_description: NVMe error information log entries over the drive's life; 0 when not kept
-        name: error_log_entries
-        short_description: ''
-      - generic: false
-        long_description: Number of ATA attributes at or below their vendor threshold
-        name: failing_attributes
-        short_description: ''
-      - generic: false
-        long_description: Names of the ATA attributes whose normalised value is at or below the vendor
-          threshold (smartctl's FAILING_NOW)
-        name: failing_list
-        short_description: ''
-      - generic: false
-        long_description: Drive firmware revision
-        name: firmware
-        short_description: ''
-      - generic: false
-        long_description: 'The drive''s own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS,
-          any NVMe critical warning, or WMI PredictFailure)'
-        name: health
-        short_description: ''
-      - generic: false
-        long_description: 'ssd, hdd or unknown: the drive''s reported rotation rate (ATA IDENTIFY word
-          217); every NVMe drive is ssd'
-        name: media
-        short_description: ''
-      - generic: false
-        long_description: NVMe unrecovered data integrity errors; 0 when not kept
-        name: media_errors
-        short_description: ''
-      - generic: false
-        long_description: Drive model as the drive reports it
-        name: model
-        short_description: ''
-      - generic: false
-        long_description: The device followed by the model in parentheses, or the device alone when the
-          model is unknown
-        name: name
-        short_description: ''
-      - generic: false
-        long_description: Unstable sectors waiting to be remapped (ATA 197); 0 when not kept
-        name: pending_sectors
-        short_description: ''
-      - generic: false
-        long_description: Power cycle count (ATA 12, NVMe); -1 when not reported
-        name: power_cycles
-        short_description: ''
-      - generic: false
-        long_description: Power-on hours (ATA 9, NVMe); -1 when not reported
-        name: power_on_hours
-        short_description: ''
-      - generic: false
-        long_description: True when the drive predicts its own failure (health is FAILED)
-        name: predict_failure
-        short_description: ''
-      - generic: false
-        long_description: 'How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks),
-          virtual or unknown'
-        name: protocol
-        short_description: ''
-      - generic: false
-        long_description: Sectors remapped to spare area after a failure (ATA 5); 0 when not kept
-        name: reallocated_sectors
-        short_description: ''
-      - generic: false
-        long_description: Remap operations performed (ATA 196); 0 when not kept
-        name: reallocation_events
-        short_description: ''
-      - generic: false
-        long_description: Errors that could not be recovered with ECC (ATA 187); 0 when not kept
-        name: reported_uncorrectable
-        short_description: ''
-      - generic: false
-        long_description: Drive serial number
-        name: serial
-        short_description: ''
-      - generic: false
-        long_description: Why SMART data could not be read; empty when smart_state is available
-        name: smart_error
-        short_description: ''
-      - generic: false
-        long_description: 'Whether SMART data could be read: available, unsupported (the device has no
-          SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error'
-        name: smart_state
-        short_description: ''
-      - generic: false
-        long_description: 'Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl
-          on Linux; empty when nothing was read'
-        name: source
-        short_description: ''
-      - generic: false
-        long_description: 'One-line description: the verdict, any problems, temperature and wear ("PASSED,
-          34C, 3% worn")'
-        name: summary
-        short_description: ''
-      - generic: false
-        long_description: Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when
-          not reported
-        name: temperature
-        short_description: ''
-      - generic: false
-        long_description: Sectors the offline scan could not read (ATA 198); 0 when not kept
-        name: uncorrectable
-        short_description: ''
-      - generic: false
-        long_description: NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept
-        name: unsafe_shutdowns
-        short_description: ''
-      - generic: false
-        long_description: 'Percent of the rated write endurance used (may exceed 100): NVMe percentage
-          used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log;
-          -1 when not reported, and always -1 unless media is ssd'
-        name: wear
-        short_description: ''
-      info:
-        description: Check SMART health and predictive-failure attributes of physical drives (reallocated/pending
-          sectors, uncorrectable errors, SSD wear, temperature).
-        experimental: true
-      params:
-      - content_type: 2
-        default_value: ''
-        is_simple: false
-        long_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
-          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
-          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
-          stay.
-
-          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
-          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
-          as it is.'
-        name: w
-        repeatable: false
-        required: false
-        short_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
-          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
-          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
-          stay.'
-      - content_type: 2
-        default_value: ''
-        is_simple: false
-        long_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
-          = 1": the default critical with its bound moved, the other conditions stay.
-
-          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
-          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
-          as it is.'
-        name: c
-        repeatable: false
-        required: false
-        short_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
-          = 1": the default critical with its bound moved, the other conditions stay.'
     check_smb_client:
       common_fields:
       - count
@@ -2327,6 +2071,26 @@ common:
         short_description: 'Short form of critical: -c N is the same as critical="free_pct < N" and replaces
           the default critical.'
 darwin:
+  paths:
+    /settings/disk/facts:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        storage.volumes:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `storage.volumes` fact set: one record per volume check_drivesize
+            drive=* would report - its mount point (the record id, the same value check_drivesize calls
+            `drive`), the device behind it, the filesystem, the drive type, the label and the size. Not
+            the free space: that is monitoring, and it lives in check_drivesize. Cheap - the same enumeration
+            the check does, re-read every facts round because volumes come and go - and a remote volume
+            is listed without a size rather than asked for one, so a dead share cannot stall the round.
+            Nothing is collected while this is off.'
+          sample: false
+          title: STORAGE VOLUMES FACTS
   queries:
     check_disk_io:
       info:
@@ -2783,6 +2547,243 @@ darwin:
         repeatable: false
         required: false
         short_description: The filesystem type to expect
+    check_smart:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: predict_failure = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${summary}'
+        empty-state: unknown
+        empty-syntax: No drives with SMART data found
+        escape-html: 'false'
+        filter: smart_state != 'unsupported'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(list)'
+        perf-config: ''
+        perf-syntax: ${drive}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable
+          > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80
+      fields:
+      - generic: false
+        long_description: Every ATA attribute the drive reports, as name=raw pairs
+        name: attributes
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare capacity in percent; -1 when not reported
+        name: available_spare
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare threshold in percent, below which the drive raises a critical
+          warning; -1 when not reported
+        name: available_spare_threshold
+        short_description: ''
+      - generic: false
+        long_description: Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive;
+          0 when not kept
+        name: crc_errors
+        short_description: ''
+      - generic: false
+        long_description: 'NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability,
+          8 read-only, 16 backup, 32 PMR'
+        name: critical_warning
+        short_description: ''
+      - generic: false
+        long_description: The NVMe critical warning bits spelled out (available spare below threshold,
+          temperature out of range, ...)
+        name: critical_warning_text
+        short_description: ''
+      - generic: false
+        long_description: Bytes read by the host over the drive's life (NVMe); -1 when not reported
+        name: data_read
+        short_description: ''
+      - generic: false
+        long_description: Bytes written by the host over the drive's life (NVMe); -1 when not reported
+        name: data_written
+        short_description: ''
+      - generic: false
+        long_description: Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0)
+        name: drive
+        short_description: ''
+      - generic: false
+        long_description: NVMe error information log entries over the drive's life; 0 when not kept
+        name: error_log_entries
+        short_description: ''
+      - generic: false
+        long_description: Number of ATA attributes at or below their vendor threshold
+        name: failing_attributes
+        short_description: ''
+      - generic: false
+        long_description: Names of the ATA attributes whose normalised value is at or below the vendor
+          threshold (smartctl's FAILING_NOW)
+        name: failing_list
+        short_description: ''
+      - generic: false
+        long_description: Drive firmware revision
+        name: firmware
+        short_description: ''
+      - generic: false
+        long_description: 'The drive''s own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS,
+          any NVMe critical warning, or WMI PredictFailure)'
+        name: health
+        short_description: ''
+      - generic: false
+        long_description: 'ssd, hdd or unknown: the drive''s reported rotation rate (ATA IDENTIFY word
+          217); every NVMe drive is ssd'
+        name: media
+        short_description: ''
+      - generic: false
+        long_description: NVMe unrecovered data integrity errors; 0 when not kept
+        name: media_errors
+        short_description: ''
+      - generic: false
+        long_description: Drive model as the drive reports it
+        name: model
+        short_description: ''
+      - generic: false
+        long_description: The device followed by the model in parentheses, or the device alone when the
+          model is unknown
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Unstable sectors waiting to be remapped (ATA 197); 0 when not kept
+        name: pending_sectors
+        short_description: ''
+      - generic: false
+        long_description: Power cycle count (ATA 12, NVMe); -1 when not reported
+        name: power_cycles
+        short_description: ''
+      - generic: false
+        long_description: Power-on hours (ATA 9, NVMe); -1 when not reported
+        name: power_on_hours
+        short_description: ''
+      - generic: false
+        long_description: True when the drive predicts its own failure (health is FAILED)
+        name: predict_failure
+        short_description: ''
+      - generic: false
+        long_description: 'How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks),
+          virtual or unknown'
+        name: protocol
+        short_description: ''
+      - generic: false
+        long_description: Sectors remapped to spare area after a failure (ATA 5); 0 when not kept
+        name: reallocated_sectors
+        short_description: ''
+      - generic: false
+        long_description: Remap operations performed (ATA 196); 0 when not kept
+        name: reallocation_events
+        short_description: ''
+      - generic: false
+        long_description: Errors that could not be recovered with ECC (ATA 187); 0 when not kept
+        name: reported_uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: Drive serial number
+        name: serial
+        short_description: ''
+      - generic: false
+        long_description: Why SMART data could not be read; empty when smart_state is available
+        name: smart_error
+        short_description: ''
+      - generic: false
+        long_description: 'Whether SMART data could be read: available, unsupported (the device has no
+          SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error'
+        name: smart_state
+        short_description: ''
+      - generic: false
+        long_description: 'Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl
+          on Linux; empty when nothing was read'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'One-line description: the verdict, any problems, temperature and wear ("PASSED,
+          34C, 3% worn")'
+        name: summary
+        short_description: ''
+      - generic: false
+        long_description: Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when
+          not reported
+        name: temperature
+        short_description: ''
+      - generic: false
+        long_description: Sectors the offline scan could not read (ATA 198); 0 when not kept
+        name: uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept
+        name: unsafe_shutdowns
+        short_description: ''
+      - generic: false
+        long_description: 'Percent of the rated write endurance used (may exceed 100): NVMe percentage
+          used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log;
+          -1 when not reported, and always -1 unless media is ssd'
+        name: wear
+        short_description: ''
+      info:
+        description: Check SMART health and predictive-failure attributes of physical drives (reallocated/pending
+          sectors, uncorrectable errors, SSD wear, temperature).
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.'
 module: CheckDisk
 namespace: check
 platforms:
@@ -2790,6 +2791,27 @@ platforms:
 - unix
 - windows
 unix:
+  paths:
+    /settings/disk/facts:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        storage.volumes:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `storage.volumes` fact set: one record per volume check_drivesize
+            drive=* would report - its mount point (the record id, the same value check_drivesize calls
+            `drive`), the device behind it, the filesystem, the drive type, the label, the size, the mount
+            options and the longest file name and path. Not the free space: that is monitoring, and it
+            lives in check_drivesize. Cheap - the same enumeration the check does, re-read every facts
+            round because volumes come and go - and a remote volume is listed without a size and limits
+            rather than asked for them, so a dead share cannot stall the round. Nothing is collected while
+            this is off.'
+          sample: false
+          title: STORAGE VOLUMES FACTS
   queries:
     check_disk_io:
       common_fields:
@@ -3439,7 +3461,266 @@ unix:
         repeatable: false
         required: false
         short_description: The filesystem type to expect
+    check_smart:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: predict_failure = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${summary}'
+        empty-state: unknown
+        empty-syntax: No drives with SMART data found
+        escape-html: 'false'
+        filter: smart_state != 'unsupported'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(list)'
+        perf-config: ''
+        perf-syntax: ${drive}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable
+          > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80
+      fields:
+      - generic: false
+        long_description: Every ATA attribute the drive reports, as name=raw pairs
+        name: attributes
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare capacity in percent; -1 when not reported
+        name: available_spare
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare threshold in percent, below which the drive raises a critical
+          warning; -1 when not reported
+        name: available_spare_threshold
+        short_description: ''
+      - generic: false
+        long_description: Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive;
+          0 when not kept
+        name: crc_errors
+        short_description: ''
+      - generic: false
+        long_description: 'NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability,
+          8 read-only, 16 backup, 32 PMR'
+        name: critical_warning
+        short_description: ''
+      - generic: false
+        long_description: The NVMe critical warning bits spelled out (available spare below threshold,
+          temperature out of range, ...)
+        name: critical_warning_text
+        short_description: ''
+      - generic: false
+        long_description: Bytes read by the host over the drive's life (NVMe); -1 when not reported
+        name: data_read
+        short_description: ''
+      - generic: false
+        long_description: Bytes written by the host over the drive's life (NVMe); -1 when not reported
+        name: data_written
+        short_description: ''
+      - generic: false
+        long_description: Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0,
+          /dev/disk0)
+        name: drive
+        short_description: ''
+      - generic: false
+        long_description: NVMe error information log entries over the drive's life; 0 when not kept
+        name: error_log_entries
+        short_description: ''
+      - generic: false
+        long_description: Number of ATA attributes at or below their vendor threshold
+        name: failing_attributes
+        short_description: ''
+      - generic: false
+        long_description: Names of the ATA attributes whose normalised value is at or below the vendor
+          threshold (smartctl's FAILING_NOW)
+        name: failing_list
+        short_description: ''
+      - generic: false
+        long_description: Drive firmware revision
+        name: firmware
+        short_description: ''
+      - generic: false
+        long_description: 'The drive''s own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS,
+          any NVMe critical warning, or WMI PredictFailure)'
+        name: health
+        short_description: ''
+      - generic: false
+        long_description: 'ssd, hdd or unknown: the drive''s reported rotation rate (ATA IDENTIFY word
+          217); every NVMe drive is ssd'
+        name: media
+        short_description: ''
+      - generic: false
+        long_description: NVMe unrecovered data integrity errors; 0 when not kept
+        name: media_errors
+        short_description: ''
+      - generic: false
+        long_description: Drive model as the drive reports it
+        name: model
+        short_description: ''
+      - generic: false
+        long_description: The device followed by the model in parentheses, or the device alone when the
+          model is unknown
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Unstable sectors waiting to be remapped (ATA 197); 0 when not kept
+        name: pending_sectors
+        short_description: ''
+      - generic: false
+        long_description: Power cycle count (ATA 12, NVMe); -1 when not reported
+        name: power_cycles
+        short_description: ''
+      - generic: false
+        long_description: Power-on hours (ATA 9, NVMe); -1 when not reported
+        name: power_on_hours
+        short_description: ''
+      - generic: false
+        long_description: True when the drive predicts its own failure (health is FAILED)
+        name: predict_failure
+        short_description: ''
+      - generic: false
+        long_description: 'How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks),
+          virtual or unknown'
+        name: protocol
+        short_description: ''
+      - generic: false
+        long_description: Sectors remapped to spare area after a failure (ATA 5); 0 when not kept
+        name: reallocated_sectors
+        short_description: ''
+      - generic: false
+        long_description: Remap operations performed (ATA 196); 0 when not kept
+        name: reallocation_events
+        short_description: ''
+      - generic: false
+        long_description: Errors that could not be recovered with ECC (ATA 187); 0 when not kept
+        name: reported_uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: Drive serial number
+        name: serial
+        short_description: ''
+      - generic: false
+        long_description: Why SMART data could not be read; empty when smart_state is available
+        name: smart_error
+        short_description: ''
+      - generic: false
+        long_description: 'Whether SMART data could be read: available, unsupported (the device has no
+          SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error'
+        name: smart_state
+        short_description: ''
+      - generic: false
+        long_description: 'Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl
+          on Linux, iokit on macOS; empty when nothing was read'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'One-line description: the verdict, any problems, temperature and wear ("PASSED,
+          34C, 3% worn")'
+        name: summary
+        short_description: ''
+      - generic: false
+        long_description: Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when
+          not reported
+        name: temperature
+        short_description: ''
+      - generic: false
+        long_description: Sectors the offline scan could not read (ATA 198); 0 when not kept
+        name: uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept
+        name: unsafe_shutdowns
+        short_description: ''
+      - generic: false
+        long_description: 'Percent of the rated write endurance used (may exceed 100): NVMe percentage
+          used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log;
+          -1 when not reported, and always -1 unless media is ssd'
+        name: wear
+        short_description: ''
+      info:
+        description: Check SMART health and predictive-failure attributes of physical drives (reallocated/pending
+          sectors, uncorrectable errors, SSD wear, temperature).
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.'
 windows:
+  paths:
+    /settings/disk/facts:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        storage.volumes:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `storage.volumes` fact set: one record per volume check_drivesize
+            drive=* would report - its mount point (the record id, the same value check_drivesize calls
+            `drive`), the device behind it, the filesystem, the drive type, the label, the size, the mount
+            options and the longest file name and path. Not the free space: that is monitoring, and it
+            lives in check_drivesize. Cheap - the same enumeration the check does, re-read every facts
+            round because volumes come and go - and a remote volume is listed without a size and limits
+            rather than asked for them, so a dead share cannot stall the round. Nothing is collected while
+            this is off.'
+          sample: false
+          title: STORAGE VOLUMES FACTS
   queries:
     check_disk_io:
       common_fields:
@@ -4013,3 +4294,241 @@ windows:
       info:
         description: Check that a filesystem is mounted with the expected fstype and options.
         experimental: true
+    check_smart:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: predict_failure = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${summary}'
+        empty-state: unknown
+        empty-syntax: No drives with SMART data found
+        escape-html: 'false'
+        filter: smart_state != 'unsupported'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(list)'
+        perf-config: ''
+        perf-syntax: ${drive}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable
+          > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80
+      fields:
+      - generic: false
+        long_description: Every ATA attribute the drive reports, as name=raw pairs
+        name: attributes
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare capacity in percent; -1 when not reported
+        name: available_spare
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare threshold in percent, below which the drive raises a critical
+          warning; -1 when not reported
+        name: available_spare_threshold
+        short_description: ''
+      - generic: false
+        long_description: Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive;
+          0 when not kept
+        name: crc_errors
+        short_description: ''
+      - generic: false
+        long_description: 'NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability,
+          8 read-only, 16 backup, 32 PMR'
+        name: critical_warning
+        short_description: ''
+      - generic: false
+        long_description: The NVMe critical warning bits spelled out (available spare below threshold,
+          temperature out of range, ...)
+        name: critical_warning_text
+        short_description: ''
+      - generic: false
+        long_description: Bytes read by the host over the drive's life (NVMe); -1 when not reported
+        name: data_read
+        short_description: ''
+      - generic: false
+        long_description: Bytes written by the host over the drive's life (NVMe); -1 when not reported
+        name: data_written
+        short_description: ''
+      - generic: false
+        long_description: Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0,
+          /dev/disk0)
+        name: drive
+        short_description: ''
+      - generic: false
+        long_description: NVMe error information log entries over the drive's life; 0 when not kept
+        name: error_log_entries
+        short_description: ''
+      - generic: false
+        long_description: Number of ATA attributes at or below their vendor threshold
+        name: failing_attributes
+        short_description: ''
+      - generic: false
+        long_description: Names of the ATA attributes whose normalised value is at or below the vendor
+          threshold (smartctl's FAILING_NOW)
+        name: failing_list
+        short_description: ''
+      - generic: false
+        long_description: Drive firmware revision
+        name: firmware
+        short_description: ''
+      - generic: false
+        long_description: 'The drive''s own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS,
+          any NVMe critical warning, or WMI PredictFailure)'
+        name: health
+        short_description: ''
+      - generic: false
+        long_description: 'ssd, hdd or unknown: the drive''s reported rotation rate (ATA IDENTIFY word
+          217); every NVMe drive is ssd'
+        name: media
+        short_description: ''
+      - generic: false
+        long_description: NVMe unrecovered data integrity errors; 0 when not kept
+        name: media_errors
+        short_description: ''
+      - generic: false
+        long_description: Drive model as the drive reports it
+        name: model
+        short_description: ''
+      - generic: false
+        long_description: The device followed by the model in parentheses, or the device alone when the
+          model is unknown
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Unstable sectors waiting to be remapped (ATA 197); 0 when not kept
+        name: pending_sectors
+        short_description: ''
+      - generic: false
+        long_description: Power cycle count (ATA 12, NVMe); -1 when not reported
+        name: power_cycles
+        short_description: ''
+      - generic: false
+        long_description: Power-on hours (ATA 9, NVMe); -1 when not reported
+        name: power_on_hours
+        short_description: ''
+      - generic: false
+        long_description: True when the drive predicts its own failure (health is FAILED)
+        name: predict_failure
+        short_description: ''
+      - generic: false
+        long_description: 'How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks),
+          virtual or unknown'
+        name: protocol
+        short_description: ''
+      - generic: false
+        long_description: Sectors remapped to spare area after a failure (ATA 5); 0 when not kept
+        name: reallocated_sectors
+        short_description: ''
+      - generic: false
+        long_description: Remap operations performed (ATA 196); 0 when not kept
+        name: reallocation_events
+        short_description: ''
+      - generic: false
+        long_description: Errors that could not be recovered with ECC (ATA 187); 0 when not kept
+        name: reported_uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: Drive serial number
+        name: serial
+        short_description: ''
+      - generic: false
+        long_description: Why SMART data could not be read; empty when smart_state is available
+        name: smart_error
+        short_description: ''
+      - generic: false
+        long_description: 'Whether SMART data could be read: available, unsupported (the device has no
+          SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error'
+        name: smart_state
+        short_description: ''
+      - generic: false
+        long_description: 'Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl
+          on Linux, iokit on macOS; empty when nothing was read'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'One-line description: the verdict, any problems, temperature and wear ("PASSED,
+          34C, 3% worn")'
+        name: summary
+        short_description: ''
+      - generic: false
+        long_description: Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when
+          not reported
+        name: temperature
+        short_description: ''
+      - generic: false
+        long_description: Sectors the offline scan could not read (ATA 198); 0 when not kept
+        name: uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept
+        name: unsafe_shutdowns
+        short_description: ''
+      - generic: false
+        long_description: 'Percent of the rated write endurance used (may exceed 100): NVMe percentage
+          used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log;
+          -1 when not reported, and always -1 unless media is ssd'
+        name: wear
+        short_description: ''
+      info:
+        description: Check SMART health and predictive-failure attributes of physical drives (reallocated/pending
+          sectors, uncorrectable errors, SSD wear, temperature).
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.'

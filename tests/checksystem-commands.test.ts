@@ -940,6 +940,27 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(messageOf(q)).toMatch(/=\d+(\/\d+){11}(,|$)/);
   });
 
+  it("check_network compares the packet rates with each other and a list", async () => {
+    const [rx, tx] = onWindows ? ["packets_in", "packets_out"] : ["received_packets", "sent_packets"];
+    const args = {
+      warning: `${rx} >= ${tx} or ${rx} < ${tx}`,
+      critical: `${rx} in (-1, -2)`,
+      "top-syntax": "%(list)",
+      "detail-syntax": `%(${rx})/%(${tx})`,
+      decimals: "0",
+    };
+    const q = await pollQuery(key, "check_network", args, (r) => r.result === WARNING);
+    expect(q.result).toBe(WARNING);
+    expect(messageOf(q)).toMatch(/^\d+\/\d+(, \d+\/\d+)*$/);
+  });
+
+  // One snapshot rendered the whole list, but the total is the rounded sum and
+  // not the sum of the rounded rows: each number shown is off by half at most.
+  const expectRoundedSum = (total: number, parts: number[]) => {
+    const sum = parts.reduce((a, b) => a + b, 0);
+    expect(Math.abs(total - sum)).toBeLessThanOrEqual((parts.length + 1) / 2);
+  };
+
   it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
     const args = {
       total: "true",
@@ -967,8 +988,7 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(total).toHaveLength(1);
     expect(rows[rows.length - 1].name).toBe("total");
     expect(interfaces.length).toBeGreaterThan(0);
-    // One snapshot rendered the whole list, so the sum is exact.
-    expect(total[0].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+    expectRoundedSum(total[0].throughput, interfaces.map((r) => r.throughput));
   });
 
   it("check_network total=only reports the total alone, of the interfaces the filter keeps", async () => {
@@ -1070,7 +1090,7 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     const interfaces = rows.filter((r) => r.name !== "total");
     expect(interfaces.length).toBeGreaterThan(0);
     expect(rows[rows.length - 1].name).toBe("total");
-    expect(rows[rows.length - 1].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+    expectRoundedSum(rows[rows.length - 1].throughput, interfaces.map((r) => r.throughput));
   });
 
   it("check_network thresholds apply to the total, and total=false is the check as it was", async () => {
@@ -1480,6 +1500,55 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     });
     expect(messageOf(q)).not.toMatch(/does not take any arguments|failed to parse|exception/i);
     expect(q.result).toBe(OK);
+  });
+
+  // --- check_pressure (Linux) ----------------------------------------------------
+
+  // Whether this kernel reports pressure stall information: a file that exists
+  // but refuses to be read (PSI disabled) counts as no.
+  const hasPressure = () => {
+    try {
+      return fs.readFileSync("/proc/pressure/memory", "utf8").includes("some ");
+    } catch {
+      return false;
+    }
+  };
+
+  it("check_pressure reports the stall averages, or why there are none", async () => {
+    if (onWindows) return;
+    // Pinned to what no percentage reaches, so the host's load is no matter.
+    const q = await executeQuery(key, "check_pressure", {
+      warning: "some_avg60 > 1000",
+      critical: "full_avg10 > 1000",
+    });
+    if (!hasPressure()) {
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(/pressure stall information/);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/memory \d+\.\d\d% some, \d+\.\d\d% full/);
+    const perf = perfOf(q);
+    for (const window of ["avg10", "avg60", "avg300"]) {
+      for (const kind of ["some", "full"]) {
+        const entry = perf[`memory_${kind}_${window}`];
+        expect(entry).toBeDefined();
+        expect(entry.unit).toBe("%");
+        expect(entry.value as number).toBeGreaterThanOrEqual(0);
+        expect(entry.value as number).toBeLessThanOrEqual(100);
+      }
+    }
+  });
+
+  it("check_pressure filters by resource and alerts on a threshold", async () => {
+    if (onWindows || !hasPressure()) return;
+    const q = await executeQuery(key, "check_pressure", {
+      filter: "resource = 'memory'",
+      critical: "some_avg300 >= 0",
+    });
+    expect(q.result).toBe(CRITICAL);
+    expect(messageOf(q)).toContain("memory");
+    expect(messageOf(q)).not.toMatch(/\bio \d|\bcpu \d/);
   });
 
   // --- check_hostname (both platforms) -----------------------------------------

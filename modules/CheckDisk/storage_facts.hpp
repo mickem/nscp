@@ -53,6 +53,12 @@ struct volume {
   std::string type;
   std::string label;  // the filesystem label, where it has one
   unsigned long long size_bytes = 0;
+  // How it is mounted, as check_mount's `options` has it (`rw,relatime`). On
+  // Windows, which has no mount options, `ro` or `rw` and `compressed`.
+  std::string options;
+  // The longest file name and path the filesystem takes; 0 where not read.
+  long long max_file_length = 0;
+  long long max_path_length = 0;
 };
 
 // Add the `storage` set, with every volume in `volumes` as a record of its
@@ -70,10 +76,10 @@ std::string decode_udev_label(const std::string &escaped);
 // and check_drive_unix.cpp, where the enumeration check_drivesize already uses
 // lives.
 //
-// Never touches a remote volume for its size: an hourly background round has
+// Never touches a remote volume for its size or its limits: an hourly background round has
 // no business hanging on a dead NFS server or a disconnected share, which is
 // exactly what the mount reader / GetDiskFreeSpaceEx do there. A remote volume is
-// listed, with its type and device, and without `size_bytes`.
+// listed, with its type and device, and without `size_bytes` and the limits.
 std::vector<volume> gather();
 
 }  // namespace storage_facts

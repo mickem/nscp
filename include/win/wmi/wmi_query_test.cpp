@@ -390,6 +390,7 @@ TEST_F(WmiQueryTest, CounterIsReadAsUnsigned) {
   ASSERT_TRUE(SUCCEEDED(object->Put(name, 0, &value, 0)));
   EXPECT_EQ(r.get_int("NumberOfProcesses"), -1294967296LL);
   EXPECT_EQ(r.get_counter("NumberOfProcesses"), 3000000000LL);
+  EXPECT_TRUE(r.is_32_bit("NumberOfProcesses"));
 }
 
 TEST_F(WmiQueryTest, RowToString) {

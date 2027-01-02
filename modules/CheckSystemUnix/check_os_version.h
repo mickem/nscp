@@ -16,10 +16,14 @@ struct os_release_info {
   std::string version;            // VERSION_ID, e.g. "22.04"
   std::string family;             // first token of ID_LIKE, else ID, e.g. "debian"
   std::string pretty;             // PRETTY_NAME, e.g. "Ubuntu 22.04.3 LTS"
+  std::string id_like;            // ID_LIKE as written, e.g. "rhel centos fedora"
+  std::string version_text;       // VERSION, e.g. "22.04.3 LTS (Jammy Jellyfish)"
+  std::string codename;           // VERSION_CODENAME, e.g. "jammy"
 };
 
 // Parse the shell-style key=value contents of /etc/os-release. Strips optional
-// surrounding single/double quotes from values.
+// surrounding single/double quotes from values, and the backslashes that escape
+// a character inside them.
 os_release_info parse_os_release(const std::string &content);
 
 // Read and parse /etc/os-release from an explicit path (defaults to the real

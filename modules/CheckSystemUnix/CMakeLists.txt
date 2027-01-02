@@ -41,11 +41,13 @@ set(SRCS
     check_battery.cpp
     check_network.cpp
     check_process_history.cpp
+    check_pressure.cpp
     pressure.cpp
     process_top.cpp
     diagnostics_systemd.cpp
     diagnostics_thread.cpp
     system_facts.cpp
+    timezone_facts_unix.cpp
     software_facts_unix.cpp
     ${NSCP_INCLUDEDIR}/facts/service_facts.cpp
     ${NSCP_INCLUDEDIR}/facts/host_facts.cpp
@@ -151,6 +153,7 @@ if(WIN32)
         check_battery.h
         check_network.h
         check_process_history.h
+        check_pressure.h
         pressure.h
         process_top.h
         collector_source.h
@@ -225,12 +228,15 @@ NSCP_CREATE_TEST(
         check_uptime.cpp
         system_facts_test.cpp
         system_facts.cpp
+        timezone_facts_unix.cpp
         software_facts_unix.cpp
         ${NSCP_INCLUDEDIR}/facts/service_facts.cpp
         software_facts_unix_test.cpp
         network_facts_unix_test.cpp
         collector_calc.cpp
         collector_calc_test.cpp
+        check_pressure.cpp
+        check_pressure_test.cpp
         pressure.cpp
         pressure_test.cpp
         process_top.cpp

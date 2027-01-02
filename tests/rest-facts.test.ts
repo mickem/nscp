@@ -9,6 +9,7 @@
  * `hardware` turned on.
  */
 import * as fs from "fs";
+import * as os from "os";
 import request from "supertest";
 import {
   NscpInstance,
@@ -168,6 +169,20 @@ describeWithModules("CheckSystem", "CheckDisk")("REST facts", () => {
       expect(response.body.facts.os.join).toBeUndefined();
       expect(response.body.facts.os.join_name).toBeUndefined();
     }
+    // The zone's names and the offset of its standard time.
+    const zone = response.body.facts.os.timezone;
+    expect(zone.standard).toBeTruthy();
+    expect(Number.isInteger(zone.utc_offset_minutes)).toBe(true);
+    const offsets = [0, 6].map((month) => 0 - new Date(new Date().getFullYear(), month, 15).getTimezoneOffset());
+    expect(zone.utc_offset_minutes).toBe(Math.min(...offsets));
+    if (onWindows) {
+      // The build is the version there, and there is no os-release.
+      expect(response.body.facts.os.kernel_build).toBeUndefined();
+      expect(response.body.facts.os.release).toBeUndefined();
+    } else {
+      expect(response.body.facts.os.kernel_build).toBe(os.version());
+      expect(response.body.facts.os.release.id).toBeTruthy();
+    }
     // Numbers cross the wire as numbers here, unlike in the string-valued
     // tag map - that is half the reason the document exists.
     expect(typeof response.body.facts.hardware.cpu_cores).toBe("number");
@@ -234,6 +249,12 @@ describeWithModules("CheckSystem", "CheckDisk")("REST facts", () => {
       // would change the document every round.
       expect(Object.keys(volume).filter((k) => /free|used/.test(k))).toEqual([]);
       if (volume.size_bytes !== undefined) expect(volume.size_bytes).toBeGreaterThan(0);
+      // Only a remote volume, or a drive without media, goes without.
+      if (volume.type === "fixed" && volume.size_bytes !== undefined) {
+        expect(volume.options).toMatch(/^r[ow](,|$)/);
+        expect(volume.max_file_length).toBeGreaterThan(0);
+        if (!onWindows) expect(volume.max_path_length).toBeGreaterThan(0);
+      }
     }
     if (onWindows) {
       // The system drive is on every Windows host, named the way

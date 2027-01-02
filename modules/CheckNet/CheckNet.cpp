@@ -7,6 +7,7 @@
 #include <memory>
 #include <net/address_family.hpp>
 #include <net/pinger.hpp>
+#include <random>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_convert.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
@@ -29,7 +30,11 @@
 
 namespace sh = nscapi::settings_helper;
 namespace po = boost::program_options;
-boost::atomic<unsigned short> identifier(0);
+// The ICMP identifier of the next echo. It starts somewhere different in every
+// process: starting at 0 made two nscp processes pinging at the same time (the
+// service and a command line, say) use the same identifiers, and a raw socket
+// is handed every echo reply that reaches the host.
+boost::atomic<unsigned short> identifier(static_cast<unsigned short>(std::random_device{}()));
 
 void CheckNet::check_radius(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   check_net::check_radius(request, response);

@@ -254,16 +254,38 @@ physical block device (Linux, macOS), plus a `_Total` row aggregating all disks.
 data comes from a background collector that samples every 10 seconds (the
 `collection interval` setting), so each check reads the most recent interval.
 
-The keywords fall into two groups:
+The keywords fall into three groups:
 
 * **Load** — `reads_per_sec`, `writes_per_sec`, `iops`, `read_bytes_per_sec`,
   `write_bytes_per_sec`, `total_bytes_per_sec`, `split_io_per_sec`: how much
   work the disk is doing. These have no universally meaningful thresholds — a
   healthy datastore may sustain thousands of IOPS while a saturated one
-  struggles at hundreds.
+  struggles at hundreds. Operations per second have up to three decimals on
+  Linux and macOS, so a disk that does one read in ten seconds reads 0.1. On
+  Windows they are whole numbers, as bytes per second are everywhere.
 * **Saturation** — `percent_disk_time`, `percent_idle_time`, `queue_length`,
   and the latency keywords (`read_latency`, `write_latency`, `total_latency`,
   in milliseconds): whether the storage is keeping up.
+* **Counters since boot** — `read_bytes_total`, `write_bytes_total`,
+  `reads_total`, `writes_total`, and in milliseconds `read_time_total`,
+  `write_time_total` and on Linux `busy_time_total`: what the rates are taken
+  from, for a graph or a report of how much a disk has written.
+
+#### Counters since boot
+
+The counters only grow, so a threshold on one stays exceeded until the machine
+is restarted. On `_Total` they are added up over the disks there are, so that
+sum falls when a disk is removed.
+
+A counter that is not known is `unknown`, and no threshold matches it:
+`busy_time_total` outside Linux and on `_Total`, and all of them on Windows
+when the raw performance counters cannot be read.
+
+The Linux kernel keeps the three times as 32-bit milliseconds, so they start
+over after some 49 days of accrued time. The bytes and operations do not.
+
+Windows counts the operations in 32 bits, so there `reads_total` and
+`writes_total` start over at 4294967296. The bytes and times do not.
 
 #### Latency keywords
 
@@ -394,6 +416,13 @@ Latency is averaged over the collector's sampling interval (10 seconds by
 default) and reads `0` when no I/O of that kind occurred during the interval —
 including the very first interval after startup.
 
+**What a disk has read and written since boot:**
+
+```
+check_disk_io "filter=name = 'vda'" "warn=none" "crit=none" "detail-syntax=${name}: read %(format_bytes(read_bytes_total)) in ${reads_total} operations, written %(format_bytes(write_bytes_total)) in ${writes_total}"
+OK: vda: read 2.568GB in 143147 operations, written 11.248GB in 46240
+```
+
 **Alerting on a busy disk (default thresholds):**
 
 The default check goes WARNING above 80% disk time and CRITICAL above 95%:
@@ -409,11 +438,11 @@ OK: All disk I/O seems ok.
 <a id="check_disk_io_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                                                                                        | Provides                                                                            | Privilege        | Requires                                               | Notes  |
-|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|------------------|--------------------------------------------------------|--------|
-| Windows  | WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` and `Win32_PerfRawData_PerfDisk_LogicalDisk` (`root\CIMV2`), sampled by the CheckDisk background collector | per logical disk throughput, IOPS, queue length, busy/idle time, split I/O, latency | *not determined* | Windows Management Instrumentation (`Winmgmt`) service | note 1 |
-| Linux    | `/proc/diskstats`, sampled by the CheckDisk background collector                                                                                              | per block device throughput, IOPS, queue length, busy time, latency                 | none             |                                                        | note 1 |
-| macOS    | IOKit registry - the `Statistics` of every `IOBlockStorageDriver`, sampled by the CheckDisk background collector                                              | per whole disk throughput, IOPS, latency, average queue length, busy share          | none             |                                                        | note 2 |
+| Platform | Source                                                                                                                                                        | Provides                                                                                                                         | Privilege        | Requires                                               | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------|--------|
+| Windows  | WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` and `Win32_PerfRawData_PerfDisk_LogicalDisk` (`root\CIMV2`), sampled by the CheckDisk background collector | per logical disk throughput, IOPS, queue length, busy/idle time, split I/O, latency, bytes, operations and time spent since boot | *not determined* | Windows Management Instrumentation (`Winmgmt`) service | note 1 |
+| Linux    | `/proc/diskstats`, sampled by the CheckDisk background collector                                                                                              | per block device throughput, IOPS, queue length, busy time, latency, bytes, operations and time spent since boot                 | none             |                                                        | note 1 |
+| macOS    | IOKit registry - the `Statistics` of every `IOBlockStorageDriver`, sampled by the CheckDisk background collector                                              | per whole disk throughput, IOPS, latency, average queue length, busy share, bytes, operations and time spent since boot          | none             |                                                        | note 2 |
 
 1. *Without it:* Returns "Collector not started" when the module's collector is not running.
 2. The same counters `iostat` reads. There is no instantaneous queue length; `percent_disk_time` is the time spent on requests as a share of the interval. *Without it:* Returns "Collector not started" when the module's collector is not running.
@@ -487,6 +516,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 | Option              | Description                                                                                                        |
 |---------------------|--------------------------------------------------------------------------------------------------------------------|
+| busy_time_total     | Milliseconds the disk had anything outstanding since boot (Linux; unknown elsewhere and on _Total)                 |
 | convert_bytes()     | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.           |
 | format_bytes()      | Format a number as a human-readable byte string.                                                                   |
 | format_number()     | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.               |
@@ -496,15 +526,21 @@ This command also accepts the standard [help options](../common-options.md#stand
 | percent_idle_time   | Percent of time the disk is idle                                                                                   |
 | queue_length        | Current disk queue length                                                                                          |
 | read_bytes_per_sec  | Bytes read per second                                                                                              |
+| read_bytes_total    | Bytes read since boot                                                                                              |
 | read_latency        | Average read latency in milliseconds (over the collection interval)                                                |
+| read_time_total     | Milliseconds spent on reads since boot, added up over reads served side by side                                    |
 | reads_per_sec       | Read IOPS                                                                                                          |
+| reads_total         | Read operations since boot                                                                                         |
 | scale()             | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)). |
 | split_io_per_sec    | Split I/O operations per second                                                                                    |
 | total_bytes_per_sec | Total bytes per second (read + write)                                                                              |
 | total_latency       | Average latency per I/O (read + write) in milliseconds (over the collection interval)                              |
 | write_bytes_per_sec | Bytes written per second                                                                                           |
+| write_bytes_total   | Bytes written since boot                                                                                           |
 | write_latency       | Average write latency in milliseconds (over the collection interval)                                               |
+| write_time_total    | Milliseconds spent on writes since boot, added up over writes served side by side                                  |
 | writes_per_sec      | Write IOPS                                                                                                         |
+| writes_total        | Write operations since boot                                                                                        |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -3097,15 +3133,22 @@ The data is read natively, with no `smartctl` or vendor tool installed:
 | Windows  | Anything the IOCTLs cannot reach | `MSStorageDriver_FailurePredictStatus` / `...Data` / `...Thresholds` in `root\WMI` (`source=wmi`) |
 | Linux    | SATA/ATA on a libata port | `SG_IO` with an ATA PASS-THROUGH(16) command (`source=sg_io`) |
 | Linux    | NVMe       | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (`source=nvme_ioctl`) |
+| macOS    | NVMe       | The SMART / Health Information log page, through the IOKit plug-in of a driver that publishes `NVMe SMART Capable` (`source=iokit`) |
+| macOS    | SATA/ATA   | IDENTIFY and the SMART commands, through the IOKit plug-in of a driver that publishes `SMART Capable` (`source=iokit`) |
 
-macOS has no SMART reader yet: the check answers `UNKNOWN` saying so there,
-rather than reporting no drives.
+A
+Mac's drives are its whole disks (`/dev/disk0`); a mounted disk image is
+one of them, with `smart_state=unsupported`.
 
 #### Privileges
 
 Reading SMART needs an elevated agent: the Windows service (LocalSystem) has
 that by default. On Linux the ATA path needs `CAP_SYS_RAWIO` and the NVMe path
 `CAP_SYS_ADMIN`, which in practice means running the agent as root.
+On macOS the agent asks the drive's own driver, which decides who may. An
+NVMe drive needs no privilege: the service account (`_nsclient`) can read it.
+For a SATA drive that has not been established. If a read is refused, the
+drive is `denied` and the check `UNKNOWN`, as described next.
 
 #### Drives that cannot be read
 
@@ -3132,7 +3175,9 @@ UNKNOWN. The
 default filter (`smart_state != 'unsupported'`) drops them, so a virtual machine
 lands in the empty state — `UNKNOWN: No drives with SMART data found`. Add
 `empty-state=ok` when the check is deployed to physical and virtual hosts alike.
-SAS/SCSI log pages are not read.
+SAS/SCSI log pages are not read. On macOS a disk is `unsupported` when its
+driver does not offer SMART, which includes most USB enclosures, and nothing is
+sent to it.
 
 #### Values that are not reported
 
@@ -3173,6 +3218,14 @@ attribute at or below its threshold), any NVMe critical warning bit, or WMI's
 `PredictFailure`. `failing_attributes` counts every attribute at or below its
 vendor threshold, including old-age ones (such as a too-hot airflow
 temperature) that do not by themselves fail the drive.
+
+One family is excepted. The SSDs Apple fitted to its Intel Macs (model `APPLE
+SSD ...`) publish a threshold of 100 on attributes they do not flag, with a
+value at or under it, so a healthy one would count several failing attributes
+and not the same ones twice. Those attributes are listed with the threshold
+the drive gave and are not counted; the two the drive does flag are. On these
+drives attributes 174 and 175 are megabytes read and written, and are named
+so.
 
 `-w` and `-c` bound the temperature, the one value here with no vendor
 threshold behind it: `check_smart -w 50 -c 60` warns above 50°C and goes
@@ -3282,15 +3335,18 @@ minimum (20) and maximum (45) seen above it — smartctl shows it as
 <a id="check_smart_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                                                                                                                                                                                               | Provides                                                                                                                                                                                                              | Privilege | Requires                                                                                                                              | Notes  |
-|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------|---------------------------------------------------------------------------------------------------------------------------------------|--------|
-| Windows  | `\\.\PhysicalDrive0` to `\\.\PhysicalDrive127` opened with no access rights, then `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty`)                                                                                                                           | the drive list, drive, model, serial, firmware, protocol (bus type)                                                                                                                                                   | none      |                                                                                                                                       | note 1 |
-| Windows  | `SMART_RCV_DRIVE_DATA` (IDENTIFY, READ ATTRIBUTES, READ THRESHOLDS, and for an SSD SMART READ LOG of the Device Statistics log 04h) and `SMART_SEND_DRIVE_COMMAND` (RETURN STATUS) on a read/write handle to `\\.\PhysicalDriveN`                                    | SMART attributes, health, predict_failure, media and wear (SSD, from the Device Statistics log) of ATA/SATA drives (`source=ioctl`); also tried on USB, SAS, iSCSI and RAID buses, as some drivers pass SMART through | elevated  | a storage driver that passes SMART commands through (the inbox ATA/AHCI miniports do; many RAID and vendor drivers do not)            | note 2 |
-| Windows  | `IOCTL_STORAGE_QUERY_PROPERTY` with an NVMe protocol-specific query (`StorageDeviceProtocolSpecificProperty`, then `StorageAdapterProtocolSpecificProperty`) for the SMART / Health Information log page, on a read/write handle to `\\.\PhysicalDriveN`             | health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=ioctl`)                                                                              | elevated  | Windows 10 / Windows Server 2016 or later (the inbox `stornvme.sys` answers the query)                                                | note 3 |
-| Windows  | WMI `root\WMI` `MSStorageDriver_FailurePredictStatus`, `MSStorageDriver_FailurePredictData` and `MSStorageDriver_FailurePredictThresholds`, matched to drives through `root\cimv2` `Win32_DiskDrive` (`Index`, `PNPDeviceID`)                                        | health and predict_failure (`PredictFailure`) and the ATA attributes, for a non-NVMe drive the IOCTLs could not read (`source=wmi`); no wear, as there is no IDENTIFY data                                            | elevated  | Windows Management Instrumentation (`Winmgmt`) service<br>a storage driver that publishes the FailurePredict classes                  | note 4 |
-| Linux    | `/sys/block/<dev>` (`device/vendor`, `device/model`, `device/rev`) and `/sys/class/nvme/<controller>` (`model`, `serial`, `firmware_rev`)                                                                                                                            | the drive list, drive, model, firmware, NVMe serial, protocol                                                                                                                                                         | none      |                                                                                                                                       | note 5 |
-| Linux    | `SG_IO` with an ATA PASS-THROUGH(16) CDB (IDENTIFY DEVICE, SMART READ DATA, READ THRESHOLDS, RETURN STATUS, and for an SSD SMART READ LOG of the Device Statistics log 04h) on `/dev/sdX` and `/dev/hdX` whose sysfs vendor is `ATA`, opened `O_RDONLY | O_NONBLOCK` | SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=sg_io`)                                                                                          | elevated  | a SATA/ATA drive on a libata port (USB, SAS and other SCSI devices are not probed)<br>the Device Statistics log, for `wear` on an SSD | note 6 |
-| Linux    | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (SMART / Health Information), on `/dev/nvmeN` (or the namespace device `/dev/nvmeNnM` when the controller node is missing)                                                                                                  | health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=nvme_ioctl`)                                                                         | elevated  | a build with `<linux/nvme_ioctl.h>`                                                                                                   | note 7 |
+| Platform | Source                                                                                                                                                                                                                                                               | Provides                                                                                                                                                                                                              | Privilege        | Requires                                                                                                                              | Notes   |
+|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------|---------|
+| Windows  | `\\.\PhysicalDrive0` to `\\.\PhysicalDrive127` opened with no access rights, then `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty`)                                                                                                                           | the drive list, drive, model, serial, firmware, protocol (bus type)                                                                                                                                                   | none             |                                                                                                                                       | note 1  |
+| Windows  | `SMART_RCV_DRIVE_DATA` (IDENTIFY, READ ATTRIBUTES, READ THRESHOLDS, and for an SSD SMART READ LOG of the Device Statistics log 04h) and `SMART_SEND_DRIVE_COMMAND` (RETURN STATUS) on a read/write handle to `\\.\PhysicalDriveN`                                    | SMART attributes, health, predict_failure, media and wear (SSD, from the Device Statistics log) of ATA/SATA drives (`source=ioctl`); also tried on USB, SAS, iSCSI and RAID buses, as some drivers pass SMART through | elevated         | a storage driver that passes SMART commands through (the inbox ATA/AHCI miniports do; many RAID and vendor drivers do not)            | note 2  |
+| Windows  | `IOCTL_STORAGE_QUERY_PROPERTY` with an NVMe protocol-specific query (`StorageDeviceProtocolSpecificProperty`, then `StorageAdapterProtocolSpecificProperty`) for the SMART / Health Information log page, on a read/write handle to `\\.\PhysicalDriveN`             | health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=ioctl`)                                                                              | elevated         | Windows 10 / Windows Server 2016 or later (the inbox `stornvme.sys` answers the query)                                                | note 3  |
+| Windows  | WMI `root\WMI` `MSStorageDriver_FailurePredictStatus`, `MSStorageDriver_FailurePredictData` and `MSStorageDriver_FailurePredictThresholds`, matched to drives through `root\cimv2` `Win32_DiskDrive` (`Index`, `PNPDeviceID`)                                        | health and predict_failure (`PredictFailure`) and the ATA attributes, for a non-NVMe drive the IOCTLs could not read (`source=wmi`); no wear, as there is no IDENTIFY data                                            | elevated         | Windows Management Instrumentation (`Winmgmt`) service<br>a storage driver that publishes the FailurePredict classes                  | note 4  |
+| Linux    | `/sys/block/<dev>` (`device/vendor`, `device/model`, `device/rev`) and `/sys/class/nvme/<controller>` (`model`, `serial`, `firmware_rev`)                                                                                                                            | the drive list, drive, model, firmware, NVMe serial, protocol                                                                                                                                                         | none             |                                                                                                                                       | note 5  |
+| Linux    | `SG_IO` with an ATA PASS-THROUGH(16) CDB (IDENTIFY DEVICE, SMART READ DATA, READ THRESHOLDS, RETURN STATUS, and for an SSD SMART READ LOG of the Device Statistics log 04h) on `/dev/sdX` and `/dev/hdX` whose sysfs vendor is `ATA`, opened `O_RDONLY | O_NONBLOCK` | SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=sg_io`)                                                                                          | elevated         | a SATA/ATA drive on a libata port (USB, SAS and other SCSI devices are not probed)<br>the Device Statistics log, for `wear` on an SSD | note 6  |
+| Linux    | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (SMART / Health Information), on `/dev/nvmeN` (or the namespace device `/dev/nvmeNnM` when the controller node is missing)                                                                                                  | health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=nvme_ioctl`)                                                                         | elevated         | a build with `<linux/nvme_ioctl.h>`                                                                                                   | note 7  |
+| macOS    | IOKit registry: every `IOBlockStorageDriver` with a whole disk on it (`IOMedia`, `BSD Name`), and the `Device Characteristics` and `Protocol Characteristics` of its device                                                                                          | the drive list, drive, model, serial, firmware, protocol                                                                                                                                                              | none             |                                                                                                                                       | note 8  |
+| macOS    | IOKit plug-in `IONVMeSMARTInterface` (`SMARTReadData`) of the driver that publishes `NVMe SMART Capable`                                                                                                                                                             | health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=iokit`)                                                                              | none             |                                                                                                                                       | note 9  |
+| macOS    | IOKit plug-in `IOATASMARTInterface` (`GetATAIdentifyData`, `SMARTReadData`, `SMARTReadDataThresholds`, `SMARTReturnStatus`, and for an SSD `SMARTReadLogAtAddress` of the Device Statistics log 04h) of the driver that publishes `SMART Capable`                    | SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=iokit`)                                                                                          | *not determined* | a SATA/ATA drive whose driver offers SMART (most USB enclosures do not)<br>the Device Statistics log, for `wear` on an SSD            | note 10 |
 
 1. Read for every drive, so an unelevated agent still lists the drives it cannot read SMART from. Virtual, file-backed and Storage Spaces disks, and disks whose model names a hypervisor's emulated disk (`Msft Virtual Disk`, `Virtual HD`, `VMware`, `QEMU`, `VBOX`, Xen, virtio) whatever bus they sit on, stop here as `smart_state=unsupported` and are dropped by the default filter.
 2. Opening the read/write handle needs an elevated agent; the service runs as LocalSystem. *Without it:* On an ATA/SATA or NVMe bus, access denied gives `smart_state=denied` "access denied opening \\.\PhysicalDriveN (the agent must run elevated)"; the check is then UNKNOWN without performance data. On any other bus a failed open is `unsupported`. A driver that refuses the command gives `unsupported` (or `error` on an ATA/SATA bus); the WMI fallback below is then tried.
@@ -3299,6 +3355,9 @@ minimum (20) and maximum (45) seen above it — smartctl shows it as
 5. Loop, RAM, device-mapper, md, optical, MMC and other pseudo devices, and devices without a `device` link, are skipped. `vd*` / `xvd*` disks, and `sd*` / `hd*` disks whose vendor and model name a hypervisor's emulated disk (`QEMU HARDDISK`, `VMware`, `Msft Virtual Disk`, `VBOX`, ...), are reported as `smart_state=unsupported` ("virtual disk") and dropped by the default filter. An NVMe namespace is mapped to its controller through its `device` link, which under native multipath leads to `nvme-subsysN` and its controllers.
 6. Needs `CAP_SYS_RAWIO` for the ATA pass-through and read access to the device node, which in practice means running the agent as root. *Without it:* `smart_state=denied` "permission denied on /dev/sdX (run the agent as root or grant it CAP_SYS_RAWIO)", which makes the check UNKNOWN without performance data. A disk whose vendor is not `ATA` is `unsupported` ("not an ATA disk") without being opened. An SSD without the Device Statistics log reports `wear` -1.
 7. Needs `CAP_SYS_ADMIN` for the NVMe admin command, which in practice means running the agent as root. *Without it:* `smart_state=denied` "permission denied on /dev/nvmeN (run the agent as root or grant it CAP_SYS_ADMIN)", which makes the check UNKNOWN without performance data. A build without the header reports every NVMe drive as `unsupported` ("built without NVMe ioctl support").
+8. A drive has SMART when its driver, or an entry above it, publishes `NVMe SMART Capable` or `SMART Capable`. A disk attached by a `Virtual Interface` (a mounted disk image) or on a virtio device (a virtual Mac) is `smart_state=unsupported` ("virtual disk"), and so is any disk whose driver publishes neither property; nothing is sent to those, and the default filter drops them.
+9. *Without it:* An open or a read the system refuses gives `smart_state=denied`, any other failure (or a page of zeros) `error`; either makes the check UNKNOWN without performance data.
+10. *Without it:* As for NVMe. An SSD without the Device Statistics log reports `wear` -1.
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -3365,45 +3424,89 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_smart_filter_keys"></a>
 #### Filter keywords
 
-| Option                    | Description                                                                                                                                                                                                                       |
-|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| attributes                | Every ATA attribute the drive reports, as name=raw pairs                                                                                                                                                                          |
-| available_spare           | NVMe available spare capacity in percent; -1 when not reported                                                                                                                                                                    |
-| available_spare_threshold | NVMe available spare threshold in percent, below which the drive raises a critical warning; -1 when not reported                                                                                                                  |
-| crc_errors                | Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive; 0 when not kept                                                                                                                                     |
-| critical_warning          | NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability, 8 read-only, 16 backup, 32 PMR                                                                                                                 |
-| critical_warning_text     | The NVMe critical warning bits spelled out (available spare below threshold, temperature out of range, ...)                                                                                                                       |
-| data_read                 | Bytes read by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                         |
-| data_written              | Bytes written by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                      |
-| drive                     | Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0)                                                                                                                                                      |
-| error_log_entries         | NVMe error information log entries over the drive's life; 0 when not kept                                                                                                                                                         |
-| failing_attributes        | Number of ATA attributes at or below their vendor threshold                                                                                                                                                                       |
-| failing_list              | Names of the ATA attributes whose normalised value is at or below the vendor threshold (smartctl's FAILING_NOW)                                                                                                                   |
-| firmware                  | Drive firmware revision                                                                                                                                                                                                           |
-| health                    | The drive's own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS, any NVMe critical warning, or WMI PredictFailure)                                                                                                    |
-| media                     | ssd, hdd or unknown: the drive's reported rotation rate (ATA IDENTIFY word 217); every NVMe drive is ssd                                                                                                                          |
-| media_errors              | NVMe unrecovered data integrity errors; 0 when not kept                                                                                                                                                                           |
-| model                     | Drive model as the drive reports it                                                                                                                                                                                               |
-| name                      | The device followed by the model in parentheses, or the device alone when the model is unknown                                                                                                                                    |
-| pending_sectors           | Unstable sectors waiting to be remapped (ATA 197); 0 when not kept                                                                                                                                                                |
-| power_cycles              | Power cycle count (ATA 12, NVMe); -1 when not reported                                                                                                                                                                            |
-| power_on_hours            | Power-on hours (ATA 9, NVMe); -1 when not reported                                                                                                                                                                                |
-| predict_failure           | True when the drive predicts its own failure (health is FAILED)                                                                                                                                                                   |
-| protocol                  | How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks), virtual or unknown                                                                                                                              |
-| reallocated_sectors       | Sectors remapped to spare area after a failure (ATA 5); 0 when not kept                                                                                                                                                           |
-| reallocation_events       | Remap operations performed (ATA 196); 0 when not kept                                                                                                                                                                             |
-| reported_uncorrectable    | Errors that could not be recovered with ECC (ATA 187); 0 when not kept                                                                                                                                                            |
-| serial                    | Drive serial number                                                                                                                                                                                                               |
-| smart_error               | Why SMART data could not be read; empty when smart_state is available                                                                                                                                                             |
-| smart_state               | Whether SMART data could be read: available, unsupported (the device has no SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error                                                                      |
-| source                    | Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl on Linux; empty when nothing was read                                                                                                            |
-| summary                   | One-line description: the verdict, any problems, temperature and wear ("PASSED, 34C, 3% worn")                                                                                                                                    |
-| temperature               | Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when not reported                                                                                                                                          |
-| uncorrectable             | Sectors the offline scan could not read (ATA 198); 0 when not kept                                                                                                                                                                |
-| unsafe_shutdowns          | NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept                                                                                                                                                     |
-| wear                      | Percent of the rated write endurance used (may exceed 100): NVMe percentage used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log; -1 when not reported, and always -1 unless media is ssd |
+=== "Windows / Linux"
 
-This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+    | Option                    | Description                                                                                                                                                                                                                       |
+    |---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | attributes                | Every ATA attribute the drive reports, as name=raw pairs                                                                                                                                                                          |
+    | available_spare           | NVMe available spare capacity in percent; -1 when not reported                                                                                                                                                                    |
+    | available_spare_threshold | NVMe available spare threshold in percent, below which the drive raises a critical warning; -1 when not reported                                                                                                                  |
+    | crc_errors                | Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive; 0 when not kept                                                                                                                                     |
+    | critical_warning          | NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability, 8 read-only, 16 backup, 32 PMR                                                                                                                 |
+    | critical_warning_text     | The NVMe critical warning bits spelled out (available spare below threshold, temperature out of range, ...)                                                                                                                       |
+    | data_read                 | Bytes read by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                         |
+    | data_written              | Bytes written by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                      |
+    | drive                     | Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0, /dev/disk0)                                                                                                                                          |
+    | error_log_entries         | NVMe error information log entries over the drive's life; 0 when not kept                                                                                                                                                         |
+    | failing_attributes        | Number of ATA attributes at or below their vendor threshold                                                                                                                                                                       |
+    | failing_list              | Names of the ATA attributes whose normalised value is at or below the vendor threshold (smartctl's FAILING_NOW)                                                                                                                   |
+    | firmware                  | Drive firmware revision                                                                                                                                                                                                           |
+    | health                    | The drive's own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS, any NVMe critical warning, or WMI PredictFailure)                                                                                                    |
+    | media                     | ssd, hdd or unknown: the drive's reported rotation rate (ATA IDENTIFY word 217); every NVMe drive is ssd                                                                                                                          |
+    | media_errors              | NVMe unrecovered data integrity errors; 0 when not kept                                                                                                                                                                           |
+    | model                     | Drive model as the drive reports it                                                                                                                                                                                               |
+    | name                      | The device followed by the model in parentheses, or the device alone when the model is unknown                                                                                                                                    |
+    | pending_sectors           | Unstable sectors waiting to be remapped (ATA 197); 0 when not kept                                                                                                                                                                |
+    | power_cycles              | Power cycle count (ATA 12, NVMe); -1 when not reported                                                                                                                                                                            |
+    | power_on_hours            | Power-on hours (ATA 9, NVMe); -1 when not reported                                                                                                                                                                                |
+    | predict_failure           | True when the drive predicts its own failure (health is FAILED)                                                                                                                                                                   |
+    | protocol                  | How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks), virtual or unknown                                                                                                                              |
+    | reallocated_sectors       | Sectors remapped to spare area after a failure (ATA 5); 0 when not kept                                                                                                                                                           |
+    | reallocation_events       | Remap operations performed (ATA 196); 0 when not kept                                                                                                                                                                             |
+    | reported_uncorrectable    | Errors that could not be recovered with ECC (ATA 187); 0 when not kept                                                                                                                                                            |
+    | serial                    | Drive serial number                                                                                                                                                                                                               |
+    | smart_error               | Why SMART data could not be read; empty when smart_state is available                                                                                                                                                             |
+    | smart_state               | Whether SMART data could be read: available, unsupported (the device has no SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error                                                                      |
+    | source                    | Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl on Linux, iokit on macOS; empty when nothing was read                                                                                            |
+    | summary                   | One-line description: the verdict, any problems, temperature and wear ("PASSED, 34C, 3% worn")                                                                                                                                    |
+    | temperature               | Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when not reported                                                                                                                                          |
+    | uncorrectable             | Sectors the offline scan could not read (ATA 198); 0 when not kept                                                                                                                                                                |
+    | unsafe_shutdowns          | NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept                                                                                                                                                     |
+    | wear                      | Percent of the rated write endurance used (may exceed 100): NVMe percentage used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log; -1 when not reported, and always -1 unless media is ssd |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+=== "macOS"
+
+    | Option                    | Description                                                                                                                                                                                                                       |
+    |---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | attributes                | Every ATA attribute the drive reports, as name=raw pairs                                                                                                                                                                          |
+    | available_spare           | NVMe available spare capacity in percent; -1 when not reported                                                                                                                                                                    |
+    | available_spare_threshold | NVMe available spare threshold in percent, below which the drive raises a critical warning; -1 when not reported                                                                                                                  |
+    | crc_errors                | Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive; 0 when not kept                                                                                                                                     |
+    | critical_warning          | NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability, 8 read-only, 16 backup, 32 PMR                                                                                                                 |
+    | critical_warning_text     | The NVMe critical warning bits spelled out (available spare below threshold, temperature out of range, ...)                                                                                                                       |
+    | data_read                 | Bytes read by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                         |
+    | data_written              | Bytes written by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                      |
+    | drive                     | Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0)                                                                                                                                                      |
+    | error_log_entries         | NVMe error information log entries over the drive's life; 0 when not kept                                                                                                                                                         |
+    | failing_attributes        | Number of ATA attributes at or below their vendor threshold                                                                                                                                                                       |
+    | failing_list              | Names of the ATA attributes whose normalised value is at or below the vendor threshold (smartctl's FAILING_NOW)                                                                                                                   |
+    | firmware                  | Drive firmware revision                                                                                                                                                                                                           |
+    | health                    | The drive's own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS, any NVMe critical warning, or WMI PredictFailure)                                                                                                    |
+    | media                     | ssd, hdd or unknown: the drive's reported rotation rate (ATA IDENTIFY word 217); every NVMe drive is ssd                                                                                                                          |
+    | media_errors              | NVMe unrecovered data integrity errors; 0 when not kept                                                                                                                                                                           |
+    | model                     | Drive model as the drive reports it                                                                                                                                                                                               |
+    | name                      | The device followed by the model in parentheses, or the device alone when the model is unknown                                                                                                                                    |
+    | pending_sectors           | Unstable sectors waiting to be remapped (ATA 197); 0 when not kept                                                                                                                                                                |
+    | power_cycles              | Power cycle count (ATA 12, NVMe); -1 when not reported                                                                                                                                                                            |
+    | power_on_hours            | Power-on hours (ATA 9, NVMe); -1 when not reported                                                                                                                                                                                |
+    | predict_failure           | True when the drive predicts its own failure (health is FAILED)                                                                                                                                                                   |
+    | protocol                  | How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks), virtual or unknown                                                                                                                              |
+    | reallocated_sectors       | Sectors remapped to spare area after a failure (ATA 5); 0 when not kept                                                                                                                                                           |
+    | reallocation_events       | Remap operations performed (ATA 196); 0 when not kept                                                                                                                                                                             |
+    | reported_uncorrectable    | Errors that could not be recovered with ECC (ATA 187); 0 when not kept                                                                                                                                                            |
+    | serial                    | Drive serial number                                                                                                                                                                                                               |
+    | smart_error               | Why SMART data could not be read; empty when smart_state is available                                                                                                                                                             |
+    | smart_state               | Whether SMART data could be read: available, unsupported (the device has no SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error                                                                      |
+    | source                    | Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl on Linux; empty when nothing was read                                                                                                            |
+    | summary                   | One-line description: the verdict, any problems, temperature and wear ("PASSED, 34C, 3% worn")                                                                                                                                    |
+    | temperature               | Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when not reported                                                                                                                                          |
+    | uncorrectable             | Sectors the offline scan could not read (ATA 198); 0 when not kept                                                                                                                                                                |
+    | unsafe_shutdowns          | NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept                                                                                                                                                     |
+    | wear                      | Percent of the rated write endurance used (may exceed 100): NVMe percentage used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log; -1 when not reported, and always -1 unless media is ssd |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_smb_client
 
@@ -4207,25 +4310,49 @@ growth spots interval=10m
 storage.volumes=false
 ```
 
-#### STORAGE VOLUMES FACTS <a id="/settings/disk/facts/storage.volumes"></a>
+=== "Windows / Linux"
 
-Collect the \`storage.volumes\` fact set: one record per volume check_drivesize drive=* would report - its mount point (the record id, the same value check_drivesize calls \`drive\`), the device behind it, the filesystem, the drive type, the label and the size. Not the free space: that is monitoring, and it lives in check_drivesize. Cheap - the same enumeration the check does, re-read every facts round because volumes come and go - and a remote volume is listed without a size rather than asked for one, so a dead share cannot stall the round. Nothing is collected while this is off.
+    #### STORAGE VOLUMES FACTS <a id="/settings/disk/facts/storage.volumes"></a>
 
-
-| Key            | Description                                   |
-|----------------|-----------------------------------------------|
-| Path:          | [/settings/disk/facts](#/settings/disk/facts) |
-| Key:           | storage.volumes                               |
-| Default value: | `false`                                       |
+    Collect the \`storage.volumes\` fact set: one record per volume check_drivesize drive=* would report - its mount point (the record id, the same value check_drivesize calls \`drive\`), the device behind it, the filesystem, the drive type, the label, the size, the mount options and the longest file name and path. Not the free space: that is monitoring, and it lives in check_drivesize. Cheap - the same enumeration the check does, re-read every facts round because volumes come and go - and a remote volume is listed without a size and limits rather than asked for them, so a dead share cannot stall the round. Nothing is collected while this is off.
 
 
-**Sample:**
+    | Key            | Description                                   |
+    |----------------|-----------------------------------------------|
+    | Path:          | [/settings/disk/facts](#/settings/disk/facts) |
+    | Key:           | storage.volumes                               |
+    | Default value: | `false`                                       |
 
-```
-[/settings/disk/facts]
-# STORAGE VOLUMES FACTS
-storage.volumes=false
-```
+
+    **Sample:**
+
+    ```
+    [/settings/disk/facts]
+    # STORAGE VOLUMES FACTS
+    storage.volumes=false
+    ```
+
+=== "macOS"
+
+    #### STORAGE VOLUMES FACTS <a id="/settings/disk/facts/storage.volumes"></a>
+
+    Collect the \`storage.volumes\` fact set: one record per volume check_drivesize drive=* would report - its mount point (the record id, the same value check_drivesize calls \`drive\`), the device behind it, the filesystem, the drive type, the label and the size. Not the free space: that is monitoring, and it lives in check_drivesize. Cheap - the same enumeration the check does, re-read every facts round because volumes come and go - and a remote volume is listed without a size rather than asked for one, so a dead share cannot stall the round. Nothing is collected while this is off.
+
+
+    | Key            | Description                                   |
+    |----------------|-----------------------------------------------|
+    | Path:          | [/settings/disk/facts](#/settings/disk/facts) |
+    | Key:           | storage.volumes                               |
+    | Default value: | `false`                                       |
+
+
+    **Sample:**
+
+    ```
+    [/settings/disk/facts]
+    # STORAGE VOLUMES FACTS
+    storage.volumes=false
+    ```
 
 ### PREDEFINED PATHS <a id="/settings/disk/files"></a>
 

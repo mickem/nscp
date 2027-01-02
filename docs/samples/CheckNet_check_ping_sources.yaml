@@ -1,8 +1,9 @@
 all:
-- source: ICMP / ICMPv6 echo over a raw socket (`boost::asio::ip::icmp`)
+- source: ICMP / ICMPv6 echo over a raw socket, or a datagram ICMP socket when the raw one is refused
   provides: loss, time, jitter, ttl
-  privilege: elevated
-  note: Administrator or LocalSystem on Windows; root or `CAP_NET_RAW` on Linux (the socket is `SOCK_RAW`, so `net.ipv4.ping_group_range` does not help); root on macOS.
+  privilege: conditional
+  note: Elevated on Windows (Administrator or LocalSystem), where a raw socket is the only kind. None on macOS, which opens a datagram ICMP socket for any account. On Linux none when the agent's group is inside `net.ipv4.ping_group_range`, otherwise root or `CAP_NET_RAW`.
+  without: 'The check fails with "open: Operation not permitted" (or "Permission denied"). Over a datagram socket on Linux `ttl` is `unknown`, because the kernel does not hand up the IP header.'
   requires:
   - Name resolution of the host
   - ICMP echo allowed between agent and host

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,22 @@ void finalize_der_batch(const std::vector<der_cert> &ders, const std::string &ca
 // the scan.
 void load_files(const std::vector<std::string> &paths, bool recurse, const std::string &ca_file, const std::string &password,
                 std::vector<cert_filter::filter_obj_ptr> &out, std::vector<std::string> &errors);
+
+// The bundle to load on top of OpenSSL's default trust paths, or an empty
+// string when those are enough.
+//
+// OpenSSL's defaults are a file and a directory compiled into the library. A
+// library built somewhere else than the machine it runs on can point at paths
+// that machine does not have - the macOS package bundles Homebrew's OpenSSL,
+// whose paths are under Homebrew's prefix, onto hosts without Homebrew. Then
+// the default store is empty and every certificate reads as untrusted. When
+// neither default exists, and only then, the answer is `configured`: the
+// system bundle the agent was built to use (${ca-path}), provided it exists.
+// `openssl_file` and `openssl_dir` are the effective defaults, i.e. with
+// SSL_CERT_FILE / SSL_CERT_DIR already applied, so an operator's override is
+// never second-guessed when it names something real.
+std::string fallback_trust_bundle(const std::string &openssl_file, const std::string &openssl_dir, const std::string &configured,
+                                  const std::function<bool(const std::string &)> &exists);
 
 #ifdef WIN32
 // Enumerate the certificates in a Windows system store (e.g. "My", "Root") at

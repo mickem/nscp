@@ -487,13 +487,53 @@ TEST(NetworkCounters, ASingleErrorOrDiscardIsNotRoundedAway) {
   ++c.discards_received;
   ++c.discards_sent;
   n.update_counters(c, 12);
-  EXPECT_EQ(0, n.getPacketsReceivedPersec());
+  EXPECT_DOUBLE_EQ(0.083, n.getPacketsReceivedPersec());
   EXPECT_EQ(1, n.getPacketsReceivedErrors());
   EXPECT_EQ(1, n.getPacketsOutboundErrors());
   EXPECT_EQ(1, n.getPacketsReceivedDiscarded());
   EXPECT_EQ(1, n.getPacketsOutboundDiscarded());
   n.update_counters(c, 12);
   EXPECT_EQ(0, n.getPacketsReceivedErrors());
+}
+
+TEST(NetworkCounters, PacketsHaveDecimalsAndBytesAreRounded) {
+  network_check::network_interface n;
+  network_check::network_counters c = reading(1000);
+  n.update_counters(c, 1);
+  c.packets_received += 10;
+  c.packets_sent += 5;
+  c.bytes_received += 47;
+  n.update_counters(c, 12);
+  EXPECT_DOUBLE_EQ(0.833, n.getPacketsReceivedPersec());
+  EXPECT_DOUBLE_EQ(0.417, n.getPacketsSentPersec());
+  EXPECT_EQ(4, n.getBytesReceivedPersec());
+}
+
+TEST(NetworkCounters, ATotalIsRoundedOnce) {
+  network_check::network_interface n;
+  network_check::network_counters c = reading(1000);
+  n.update_counters(c, 1);
+  c.packets_received += 6;
+  c.bytes_received += 6;
+  n.update_counters(c, 12);
+  EXPECT_DOUBLE_EQ(0.5, n.getPacketsReceivedPersec());
+  EXPECT_EQ(1, n.getBytesReceivedPersec());
+  network_check::network_interface total = network_check::make_total();
+  for (int i = 0; i < 4; ++i) total.add(n);
+  EXPECT_DOUBLE_EQ(2, total.getPacketsReceivedPersec());
+  EXPECT_EQ(2, total.getBytesReceivedPersec());
+}
+
+// One of two 32-bit counters starting over does not show in their sum.
+TEST(NetworkCounters, ASumOf32BitCountersStartsOverAsOne) {
+  using network_check::add_counters;
+  EXPECT_EQ(12, add_counters(5, 7, true));
+  const long long before = add_counters(4294967290LL, 500000000LL, true);
+  const long long after = add_counters(4, 500000000LL, true);
+  EXPECT_EQ(499999994LL, before);
+  EXPECT_EQ(10, after - before);
+  EXPECT_EQ(4, add_counters(4294967290LL, 10, true));
+  EXPECT_EQ(4794967290LL, add_counters(4294967290LL, 500000000LL, false));
 }
 
 TEST(NetworkCounters, NoTimeOrACounterThatWentBackwardsIsNoTraffic) {

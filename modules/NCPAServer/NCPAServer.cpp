@@ -59,6 +59,7 @@ const char *const kSystemFactsPath = "/settings/system/windows/facts";
 #else
 const char *const kSystemFactsPath = "/settings/system/unix/facts";
 #endif
+const char *const kDiskFactsPath = "/settings/disk/facts";
 
 // `--web-user`: a WEBServer user whose password is the NCPA token, with a role
 // of the same name. A monitoring server that polls the agent over NCPA already
@@ -655,8 +656,8 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
   result << "Enabled NCPAServer." << std::endl;
   // The built-in tree is answered by the system module's checks (cpu, memory,
   // interface, services, processes, system/uptime), the drive check (disk),
-  // the users check (user) and the system module's `os` facts (the rest of
-  // system).
+  // the users check (user), the system module's `os` facts (the rest of
+  // system) and CheckDisk's volume facts (a disk's options and limits).
   s.set("/modules", kSystemModule, "enabled");
   s.set("/modules", kUsersModule, "enabled");
   s.set("/modules", kDiskModule, "enabled");
@@ -664,6 +665,8 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
   s.set(kSystemFactsPath, "os", "true");
   result << "Enabled " << modules << ", and the 'os' facts under " << kSystemFactsPath
          << ": the NCPA cpu, memory, disk, interface, services, processes, system and user nodes are answered from them." << std::endl;
+  s.set(kDiskFactsPath, "storage.volumes", "true");
+  result << "Enabled the 'storage.volumes' facts under " << kDiskFactsPath << ": the disks' mount options and name limits come from them." << std::endl;
 #ifdef WIN32
   // The processes' CPU use is the collector's there, and it samples it only
   // when told to. Off Windows the check measures it itself.

@@ -128,6 +128,13 @@ const ADVANCED: Spec[] = [
   },
   {
     path: WEB_PATH,
+    key: "exporters module",
+    label: "Exporters module",
+    kind: "text",
+    help: "The alias of the PrometheusExporters module /api/v2/exporters serves; empty for the module under its own name.",
+  },
+  {
+    path: WEB_PATH,
     key: "openmetrics format",
     label: "OpenMetrics format",
     kind: { options: ["openmetrics", "legacy"] },

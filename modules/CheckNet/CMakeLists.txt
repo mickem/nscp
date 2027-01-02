@@ -6,6 +6,18 @@ project(${TARGET})
 
 CREATE_MODULE(SRCS ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 
+# check_connections reads the socket tables through one reader per platform;
+# the check itself (check_connections.cpp) is the same everywhere.
+if(WIN32)
+    set(CHECK_CONNECTIONS_SOURCE check_connections_win.cpp)
+elseif(APPLE)
+    set(CHECK_CONNECTIONS_SOURCE check_connections_darwin.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(CHECK_CONNECTIONS_SOURCE check_connections_linux.cpp)
+else()
+    set(CHECK_CONNECTIONS_SOURCE check_connections_unsupported.cpp)
+endif()
+
 set(SRCS
     ${SRCS}
     "${TARGET}.cpp"
@@ -27,6 +39,7 @@ set(SRCS
     check_nsclient_web_online.cpp
     check_nsclient_web_online_parse.cpp
     check_connections.cpp
+    ${CHECK_CONNECTIONS_SOURCE}
     check_ntp_offset.cpp
     check_radius.cpp
     ${NSCP_INCLUDEDIR}/bytes/base64.c
@@ -54,6 +67,7 @@ if(WIN32)
         check_jvm_internal.hpp
         check_nsclient_web_online.h
         check_connections.h
+        check_connections_internal.hpp
         check_ntp_offset.h
         check_radius.hpp
         check_radius_protocol.hpp
@@ -137,6 +151,7 @@ NSCP_CREATE_TEST(
         check_dns.cpp
         check_connections_test.cpp
         check_connections.cpp
+        ${CHECK_CONNECTIONS_SOURCE}
         ${NSCP_INCLUDEDIR}/bytes/base64.c
         check_starttls.cpp
         check_net_cert.cpp
@@ -224,6 +239,7 @@ NSCP_CREATE_TEST(
         check_nsclient_web_online.cpp
         check_nsclient_web_online_parse.cpp
         check_connections.cpp
+        ${CHECK_CONNECTIONS_SOURCE}
         check_ntp_offset.cpp
         check_radius.cpp
         ${NSCP_INCLUDEDIR}/bytes/base64.c

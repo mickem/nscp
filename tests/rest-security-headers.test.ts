@@ -21,6 +21,8 @@ const expectHardened = (headers: Record<string, string | undefined>) => {
   expect(headers["referrer-policy"]).toEqual("no-referrer");
   expect(headers["content-security-policy"]).toBeDefined();
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  // The one host besides the agent the UI may fetch from: the upgrade notes.
+  expect(headers["content-security-policy"]).toMatch(/connect-src 'self' https:\/\/nsclient\.org(;|$)/);
 };
 
 describe("REST security headers", () => {

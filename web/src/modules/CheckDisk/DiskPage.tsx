@@ -104,7 +104,7 @@ export default function DiskPage() {
             key: "storage.volumes",
             label: "Report the volumes",
             kind: "bool",
-            help: "Mount point, device, filesystem, type, label and size of each volume, as storage.volumes. Not free space.",
+            help: "Mount point, device, filesystem, type, label, size, mount options and name limits of each volume, as storage.volumes. Not free space.",
           },
           DISK_FACTS,
         )}
