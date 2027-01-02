@@ -176,10 +176,14 @@ if(NOT WIN32)
     set(NSCP_PKGSTATEDIR "${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/nsclient")
     set(NSCP_LOGDIR "${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/log/nsclient")
 
-    # systemd system unit directory. Defaults to the historical
-    # /lib/systemd/system; a packager who wants the pkg-config-reported
-    # location passes
-    #   -DNSCP_SYSTEMD_UNITDIR=$(pkg-config systemd --variable=systemdsystemunitdir)
+    # systemd system unit directory: -DNSCP_SYSTEMD_UNITDIR when given, else
+    # the one systemd.pc reports, else the historical /lib/systemd/system.
+    if(NOT NSCP_SYSTEMD_UNITDIR)
+        find_package(PkgConfig QUIET)
+        if(PKG_CONFIG_FOUND)
+            pkg_get_variable(NSCP_SYSTEMD_UNITDIR systemd systemdsystemunitdir)
+        endif()
+    endif()
     if(NOT NSCP_SYSTEMD_UNITDIR)
         set(NSCP_SYSTEMD_UNITDIR "/lib/systemd/system")
     endif()
@@ -2004,6 +2008,8 @@ else()
         "/usr/lib"
         "/usr/lib/nsclient"
         "/usr/lib/nsclient/modules"
+        "/usr/lib/systemd"
+        "/usr/lib/systemd/system"
         "/usr/share"
         "/usr/share/nsclient"
         "/etc"
