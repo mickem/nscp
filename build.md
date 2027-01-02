@@ -131,6 +131,7 @@ with `-DNSCP_CMAKE_CONFIG=<file>`).
 | `BUILD_VERSION`             | —                | Version string baked into the binaries and installer (normally derived from git).                                                                                        |
 | `CMAKE_BUILD_TYPE`          | `RelWithDebInfo` | `Release` / `Debug` / `RelWithDebInfo` / `MinSizeRel`.                                                                                                                   |
 | `NSCP_BUILD_TESTS`          | `ON`             | Build the C++ unit tests. `OFF` skips the tests, the `tests/` subdirectory and the bundled googletest download — use it to build the daemon without a test toolchain.    |
+| `NSCP_SELF_UPDATE`          | `ON`             | Build the `nscp update` command. `OFF` leaves it out, for a distribution that updates the agent from its own repository. |
 | `NSCP_WITH_SQLITE`          | `ON`             | Keep the core's stored state in an SQLite database (needs SQLite ≥ 3.24). `OFF` keeps it in the older `nsclient.db` file; see [Building without SQLite](#building-without-sqlite). |
 | `NSCP_WEB_BACKEND`          | `mongoose`       | HTTP/REST backend for `WEBServer`: `mongoose` (needs the vendored Mongoose source) or `beast` (header-only, **requires OpenSSL**). The Linux package builds use `beast`. |
 | `NSCP_BOOST_PYTHON_VERSION` | —                | Boost.Python component matching your Python, e.g. `python311`, `python312`, `python313`. Only relevant when building `PythonScript`.                                     |

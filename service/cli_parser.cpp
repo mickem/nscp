@@ -22,6 +22,9 @@
 #include <onboarding/bundle_crypto.hpp>
 #include <onboarding/onboarding.hpp>
 #endif
+#ifdef HAVE_SELF_UPDATE
+#include "update_cli.hpp"
+#endif
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 #include <cstdio>
@@ -212,6 +215,11 @@ cli_parser::handler_map cli_parser::get_handlers() {
   handlers["enroll"] = [this](const int argc, char **argv) { return this->parse_enroll(argc, argv); };
   handlers["discovery"] = [this](const int argc, char **argv) { return this->parse_discovery(argc, argv); };
   handlers["storage"] = [this](const int argc, char **argv) { return this->parse_storage(argc, argv); };
+#ifdef HAVE_SELF_UPDATE
+  // Absent, not refused, in a build without it (-DNSCP_SELF_UPDATE=OFF): a
+  // distribution that leaves the command out does not list it either.
+  handlers["update"] = [this](const int argc, char **argv) { return this->parse_update(argc, argv); };
+#endif
   return handlers;
 }
 
@@ -843,8 +851,7 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
 
     if (process_common_options("discovery", all)) return 1;
 
-    const int actions =
-        static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("suggest-checks") + vm.count("enable-suggested"));
+    const int actions = static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("suggest-checks") + vm.count("enable-suggested"));
     // Anything left over is a stray token: refused rather than ignored, since
     // one beside --enable-suggested is most likely a misread option.
     if (actions != 1 || !unknown_options.empty()) {
@@ -1297,6 +1304,68 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
 #endif
 }
 
+#ifdef HAVE_SELF_UPDATE
+int cli_parser::parse_update(int argc, char *argv[]) {
+  try {
+    update_cli::options options;
+
+    po::options_description update_desc("Update options");
+    // clang-format off
+    update_desc.add_options()
+      ("check", po::bool_switch(&options.check), "Only report whether a newer release exists. Needs no privileges and installs nothing")
+      ("download-only", po::bool_switch(&options.download_only), "Download the package for this host and verify it against the signed manifest, but do not install it")
+      ("to", po::value<std::string>(&options.to), "Update to this version instead of the latest release, e.g. 0.30.3")
+      ("allow-downgrade", po::bool_switch(&options.allow_downgrade), "With --to: install a version older than the running one (not on Windows, where the installer refuses to). Without it an older release is never installed, whatever the server offers")
+      ("prerelease", po::bool_switch(&options.include_prerelease), "Also consider pre-releases")
+      ("asset", po::value<std::string>(&options.asset), "The package to take, as the part of its file name after NSCP-<version>-, e.g. ubuntu-24.04-amd64.deb. Default: the one built for this host; a host no package is built for is refused rather than given another distribution's")
+      ("dir", po::value<std::string>(&options.directory), "Download the package here and leave it. Default: a private temporary directory, removed after the install")
+      ("url", po::value<std::string>(&options.url)->default_value(options.url), "Where releases are listed: a GitHub-style releases API url. A mirror is fine - it is not trusted, the signed manifest is")
+      ("public-key", po::value<std::vector<std::string> >(&options.public_key_files)->composing(), "PEM file with the Ed25519 public key release manifests must be signed by, instead of the key built into this agent. Repeat for several")
+      ("ca", po::value<std::string>(&options.ca), "CA bundle used to verify the server certificate (default: the platform CA bundle, ${ca-path})")
+      ("tls-version", po::value<std::string>(&options.tls_version)->default_value(options.tls_version), "TLS version for the download")
+      ("verify", po::value<std::string>(&options.verify_mode)->default_value(options.verify_mode), "TLS verify mode for the download")
+      ("timeout", po::value<unsigned int>(&options.timeout_seconds)->default_value(options.timeout_seconds), "Seconds a single read or write to the server may take before the attempt is abandoned")
+    ;
+    // clang-format on
+
+    po::options_description all("Allowed options (update)");
+    all.add(common_light).add(common).add(update_desc);
+
+    po::variables_map vm;
+    po::store(do_parse(argc, argv, all), vm);
+    po::notify(vm);
+
+    if (process_common_options("update", all)) return 1;
+
+    // A mistyped --check must not turn into an install.
+    if (!unknown_options.empty()) {
+      std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
+      std::cerr << "Run `nscp update --help` for the options." << std::endl;
+      return 1;
+    }
+
+    if (options.check && options.download_only) {
+      std::cerr << "--check and --download-only cannot be combined." << std::endl;
+      return 1;
+    }
+    if (options.allow_downgrade && options.to.empty()) {
+      std::cerr << "--allow-downgrade needs --to <version>: a downgrade is always to a version you name." << std::endl;
+      return 1;
+    }
+    // Same trust anchor the check modules default to: the exported Windows
+    // ROOT bundle, or the distribution CA bundle on Linux.
+    if (options.ca.empty()) {
+      options.ca = core_->get_path()->expand_path("${ca-path}");
+      options.ca_is_platform_bundle = true;
+    }
+    return update_cli::run(options, STRPRODUCTVER, std::cout, std::cerr);
+  } catch (const std::exception &e) {
+    std::cerr << "Update failed: " << utf8::utf8_from_native(e.what()) << std::endl;
+    return 1;
+  }
+}
+#endif
+
 std::string cli_parser::get_description(const std::string &key) {
   if (key == "settings") {
     return "Change and list settings as well as load and initialize modules.";
@@ -1314,6 +1383,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Enroll (onboard) this host with a fleet server using a one-time bootstrap token.";
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
+  } else if (key == "update") {
+    return "Update NSClient++ itself: find the latest release, verify its signed manifest and package, and install it (on Linux: download it).";
   } else if (key == "storage") {
     return "List, export, import, delete, rename and prune what modules keep in the core's store (sessions, bookmarks, script state).";
   } else if (key == "nrpe") {

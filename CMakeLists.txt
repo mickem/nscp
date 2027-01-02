@@ -377,6 +377,13 @@ option(NSCP_WITH_PYTHON "Embed CPython (builds the PythonScript module)" ON)
 # linking nscp_sqlite defines.
 option(NSCP_WITH_SQLITE "Keep the core's stored state in SQLite (OFF: the file store)" ON)
 
+# `nscp update`, the command that finds, verifies and - on Windows and macOS -
+# installs a newer release (service/update_cli.cpp, libs/update). ON by
+# default. OFF leaves the command out altogether, for a distribution whose
+# packages are updated from its own repository and must not carry a second
+# way to replace themselves.
+option(NSCP_SELF_UPDATE "Build the nscp update command" ON)
+
 include(${BUILD_CMAKE_FOLDER}/functions.cmake)
 
 # ##############################################################################
