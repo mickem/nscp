@@ -87,12 +87,14 @@ the hardened runtime would otherwise stop it loading code it does not ship (the
 The tarball carries the same signed binaries but no ticket: there is nothing to
 staple one to.
 
-It needs five repository secrets:
+It needs five repository secrets, and a sixth when the two certificates do
+not share a key:
 
 | Secret | What it is |
 |--------|-----------|
-| `MACOS_CERTIFICATES_P12` | base64 of one `.p12` holding both certificates with their private keys |
+| `MACOS_CERTIFICATES_P12` | base64 of a `.p12` holding the certificates with their private keys - both, or the *Application* one alone |
 | `MACOS_CERTIFICATES_P12_PASSWORD` | the password that `.p12` was exported with |
+| `MACOS_INSTALLER_P12` | optional: base64 of a second `.p12`, same password, holding the *Installer* certificate and its key. Apple wants a signing request per certificate, so a set made with `openssl` has two keys, and `openssl` packs one key into a `.p12` |
 | `MACOS_NOTARY_KEY` | base64 of the App Store Connect API key (the `.p8` file) |
 | `MACOS_NOTARY_KEY_ID` | that key's Key ID |
 | `MACOS_NOTARY_ISSUER_ID` | the Issuer ID shown above the key list |
