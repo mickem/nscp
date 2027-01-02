@@ -57,6 +57,8 @@ export const GRANT_AREAS: GrantArea[] = [
     grants: [
       { id: "metrics.list", label: "Metrics" },
       { id: "openmetrics.list", label: "OpenMetrics (Prometheus)" },
+      { id: "exporters.get", label: "Metrics of fronted Prometheus exporters" },
+      { id: "exporters.list", label: "List fronted Prometheus exporters" },
     ],
   },
   {
@@ -199,7 +201,7 @@ export const ROLE_PRESETS: Array<{ name: string; label: string; grants: string }
   {
     name: "monitoring",
     label: "Checks with arguments, metrics and facts",
-    grants: "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get",
+    grants: "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get",
   },
   {
     name: "restricted",
@@ -209,6 +211,6 @@ export const ROLE_PRESETS: Array<{ name: string; label: string; grants: string }
   {
     name: "metrics",
     label: "Metrics only (a Prometheus scraper)",
-    grants: "public,metrics.list,openmetrics.list,login.get",
+    grants: "public,metrics.list,openmetrics.list,login.get,exporters.get",
   },
 ];

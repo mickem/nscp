@@ -56,8 +56,8 @@ export async function setupRestNscp(nscp: NscpInstance, extra?: SettingsTree): P
       // and no `queries.execute`. `monitoring` also reads the facts inventory
       // (`facts.get`), but cannot make the producers collect (`facts.refresh`).
       monitoring:
-        "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get",
-      metrics: "public,metrics.list,openmetrics.list,login.get",
+        "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get",
+      metrics: "public,metrics.list,openmetrics.list,login.get,exporters.get",
     },
     // CheckHelpers aliases used by the alias-endpoint and queries scenarios:
     // mock_alias is mapped to a real QUERY (so we can confirm QUERY_ALIAS

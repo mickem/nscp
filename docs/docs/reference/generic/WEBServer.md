@@ -40,6 +40,7 @@ Section for WEB (WEBServer.dll) (check_WEB) protocol options.
 | [certificate](#tls-certificate)                                      | ${certificate-path}/certificate.pem | TLS Certificate                    |
 | [certificate key](#tls-private-key)                                  |                                     | TLS private key                    |
 | [disable admin user](#disable-admin-user)                            | false                               | DISABLE ADMIN USER                 |
+| [exporters module](#exporters-module)                                |                                     | Exporters module                   |
 | [legacy query auth user agents](#legacy-query-string-auth-allowlist) | Icinga/check_nscp_api               | LEGACY QUERY-STRING AUTH ALLOWLIST |
 | [max request size](#max-request-size)                                | 3MiB                                | MAX REQUEST SIZE                   |
 | [openmetrics format](#openmetrics-exposition-format)                 | openmetrics                         | OPENMETRICS EXPOSITION FORMAT      |
@@ -268,6 +269,27 @@ When true, suppress the built-in \`admin\` user entirely. The default admin is n
 [/settings/WEB/server]
 # DISABLE ADMIN USER
 disable admin user=false
+```
+
+#### Exporters module <a id="/settings/WEB/server/exporters module"></a>
+
+Which PrometheusExporters module /api/v2/exporters serves. Empty (the default) is the module under its own name, which is the one to use unless that module is loaded under an alias: then this is the alias, so that a second web server can front a second set of exporters.
+
+
+| Key            | Description                                   |
+|----------------|-----------------------------------------------|
+| Path:          | [/settings/WEB/server](#/settings/WEB/server) |
+| Key:           | exporters module                              |
+| Advanced:      | Yes (means it is not commonly used)           |
+| Default value: | _N/A_                                         |
+
+
+**Sample:**
+
+```
+[/settings/WEB/server]
+# Exporters module
+exporters module=
 ```
 
 #### LEGACY QUERY-STRING AUTH ALLOWLIST <a id="/settings/WEB/server/legacy query auth user agents"></a>
@@ -709,8 +731,8 @@ A list of roles and with coma separated list of access rights.
 | [client](#role-for-read-+-run-checks-queries.execute-can-run-side-effecting-commands) | public,info.get,info.get.version,queries.list,queries.get,queries.execute,aliases.list,login.get,modules.list | Role for read + run checks (queries.execute can run side-effecting commands) |
 | [full](#role-for-full-access)                                                         | *                                                                                                             | Role for Full access                                                         |
 | [legacy](#role-for-legacy-api)                                                        | legacy,login.get                                                                                              | Role for legacy API                                                          |
-| [metrics](#role-for-reading-metrics-only)                                             | public,metrics.list,openmetrics.list,login.get                                                                | Role for reading metrics only                                                |
-| [monitoring](#role-for-checks,-queries,-metrics-and-facts)                            | public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get                         | Role for checks, queries, metrics and facts                                  |
+| [metrics](#role-for-reading-metrics-only)                                             | public,metrics.list,openmetrics.list,login.get,exporters.get                                                  | Role for reading metrics only                                                |
+| [monitoring](#role-for-checks,-queries,-metrics-and-facts)                            | public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get           | Role for checks, queries, metrics and facts                                  |
 | [restricted](#role-for-checks-and-queries-only,-without-arguments)                    | public,queries.execute.noargs,aliases.list,login.get                                                          | Role for checks and queries only, without arguments                          |
 
 
@@ -720,8 +742,8 @@ A list of roles and with coma separated list of access rights.
 client=public,info.get,info.get.version,queries.list,queries.get,queries.execute,aliases.list,login.get,modules.list
 full=*
 legacy=legacy,login.get
-metrics=public,metrics.list,openmetrics.list,login.get
-monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get
+metrics=public,metrics.list,openmetrics.list,login.get,exporters.get
+monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get
 restricted=public,queries.execute.noargs,aliases.list,login.get
 ```
 
@@ -790,11 +812,11 @@ legacy=legacy,login.get
 Default role for reading metrics only
 
 
-| Key            | Description                                               |
-|----------------|-----------------------------------------------------------|
-| Path:          | [/settings/WEB/server/roles](#/settings/WEB/server/roles) |
-| Key:           | metrics                                                   |
-| Default value: | `public,metrics.list,openmetrics.list,login.get`          |
+| Key            | Description                                                    |
+|----------------|----------------------------------------------------------------|
+| Path:          | [/settings/WEB/server/roles](#/settings/WEB/server/roles)      |
+| Key:           | metrics                                                        |
+| Default value: | `public,metrics.list,openmetrics.list,login.get,exporters.get` |
 
 
 **Sample:**
@@ -802,7 +824,7 @@ Default role for reading metrics only
 ```
 [/settings/WEB/server/roles]
 # Role for reading metrics only
-metrics=public,metrics.list,openmetrics.list,login.get
+metrics=public,metrics.list,openmetrics.list,login.get,exporters.get
 ```
 
 #### Role for checks, queries, metrics and facts <a id="/settings/WEB/server/roles/monitoring"></a>
@@ -810,11 +832,11 @@ metrics=public,metrics.list,openmetrics.list,login.get
 Default role for checks, queries, metrics and facts
 
 
-| Key            | Description                                                                             |
-|----------------|-----------------------------------------------------------------------------------------|
-| Path:          | [/settings/WEB/server/roles](#/settings/WEB/server/roles)                               |
-| Key:           | monitoring                                                                              |
-| Default value: | `public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get` |
+| Key            | Description                                                                                           |
+|----------------|-------------------------------------------------------------------------------------------------------|
+| Path:          | [/settings/WEB/server/roles](#/settings/WEB/server/roles)                                             |
+| Key:           | monitoring                                                                                            |
+| Default value: | `public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get` |
 
 
 **Sample:**
@@ -822,7 +844,7 @@ Default role for checks, queries, metrics and facts
 ```
 [/settings/WEB/server/roles]
 # Role for checks, queries, metrics and facts
-monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get
+monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get,exporters.get
 ```
 
 #### Role for checks and queries only, without arguments <a id="/settings/WEB/server/roles/restricted"></a>

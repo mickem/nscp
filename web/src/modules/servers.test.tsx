@@ -408,7 +408,7 @@ describe("web server roles", () => {
     expect(dialog.getByLabelText("Name")).toHaveValue("metrics_2");
     await userEvent.click(dialog.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(writes).toEqual([`[${R}] metrics_2=public,metrics.list,openmetrics.list,login.get`]),
+      expect(writes).toEqual([`[${R}] metrics_2=public,metrics.list,openmetrics.list,login.get,exporters.get`]),
     );
   });
 
