@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Imported into every project when NSCP_COMPILER_CACHE_DIR is set (see the
+  top-level CMakeLists.txt).
+
+  MSBuild's compile task hands all sources of a project that share their
+  options to one compiler invocation, with or without /MP, and a compiler
+  cache passes an invocation naming several sources straight through. Naming
+  the object file per source instead of the directory makes the options
+  differ, so every source gets an invocation of its own. Sources CMake already
+  gave an object name (same file name twice in one target) keep it.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <ObjectFileName>$(IntDir)%(Filename).obj</ObjectFileName>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

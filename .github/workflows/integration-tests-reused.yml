@@ -1,0 +1,97 @@
+name: Integration Tests (reused packages)
+
+# The integration suites of a pull request, run against packages main already
+# built rather than against a build of its own. build-feature.yml calls this
+# instead of the build-*.yml workflows when nothing that is compiled or
+# packaged differs between the commit main built and the one under test
+# (.github/scripts/find-reusable-build.sh decides); the artifacts have been
+# copied into this run under their own names by then, so the test workflows
+# download them exactly as they do after a build.
+#
+# The entries mirror what the feature build tests: the `test` lists of the
+# matrix jobs in build-debian.yml and build-redhat.yml (targets: default),
+# the three Windows builds and the macOS one. They do not have to be kept in
+# step by hand to stay correct: an entry whose artifact main did not build
+# makes find-reusable-build.sh fall back to building, because every name
+# here is also in NEEDED in build-feature.yml. Add an entry in both places.
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        description: 'Version the reused packages were built as'
+        required: true
+
+jobs:
+  windows:
+    name: windows (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {architecture: x64, platform: x64}
+          - {architecture: x86, platform: Win32}
+          - {architecture: x86, platform: Win32-legacy-xp}
+    uses: ./.github/workflows/integration-tests-windows.yml
+    with:
+      architecture: ${{ matrix.architecture }}
+      version: ${{ inputs.version }}
+      artifact-name: NSCP-${{ inputs.version }}-${{ matrix.platform }}
+      platform: ${{ matrix.platform }}
+
+  debian:
+    name: debian (${{ matrix.distro }}, ${{ matrix.distro_version }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {distro: ubuntu, distro_version: '24.04', arch: x64, deb_arch: amd64, runner: ubuntu-latest}
+          - {distro: ubuntu, distro_version: '24.04', arch: arm64, deb_arch: arm64, runner: ubuntu-24.04-arm}
+    uses: ./.github/workflows/integration-tests-linux.yml
+    with:
+      architecture: ${{ matrix.arch }}
+      version: ${{ inputs.version }}
+      artifact-name: NSCP-${{ inputs.version }}-${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}
+      package-type: deb
+      package-arch: ${{ matrix.deb_arch }}
+      container: '${{ matrix.distro }}:${{ matrix.distro_version }}'
+      distro: ${{ matrix.distro }}
+      distro_version: ${{ matrix.distro_version }}
+      runner: ${{ matrix.runner }}
+      # dotnet stays at its default: both entries are Ubuntu, which packages
+      # the .NET runtime.
+
+  mssql-live:
+    uses: ./.github/workflows/integration-tests-mssql.yml
+    with:
+      version: ${{ inputs.version }}
+
+  redhat:
+    name: redhat (${{ matrix.distro }}, ${{ matrix.distro_version }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {distro: rocky, distro_version: '10', arch: x64, rpm_arch: x86_64, runner: ubuntu-latest}
+          - {distro: rocky, distro_version: '10', arch: arm64, rpm_arch: aarch64, runner: ubuntu-24.04-arm}
+    uses: ./.github/workflows/integration-tests-linux.yml
+    with:
+      architecture: ${{ matrix.arch }}
+      version: ${{ inputs.version }}
+      artifact-name: NSCP-${{ inputs.version }}-${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}
+      package-type: rpm
+      package-arch: ${{ matrix.rpm_arch }}
+      container: 'rockylinux/rockylinux:${{ matrix.distro_version }}'
+      distro: ${{ matrix.distro }}
+      distro_version: ${{ matrix.distro_version }}
+      runner: ${{ matrix.runner }}
+
+  macos:
+    uses: ./.github/workflows/integration-tests-macos.yml
+    with:
+      version: ${{ inputs.version }}
+      artifact-name: NSCP-${{ inputs.version }}-macos-arm64
