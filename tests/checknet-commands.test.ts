@@ -1766,9 +1766,11 @@ describe("CheckNet commands", () => {
       udp6: number;
       listen: number;
       established: number;
+      // Every TCP state as the tool spelled it, for the failure message.
+      states: Record<string, number>;
     }
     const netstat = (): Counts => {
-      const c: Counts = { tcp4: 0, tcp6: 0, udp4: 0, udp6: 0, listen: 0, established: 0 };
+      const c: Counts = { tcp4: 0, tcp6: 0, udp4: 0, udp6: 0, listen: 0, established: 0, states: {} };
       for (const proto of ["tcp", "udp"] as const) {
         const out = execFileSync("netstat", ["-an", "-p", proto], { encoding: "utf8" });
         for (const line of out.split("\n")) {
@@ -1779,7 +1781,8 @@ describe("CheckNet commands", () => {
           const key = `${m[1]}${m[2] === "4" ? "4" : "6"}` as "tcp4" | "tcp6" | "udp4" | "udp6";
           c[key]++;
           if (m[1] !== "tcp") continue;
-          const state = line.trim().split(/\s+/).pop();
+          const state = line.trim().split(/\s+/).pop() ?? "";
+          c.states[state] = (c.states[state] ?? 0) + 1;
           if (state === "LISTEN") c.listen++;
           if (state === "ESTABLISHED") c.established++;
         }
@@ -1801,7 +1804,12 @@ describe("CheckNet commands", () => {
         if (m) rows.set(m[1], Number(m[2]));
       }
       expect(rows.has("tcp/all")).toBe(true);
+      const states: Record<string, number> = {};
+      for (const [name, n] of rows) {
+        if (name.startsWith("tcp/") && name !== "tcp/all") states[name.slice(4)] = n;
+      }
       return {
+        states,
         tcp4: rows.get("tcp/all") ?? 0,
         tcp6: rows.get("tcp6/all") ?? 0,
         udp4: rows.get("udp/all") ?? 0,
@@ -1833,7 +1841,7 @@ describe("CheckNet commands", () => {
       // when the table did not change between them it has to be exact. One
       // connection the reader cannot see is then enough to fail. A round in
       // which sockets came and went is tried again after a pause.
-      const keys: (keyof Counts)[] = ["tcp4", "tcp6", "udp4", "udp6", "listen", "established"];
+      const keys: Exclude<keyof Counts, "states">[] = ["tcp4", "tcp6", "udp4", "udp6", "listen", "established"];
       let report = "";
       for (let attempt = 0; attempt < 8; attempt++) {
         if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
@@ -1846,7 +1854,9 @@ describe("CheckNet commands", () => {
         expect(seen.established).toBeGreaterThanOrEqual(2 * held);
         const off = keys.filter((k) => seen[k] < Math.min(before[k], after[k]) || seen[k] > Math.max(before[k], after[k]));
         if (off.length === 0) return;
-        report = off.map((k) => `${k}: check_connections=${seen[k]} netstat=${before[k]}..${after[k]}`).join("; ");
+        report =
+          off.map((k) => `${k}: check_connections=${seen[k]} netstat=${before[k]}..${after[k]}`).join("; ") +
+          `; states by check_connections: ${JSON.stringify(seen.states)}; by netstat: ${JSON.stringify(after.states)}`;
       }
       throw new Error(`check_connections disagrees with netstat: ${report}`);
     } finally {
