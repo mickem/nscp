@@ -69,18 +69,20 @@ class PrometheusExporters : public nscapi::impl::simple_plugin {
 
  private:
   void add_target(const std::string &key, const std::string &value);
-  // The configured exporters as a scrape takes them. One that cannot be used
-  // is logged and left out.
-  std::vector<exporters::target_config> read_targets();
+  // The configured exporters as a scrape takes them. One whose name cannot be
+  // used is logged and left out; one whose url cannot is logged and kept, so
+  // that check_exporter reports it as down.
+  std::vector<exporters::target_config> read_targets(const std::string &targets_path);
+  std::string targets_path() const;
   std::string read_setting(const std::string &path, const std::string &key);
 
   exporters::target_objects targets_;
   // The section the exporters are read from and `add` writes to. It follows
   // the module's alias, so it is resolved in loadModuleEx and never spelled
-  // out anywhere else.
+  // out anywhere else. Guarded by mutex_: a settings reload rewrites it.
   std::string targets_path_;
   // Loaded under an alias of its own: `add` must not enable a second,
-  // default instance next to it.
+  // default instance next to it. Guarded by mutex_.
   bool aliased_ = false;
   mutable boost::mutex mutex_;
   // Guarded by mutex_.

@@ -133,18 +133,31 @@ TEST_F(ExportersModule, TheTimeoutIsHeldToItsRange) {
   EXPECT_EQ(t.timeout, 300);
 }
 
-TEST_F(ExportersModule, AnExporterThatCannotBeUsedIsLeftOutAndTheRestLoad) {
+// A url the agent cannot use keeps its exporter in the list, where the check
+// reports it as down; only a name that cannot be a URL segment is left out.
+TEST_F(ExportersModule, AnExporterWithABadUrlIsKeptAndABadNameIsLeftOut) {
   nscapi::test_helpers::stdout_capture out;
   configure("good", {{"url", "http://127.0.0.1:9100/metrics"}});
   configure("tls", {{"url", "https://127.0.0.1:9100/metrics"}});
   configure("nourl", {{"timeout", "5"}});
   configure("bad name", {{"url", "http://127.0.0.1:1/metrics"}});
   ASSERT_TRUE(load());
-  EXPECT_EQ(names(), (string_vector{"good"}));
-  EXPECT_TRUE(out.contains("Ignoring exporter 'tls'"));
+  EXPECT_EQ(names(), (string_vector{"good", "nourl", "tls"}));
+  EXPECT_TRUE(out.contains("Exporter 'tls'"));
   EXPECT_TRUE(out.contains("https is not supported"));
-  EXPECT_TRUE(out.contains("Ignoring exporter 'nourl'"));
+  EXPECT_TRUE(out.contains("Exporter 'nourl'"));
+  EXPECT_TRUE(out.contains("no url is set"));
   EXPECT_TRUE(out.contains("Ignoring exporter 'bad name'"));
+}
+
+// What the check then says of it: the scrape fails on the url, without I/O.
+TEST(ExporterScrape, AUrlThatCannotBeUsedIsAFailedScrapeWithTheReason) {
+  exporters::target_config target;
+  target.name = "tls";
+  target.url = "https://127.0.0.1:9100/metrics";
+  const exporters::scrape_result result = exporters::scrape_http(target, "");
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(result.error.find("https is not supported"), std::string::npos);
 }
 
 TEST_F(ExportersModule, AReloadDoesNotDuplicateTheExporters) {

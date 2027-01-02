@@ -110,14 +110,19 @@ void PrometheusExporters::add_target(const std::string &key, const std::string &
   }
 }
 
-std::vector<exporters::target_config> PrometheusExporters::read_targets() {
+std::string PrometheusExporters::targets_path() const {
+  const boost::mutex::scoped_lock lock(mutex_);
+  return targets_path_;
+}
+
+std::vector<exporters::target_config> PrometheusExporters::read_targets(const std::string &targets_path) {
   std::vector<exporters::target_config> out;
   for (const auto &o : targets_.get_object_list()) {
     exporters::target_config t;
     t.name = o->get_alias();
     // The object framework's own parent of every object, not an exporter.
     if (t.name == "default") continue;
-    const std::string where = targets_path_ + "/" + t.name;
+    const std::string where = targets_path + "/" + t.name;
     if (!exporters::valid_name(t.name)) {
       NSC_LOG_ERROR("Ignoring exporter '" + t.name + "' (" + where + "): a name is letters, digits, '-' and '_', at most 64 of them.");
       continue;
@@ -125,9 +130,11 @@ std::vector<exporters::target_config> PrometheusExporters::read_targets() {
     t.url = o->url;
     exporters::endpoint endpoint;
     std::string error;
+    // One whose url cannot be used stays in the list: check_exporter then
+    // reports it as down with this reason, and a scrape of it is a 502. Left
+    // out, it would be a 404 that nothing in monitoring points at.
     if (!exporters::parse_url(t.url, endpoint, error)) {
-      NSC_LOG_ERROR("Ignoring exporter '" + t.name + "' (" + where + "): " + error + ".");
-      continue;
+      NSC_LOG_ERROR("Exporter '" + t.name + "' (" + where + ") cannot be read: " + error + ".");
     }
     t.timeout = std::min(std::max(o->timeout, 1), kMaxTimeout);
     out.push_back(t);
@@ -145,9 +152,14 @@ bool PrometheusExporters::loadModuleEx(std::string alias, const NSCAPI::moduleLo
     // A settings reload re-enters here on the live module: the callback below
     // appends, so the list is emptied first.
     targets_.clear();
-    targets_path_ = settings.alias().get_settings_path("targets");
-    aliased_ = !alias.empty();
-    targets_.set_path(targets_path_);
+    // cli_list and cli_add read these from whatever thread runs the verb.
+    const std::string targets_path = settings.alias().get_settings_path("targets");
+    {
+      const boost::mutex::scoped_lock lock(mutex_);
+      targets_path_ = targets_path;
+      aliased_ = !alias.empty();
+    }
+    targets_.set_path(targets_path);
 
     // clang-format off
     settings.alias().add_path_to_settings()
@@ -164,7 +176,7 @@ bool PrometheusExporters::loadModuleEx(std::string alias, const NSCAPI::moduleLo
 
     targets_.add_samples(nscapi::settings_proxy::create(get_id(), get_core()));
 
-    std::vector<exporters::target_config> read = read_targets();
+    std::vector<exporters::target_config> read = read_targets(targets_path);
     const boost::mutex::scoped_lock lock(mutex_);
     active_.swap(read);
   } catch (const std::exception &e) {
@@ -235,7 +247,7 @@ bool PrometheusExporters::cli_list(const PB::Commands::ExecuteRequestMessage::Re
   }
   std::stringstream out;
   if (list.empty()) {
-    out << "No exporters are configured. Add one with `nscp exporters add --preset node` (or --preset windows), or a line under " << targets_path_ << "."
+    out << "No exporters are configured. Add one with `nscp exporters add --preset node` (or --preset windows), or a line under " << targets_path() << "."
         << std::endl;
   }
   for (const exporters::target_config &t : list) out << t.name << ": " << t.url << std::endl;
@@ -372,14 +384,19 @@ bool PrometheusExporters::cli_add(const PB::Commands::ExecuteRequestMessage::Req
 
   // An exporter is one line, `<name> = <url>`, and a section of its own only
   // when it has a timeout. Whichever it is, it is only ever one of them.
-  const std::string section = targets_path_ + "/" + name;
+  const std::string targets_path = this->targets_path();
+  const bool aliased = [this]() {
+    const boost::mutex::scoped_lock lock(mutex_);
+    return aliased_;
+  }();
+  const std::string section = targets_path + "/" + name;
   const bool has_section = !read_setting(section, "url").empty();
-  const bool has_line = !read_setting(targets_path_, name).empty();
+  const bool has_line = !read_setting(targets_path, name).empty();
   const bool existed = has_section || has_line;
   const bool as_section = has_section || vm.count("timeout") > 0;
   // Under an alias the module is loaded by that alias' own line in /modules;
   // enabling it by name as well would load a second instance beside it.
-  const bool was_enabled = aliased_ || [this]() {
+  const bool was_enabled = aliased || [this]() {
     const std::string value = read_setting("/modules", kModuleName);
     return value == "enabled" || value == "1" || value == "true";
   }();
@@ -387,9 +404,9 @@ bool PrometheusExporters::cli_add(const PB::Commands::ExecuteRequestMessage::Req
   pf::settings_query s(get_id());
   if (as_section) {
     s.set(section, "url", url);
-    if (has_line) s.erase(targets_path_, name);
+    if (has_line) s.erase(targets_path, name);
   } else {
-    s.set(targets_path_, name, url);
+    s.set(targets_path, name, url);
   }
   if (vm.count("timeout")) s.set(section, "timeout", std::to_string(timeout));
   if (!was_enabled) s.set("/modules", kModuleName, "enabled");
@@ -401,7 +418,7 @@ bool PrometheusExporters::cli_add(const PB::Commands::ExecuteRequestMessage::Req
   }
 
   std::stringstream out;
-  out << (existed ? "Updated" : "Added") << " exporter '" << name << "' (" << (as_section ? section : targets_path_) << ")." << std::endl;
+  out << (existed ? "Updated" : "Added") << " exporter '" << name << "' (" << (as_section ? section : targets_path) << ")." << std::endl;
   out << "  url: " << url << std::endl;
   out << "  the agent does not start it: it serves what answers on that url." << std::endl;
   if (!was_enabled) out << "Enabled the PrometheusExporters module." << std::endl;

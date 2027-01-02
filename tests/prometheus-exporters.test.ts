@@ -225,6 +225,7 @@ maybeDescribe("PrometheusExporters", () => {
     await get("/api/v2/exporters/added/metrics", admin).expect(404);
     await putSettings(admin, "/settings/exporters/targets", {
       added: `http://127.0.0.1:${exporterPort}/metrics`,
+      tls: "https://127.0.0.1:9100/metrics",
     });
     // Saved first: a reload re-reads the settings from disk.
     for (const command of ["save", "reload"]) {
@@ -248,6 +249,15 @@ maybeDescribe("PrometheusExporters", () => {
     }, 60_000);
     expect(served).toBe(true);
     metrics = await login("metrics", "metrics-password");
+  });
+
+  // Added at the reload above. Left out of the list it would be a 404 and no
+  // check would mention it.
+  it("reports an exporter whose url it cannot use as down, with the reason", async () => {
+    await scrape("tls", metrics).expect(502);
+    const q = await executeQuery(admin, "check_exporter", { exporter: "tls" });
+    expect(messageOf(q)).toMatch(/tls: .*https is not supported/);
+    expect(q.result).toBe(CRITICAL);
   });
 
   it("does not start or stop the exporter", async () => {

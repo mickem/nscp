@@ -6,7 +6,9 @@ once, the way the web server does for a scraper.
 
 The defaults answer "can Prometheus scrape this host's exporters right now":
 
-* **CRITICAL** when an exporter does not answer (`up = 0`).
+* **CRITICAL** when an exporter does not answer (`up = 0`). That includes one
+  whose `url` the agent cannot use, such as an `https://` one: it is reported
+  as down with the reason, and a scrape of it answers `502`.
 * **WARNING** when it answers, but takes more than five seconds
   (`scrape_time > 5000`).
 * **UNKNOWN** when no exporter is configured, or `exporter=` names one that is
