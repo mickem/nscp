@@ -82,5 +82,7 @@ ICMPv6 echo request (type 128) on an ICMPv6 socket. Two consequences:
   `-1` there instead of an invented value. `-1` is the "not known" marker
   generally — an unanswered host reports it too, and the `total` row ignores
   those rather than letting them win its minimum.
-* Raw ICMP sockets need privileges (root / `CAP_NET_RAW` on Linux,
-  Administrator on Windows) for both families, exactly as before.
+* Both families need the same kind of socket. Windows needs Administrator for
+  it. Linux and macOS need root (or `CAP_NET_RAW` on Linux) for a raw socket,
+  and the check falls back to an unprivileged datagram ICMP socket when it is
+  refused one - see *Privileges* on `check_ping`.

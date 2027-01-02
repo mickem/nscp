@@ -35,9 +35,6 @@ import {
   perfOf,
   perfValue,
   setupQueryNscp,
-  onDarwin,
-  itIf,
-  itOnDarwin,
 } from "@fixtures/index";
 
 jest.setTimeout(120_000);
@@ -1706,18 +1703,10 @@ describe("CheckNet commands", () => {
 
   // --- check_connections ------------------------------------------------------
 
-  // check_connections reads /proc/net on Linux and the IP helper API on Windows.
-  // On macOS it is not ported yet (the pcblist sysctls), and what it answers
-  // there is a contract of its own: UNKNOWN naming the platform, never an OK
-  // over an empty table. That is what the Darwin case pins; the two live cases
-  // wait for the port.
-  itOnDarwin("check_connections says it is not implemented on this platform", async () => {
-    const q = await executeQuery(key, "check_connections", {});
-    expect(q.result).toBe(UNKNOWN);
-    expect(messageOf(q)).toMatch(/check_connections is not implemented on this platform/);
-  });
-
-  itIf(!onDarwin)("check_connections reports the total bucket via connections/total_connections", async () => {
+  // check_connections reads /proc/net on Linux, the IP helper API on Windows
+  // and the pcblist sysctls on macOS. Each platform numbers and names the TCP
+  // states its own way; the check reports one set of names.
+  it("check_connections reports the total bucket via connections/total_connections", async () => {
     // `count`/`total` clashed with the generic summary keywords, so the record
     // keywords are `connections`/`total_connections`; the old names remain as
     // deprecated aliases. Thresholds are pinned so live host state cannot flip
@@ -1740,7 +1729,24 @@ describe("CheckNet commands", () => {
     expect(m?.[4]).toBe(m?.[1]);
   });
 
-  itIf(!onDarwin)("check_connections with a filter that matches nothing reports no data", async () => {
+  it("check_connections names the TCP states the same on every platform", async () => {
+    // The agent's own REST listener is a LISTEN socket, whatever else the host
+    // is doing, so that bucket must exist and count at least one - under the
+    // name LISTEN, which is state 10 on Linux, 1 on macOS and 2 on Windows.
+    const q = await executeQuery(key, "check_connections", {
+      filter: "protocol = 'tcp' and state = 'LISTEN'",
+      warning: "none",
+      critical: "connections < 1",
+      "top-syntax": "${list}",
+      "detail-syntax": "${protocol}/${state}=${connections}",
+    });
+    expect(q.result).toBe(OK);
+    const m = messageOf(q).match(/^tcp\/LISTEN=(\d+)$/);
+    expect(m).not.toBeNull();
+    expect(Number(m?.[1])).toBeGreaterThan(0);
+  });
+
+  it("check_connections with a filter that matches nothing reports no data", async () => {
     // The empty state is 'ignored' here, so the verdict comes from the default
     // thresholds being force-evaluated with no bucket bound (#1499 shape):
     // they cannot resolve, which surfaces as UNKNOWN rather than a silent OK.
