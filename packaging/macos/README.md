@@ -62,14 +62,52 @@ linker produced. An ad-hoc signature satisfies the loader.
 The script ends by asserting that no absolute non-system reference is left, so a
 library the pass missed fails the build rather than a customer's install.
 
+## Signing and notarization
+
+Without credentials the package is ad-hoc signed, which is enough for the
+loader but not for Gatekeeper: a double-click install is blocked and users have
+to go through `sudo installer` or right-click → *Open*. That is what a pull
+request and a merge to main build.
+
+With the workflow's `sign` input set, three steps are added:
+
+1. every Mach-O in the staged tree is re-signed with the *Developer ID
+   Application* certificate, a secure timestamp and the hardened runtime -
+   after the bundling pass, because `install_name_tool` invalidates a
+   signature, and before the package and the tarball are rolled;
+2. `productbuild` signs the product archive with the *Developer ID Installer*
+   certificate;
+3. `notarytool` submits the package to Apple, and `stapler` attaches the ticket
+   so the package also installs on a Mac that is offline.
+
+`nscp` itself is signed with [`nscp.entitlements`](nscp.entitlements), because
+the hardened runtime would otherwise stop it loading code it does not ship (the
+.NET runtime, an operator's own modules).
+
+The tarball carries the same signed binaries but no ticket: there is nothing to
+staple one to.
+
+It needs five repository secrets, and a sixth when the two certificates do
+not share a key:
+
+| Secret | What it is |
+|--------|-----------|
+| `MACOS_CERTIFICATES_P12` | base64 of a `.p12` holding the certificates with their private keys - both, or the *Application* one alone |
+| `MACOS_CERTIFICATES_P12_PASSWORD` | the password that `.p12` was exported with |
+| `MACOS_INSTALLER_P12` | optional: base64 of a second `.p12`, same password, holding the *Installer* certificate and its key. Apple wants a signing request per certificate, so a set made with `openssl` has two keys, and `openssl` packs one key into a `.p12` |
+| `MACOS_NOTARY_KEY` | base64 of the App Store Connect API key (the `.p8` file) |
+| `MACOS_NOTARY_KEY_ID` | that key's Key ID |
+| `MACOS_NOTARY_ISSUER_ID` | the Issuer ID shown above the key list |
+
+Who sets `sign`:
+
+* **By hand**, to try it on any branch: *Actions → Build macOS package → Run
+  workflow*, pick the branch and tick *sign*.
+* **The release build**, when the repository variable `MACOS_SIGN` is `true`.
+* **Never a pull request**: `build-feature.yml` does not pass the secrets, as
+  for the Windows signing.
+
 ## Not done yet
 
-* **Signing and notarization.** The packages are ad-hoc signed, which is enough
-  for the loader but not for Gatekeeper: a double-click install is blocked and
-  users have to go through `sudo installer` or right-click → *Open*. Wiring a
-  Developer ID Installer certificate and `notarytool` in needs an Apple
-  Developer account and four repository secrets; the workflow is structured so
-  that it can be added as a step between `productbuild` and the upload, behind
-  an `if:` on the secrets being present.
 * **Intel / universal builds.** arm64 only. A universal binary would mean
   building against universal dependencies, which Homebrew does not ship.
