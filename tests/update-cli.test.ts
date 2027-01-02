@@ -34,7 +34,14 @@ describe("nscp update (self-update CLI)", () => {
   let userAgents: string[];
   /** The manifest bytes of the release published last. */
   let lastManifest: Buffer;
-  let routes: Map<string, (res: http.ServerResponse) => void>;
+  // What the fake server answers a path with: data, not a handler, so a
+  // request never chooses what code runs.
+  interface Route {
+    status: number;
+    headers: http.OutgoingHttpHeaders;
+    body?: Buffer | string;
+  }
+  let routes: Map<string, Route>;
   let running: string;
   let newer: string;
   let older: string;
@@ -47,10 +54,11 @@ describe("nscp update (self-update CLI)", () => {
   const sign = (manifest: Buffer, key: crypto.KeyObject = privateKey) =>
     crypto.sign(null, Buffer.concat([DOMAIN, manifest]), key).toString("base64") + "\n";
 
-  const send = (body: Buffer | string, type = "application/octet-stream") => (res: http.ServerResponse) => {
-    res.writeHead(200, { "Content-Type": type, "Content-Length": Buffer.byteLength(body) });
-    res.end(body);
-  };
+  const send = (body: Buffer | string, type = "application/octet-stream"): Route => ({
+    status: 200,
+    headers: { "Content-Type": type, "Content-Length": Buffer.byteLength(body) },
+    body,
+  });
 
   interface ReleaseOptions {
     version: string;
@@ -100,10 +108,7 @@ describe("nscp update (self-update CLI)", () => {
     routes.set(`/download/${manifestName}.sig`, send(o.signature ?? sign(manifest, o.signWith)));
     // Like GitHub: the download url answers with a redirect to where the
     // bytes actually are.
-    routes.set(`/download/${assetName}`, (res) => {
-      res.writeHead(302, { Location: `/blob/${assetName}` });
-      res.end();
-    });
+    routes.set(`/download/${assetName}`, { status: 302, headers: { Location: `/blob/${assetName}` } });
     routes.set(`/blob/${assetName}`, send(payload));
     return payload;
   }
@@ -144,11 +149,10 @@ describe("nscp update (self-update CLI)", () => {
     server = http.createServer((req, res) => {
       requests.push(req.url ?? "");
       userAgents.push(String(req.headers["user-agent"]));
-      // A Map, not an object: a path such as /toString must not find a
-      // method an object would have inherited.
       const route = routes.get(req.url ?? "");
       if (route) {
-        route(res);
+        res.writeHead(route.status, route.headers);
+        res.end(route.body);
       } else {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end('{"message":"Not Found"}');
