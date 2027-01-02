@@ -70,6 +70,35 @@ describe("Upgrades", () => {
     expect(screen.getByText(/NRPE hardening/)).toBeInTheDocument();
   });
 
+  it("lists every module's notes for a user who may not read the module list", async () => {
+    installFetchMock({
+      "/api/v2/info/version": jsonResponse({ version: "0.30.1" }),
+      "/api/v2/modules": new Response("403 You are not authorized", { status: 403 }),
+      "/upgrades.json": jsonResponse(sampleFeed),
+    });
+    renderWithProviders(<Upgrades />);
+
+    expect(await screen.findByText(/Which modules this agent runs is not available to you/)).toBeInTheDocument();
+    expect(screen.getByText(/check_cpu renames a keyword\./)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Include modules this agent does not run" })).toBeDisabled();
+  });
+
+  it("offers only versions the feed knows as a target, on an agent newer than all of them", async () => {
+    // A build from main against the published feed, which has no unreleased notes.
+    const published = { ...sampleFeed, versions: sampleFeed.versions.filter((v) => v.released) };
+    installFetchMock({
+      "/api/v2/info/version": jsonResponse({ version: "0.31.1 2027-02-01" }),
+      "/api/v2/modules": jsonResponse(sampleModules),
+      "/upgrades.json": jsonResponse(published),
+    });
+    renderWithProviders(<Upgrades />);
+
+    expect(await screen.findByText(/Pick a version newer than the one you are upgrading from\./)).toBeInTheDocument();
+    // The newest the feed has, never the installed version, which the menu does not offer.
+    expect(screen.getByRole("combobox", { name: "to" })).toHaveTextContent("0.31.0");
+    expect(screen.getByRole("combobox", { name: "Upgrading from" })).toHaveTextContent("0.31.1 (installed)");
+  });
+
   it("stops fetching when the reader turns it off, and remembers that", async () => {
     mockAgent("0.30.1");
     renderWithProviders(<Upgrades />);

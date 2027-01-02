@@ -110,6 +110,7 @@ read the same file. So its shape is a contract:
   "schema": 1,
   "page": "https://nsclient.org/docs/setup/upgrading/",
   "areas": {"service": ["core", "filters", "packaging"], "docs": ["docs"]},
+  "names": {"CheckSystemUnix": "CheckSystem"},
   "versions": [
     {"version": "next", "released": false, "notes": [
       {"id": "check-ping-unprivileged", "title": "…", "icon": "🔧",
@@ -132,6 +133,17 @@ version *to* another like this, and every reader has to agree on it:
 2. of their notes, keep those tagged with a module the agent has enabled, or
    with one of the `areas.service` tags - the agent itself, which every
    installation runs. A note tagged only `docs` concerns no agent.
+
+A tag is the module's directory, which is not always the name the agent
+reports: `CheckSystemUnix` builds as `CheckSystem`. `names` maps such a tag to
+the reported name (`MODULE_NAMES` in `notes.py`; the test holds it to the
+`module.json` files), and a reader compares `names[tag]`, or the tag itself
+where it has no entry, with the agent's module list. Two tags can then share a
+name, and an agent does not say which of the two it is: one running
+`CheckSystem` is shown the notes tagged `CheckSystem` and those tagged
+`CheckSystemUnix`. A reader that does not know which modules the agent runs -
+the list is loading, or the caller may not read it - must not treat that as
+"none": it waits, or shows every module's notes and says so.
 
 `action` (`required`, `conditional`, `none`) and `security` are there to
 narrow the result further. The web UI's copy of these rules is

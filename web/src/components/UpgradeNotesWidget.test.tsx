@@ -77,6 +77,43 @@ describe("UpgradeNotesWidget", () => {
     await waitFor(() => expect(screen.getByText(/0\.31\.0 is available/)).toBeInTheDocument());
   });
 
+  it("does not pass off a module list it was refused as an agent that runs nothing", async () => {
+    installFetchMock({
+      "/api/v2/info/version": jsonResponse({ version: "0.30.1" }),
+      "/api/v2/modules": new Response("403 You are not authorized", { status: 403 }),
+      "/upgrades.json": jsonResponse(sampleFeed),
+    });
+    renderWithProviders(<UpgradeNotesWidget />);
+
+    expect(
+      await screen.findByText(
+        /It has 3 upgrade notes in total; which modules this agent runs is not available to you\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 action required")).toBeInTheDocument();
+    expect(screen.queryByText(/concern the modules this agent has enabled/)).not.toBeInTheDocument();
+  });
+
+  it("holds the count until the module list has arrived", async () => {
+    let release: (r: Response) => void = () => {};
+    const modules = new Promise<Response>((resolve) => (release = resolve));
+    const fetchMock = installFetchMock({
+      "/api/v2/info/version": jsonResponse({ version: "0.30.1" }),
+      "/api/v2/modules": () => modules,
+      "/upgrades.json": jsonResponse(sampleFeed),
+    });
+    renderWithProviders(<UpgradeNotesWidget />);
+
+    // The feed and the version are in; only the module list is outstanding.
+    await waitFor(() => expect(feedRequests(fetchMock)).toHaveLength(1));
+    expect(await screen.findByLabelText("Loading the upgrade notes")).toBeInTheDocument();
+    expect(screen.queryByText(/upgrade notes? concerns?/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/None of its upgrade notes/)).not.toBeInTheDocument();
+
+    release(jsonResponse(sampleModules));
+    expect(await screen.findByText(/3 upgrade notes concern the modules/)).toBeInTheDocument();
+  });
+
   it("renders nothing until the agent has reported its version", async () => {
     const fetchMock = installFetchMock({});
     const { container } = renderWithProviders(<UpgradeNotesWidget />);

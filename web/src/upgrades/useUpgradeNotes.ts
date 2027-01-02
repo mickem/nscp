@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { useGetModulesQuery, useGetUpgradeFeedQuery, useGetVersionQuery } from "../api/api.ts";
+import { useGetModulesIfAllowedQuery, useGetUpgradeFeedQuery, useGetVersionQuery } from "../api/api.ts";
 import { agentVersion, latestRelease, UpgradeFeed } from "./feed.ts";
 
 /**
@@ -60,6 +60,12 @@ export interface UpgradeNotes {
   installed?: string;
   /** Names of the modules the agent has enabled or loaded. */
   modules: string[];
+  /**
+   * Whether `modules` is known. It is empty while the list loads and when the
+   * agent will not give it (a role without the modules grant) - and an empty
+   * list would read as "runs nothing", hiding every module's notes.
+   */
+  modulesState: "loading" | "unavailable" | "ready";
   feed?: UpgradeFeed;
   /** The newest release in the feed. */
   latest?: string;
@@ -72,7 +78,7 @@ export interface UpgradeNotes {
 export function useUpgradeNotes(): UpgradeNotes {
   const isAllowed = useSyncExternalStore(subscribe, getAllowed);
   const { data: version } = useGetVersionQuery();
-  const { data: moduleList } = useGetModulesQuery({ all: true });
+  const { data: moduleList, isError: modulesFailed } = useGetModulesIfAllowedQuery();
   const { data: feed, isFetching, error, refetch } = useGetUpgradeFeedQuery(undefined, { skip: !isAllowed });
 
   const modules = useMemo(
@@ -88,6 +94,7 @@ export function useUpgradeNotes(): UpgradeNotes {
     disallow,
     installed: agentVersion(version?.version),
     modules,
+    modulesState: moduleList ? "ready" : modulesFailed ? "unavailable" : "loading",
     feed: isAllowed ? feed : undefined,
     latest: isAllowed && feed ? latestRelease(feed) : undefined,
     isLoading: isAllowed && isFetching,

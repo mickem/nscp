@@ -58,9 +58,22 @@ describe("select", () => {
     expect(ids).toContain("settings-engine");
   });
 
+  it("matches a note on the name the agent reports for the module, not on its tag", () => {
+    // CheckSystemUnix is a directory; the module it builds reports "CheckSystem".
+    const ids = (modules: string[]) =>
+      select(feed, { from: "0.31.0", to: "next", modules }).flatMap((v) => v.notes.map((n) => n.id));
+    expect(ids(["CheckSystem"])).toEqual(["unix-memory"]);
+    expect(ids(["CheckDisk"])).toEqual([]);
+  });
+
+  it("reads a feed that names no modules", () => {
+    const { names: _names, ...older } = sampleFeed;
+    expect(parseFeed(older).names).toEqual({});
+  });
+
   it("shows everything in the range on request", () => {
     const all = select(feed, { from: "0.30.1", to: "next", modules: [], allModules: true });
-    expect(summarize(all).total).toBe(4);
+    expect(summarize(all).total).toBe(5);
   });
 
   it("narrows to what needs action and to what is security-relevant", () => {

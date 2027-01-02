@@ -38,6 +38,9 @@ export const feedSchema = z.object({
     service: z.array(z.string()),
     docs: z.array(z.string()).default([]),
   }),
+  // Tags that are not the name the agent reports for the module: the tag is
+  // the module's directory, and CheckSystemUnix builds as "CheckSystem".
+  names: z.record(z.string(), z.string()).default({}),
   versions: z.array(versionSchema),
 });
 
@@ -113,20 +116,33 @@ export interface Selection {
 }
 
 /**
+ * Whether a note's tag concerns an agent running `modules`: it is one of the
+ * feed's `service` areas (the agent itself, which every installation runs),
+ * or a module the agent reports - under the name the agent gives it, which
+ * `names` knows where it is not the tag. Two tags can share a name (the
+ * Windows and the Unix system checks are both "CheckSystem"), and the agent
+ * does not say which it has, so it is shown the notes of both.
+ */
+export function concerns(feed: UpgradeFeed, modules: string[]): (tag: string) => boolean {
+  const running = new Set(modules);
+  const service = new Set(feed.areas.service);
+  return (tag) => service.has(tag) || running.has(feed.names[tag] ?? tag);
+}
+
+/**
  * The notes someone upgrading has to read: those of every version after
- * `from` up to and including `to`, that concern a module the agent runs or
- * the agent itself (the feed's `service` areas, which every installation
- * runs). Newest version first, versions without a match left out.
+ * `from` up to and including `to`, that concern the agent (see `concerns`).
+ * Newest version first, versions without a match left out.
  */
 export function select(feed: UpgradeFeed, selection: Selection): UpgradeVersion[] {
-  const concerned = new Set([...selection.modules, ...feed.areas.service]);
+  const concerned = concerns(feed, selection.modules);
   return feed.versions
     .filter((v) => compareVersions(v.version, selection.from) > 0 && compareVersions(v.version, selection.to) <= 0)
     .map((v) => ({
       ...v,
       notes: v.notes.filter(
         (note) =>
-          (selection.allModules || note.modules.some((m) => concerned.has(m))) &&
+          (selection.allModules || note.modules.some(concerned)) &&
           (!selection.actionOnly || note.action !== "none") &&
           (!selection.securityOnly || note.security),
       ),

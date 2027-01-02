@@ -847,6 +847,16 @@ export const nsclientApi = createApi({
       }),
       providesTags: ["Modules"],
     }),
+    // The same list, for a reader that can do without it (the upgrade notes,
+    // on every user's dashboard): a role without modules.list is told the
+    // list is unavailable rather than logged out.
+    getModulesIfAllowed: builder.query<ModuleListItem[], void>({
+      query: () => ({
+        url: "/v2/modules?all=true",
+      }),
+      providesTags: ["Modules"],
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
     getModule: builder.query<Module, string>({
       query: (id) => ({
         url: `/v2/modules/${id}`,
@@ -1272,6 +1282,7 @@ export const {
   useGetDiscoveryRecommendationsQuery,
   useGetChannelMetadataQuery,
   useGetUpgradeFeedQuery,
+  useGetModulesIfAllowedQuery,
   useGetEventsQuery,
   useClearEventsMutation,
   useGetFailuresQuery,

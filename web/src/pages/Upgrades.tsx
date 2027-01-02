@@ -21,14 +21,14 @@ import Typography from "@mui/material/Typography";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Markdown from "../components/atoms/Markdown.tsx";
 import { useUpgradeNotes } from "../upgrades/useUpgradeNotes.ts";
-import { compareVersions, select, summarize, UNRELEASED, UpgradeNote, versionLabel } from "../upgrades/feed.ts";
+import { compareVersions, concerns, select, summarize, UpgradeNote, versionLabel } from "../upgrades/feed.ts";
 
 const ACTION_CHIP = {
   required: { label: "Action required", color: "error" },
   conditional: { label: "Check your setup", color: "warning" },
 } as const;
 
-function Note({ note, running }: { note: UpgradeNote; running: Set<string> }) {
+function Note({ note, running }: { note: UpgradeNote; running: (tag: string) => boolean }) {
   const action = note.action === "none" ? undefined : ACTION_CHIP[note.action];
   return (
     <Accordion variant="outlined" disableGutters slotProps={{ transition: { unmountOnExit: true } }}>
@@ -40,7 +40,7 @@ function Note({ note, running }: { note: UpgradeNote; running: Set<string> }) {
           </Typography>
           {action && <Chip size="small" color={action.color} label={action.label} />}
           {note.modules.map((m) => (
-            <Chip key={m} size="small" variant="outlined" color={running.has(m) ? "primary" : "default"} label={m} />
+            <Chip key={m} size="small" variant="outlined" color={running(m) ? "primary" : "default"} label={m} />
           ))}
         </Stack>
       </AccordionSummary>
@@ -90,11 +90,11 @@ export default function Upgrades() {
     );
   }
 
-  if (!feed) {
+  if (!feed || notes.modulesState === "loading") {
     return (
       <Box sx={{ maxWidth: 900 }}>
         {header}
-        {notes.isLoading && <CircularProgress aria-label="Loading the upgrade notes" />}
+        {(notes.isLoading || feed) && <CircularProgress aria-label="Loading the upgrade notes" />}
         {notes.error && !notes.isLoading && (
           <Alert
             severity="warning"
@@ -116,14 +116,21 @@ export default function Upgrades() {
   const known = feed.versions.map((v) => v.version);
   const choices = [...new Set(installed ? [...known, installed] : known)].sort(compareVersions);
   const fromValue = from ?? installed ?? choices[0];
-  const toValue = to ?? (latest && compareVersions(latest, fromValue) > 0 ? latest : choices[choices.length - 1]);
+  // "to" only offers what the feed has notes for. An agent newer than all of
+  // it (a build from main) has nothing to upgrade to: the newest one is then
+  // still the value, and the line below says to pick a newer one.
+  const targets = choices.filter((v) => known.includes(v));
+  const toValue = to ?? (latest && compareVersions(latest, fromValue) > 0 ? latest : targets[targets.length - 1]);
   const label = (v: string) => versionLabel(v) + (v === installed ? " (installed)" : "");
 
   const selection = { from: fromValue, to: toValue, modules: notes.modules };
-  const shown = select(feed, { ...selection, allModules, actionOnly, securityOnly });
+  // Where the agent will not say which modules it runs there is nothing to
+  // narrow by: every module's notes are listed, and the switch says why.
+  const unfiltered = notes.modulesState === "unavailable";
+  const shown = select(feed, { ...selection, allModules: allModules || unfiltered, actionOnly, securityOnly });
   const summary = summarize(shown);
   const inRange = summarize(select(feed, { ...selection, allModules: true })).total;
-  const running = new Set([...notes.modules, ...feed.areas.service]);
+  const running = concerns(feed, notes.modules);
 
   return (
     <Box sx={{ maxWidth: 1100 }}>
@@ -147,13 +154,11 @@ export default function Upgrades() {
         <FormControl size="small" sx={{ minWidth: 180 }}>
           <InputLabel id="upgrade-to-label">to</InputLabel>
           <Select labelId="upgrade-to-label" label="to" value={toValue} onChange={(e) => setTo(e.target.value)}>
-            {choices
-              .filter((v) => v === UNRELEASED || known.includes(v))
-              .map((v) => (
-                <MenuItem key={v} value={v}>
-                  {label(v)}
-                </MenuItem>
-              ))}
+            {targets.map((v) => (
+              <MenuItem key={v} value={v}>
+                {label(v)}
+              </MenuItem>
+            ))}
           </Select>
         </FormControl>
         <FormControlLabel
@@ -165,11 +170,22 @@ export default function Upgrades() {
           label="Security-relevant only"
         />
         <FormControlLabel
-          control={<Switch checked={allModules} onChange={(e) => setAllModules(e.target.checked)} />}
+          control={
+            <Switch
+              checked={allModules || unfiltered}
+              disabled={unfiltered}
+              onChange={(e) => setAllModules(e.target.checked)}
+            />
+          }
           label="Include modules this agent does not run"
         />
       </Stack>
 
+      {unfiltered && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Which modules this agent runs is not available to you, so the notes of every module are listed.
+        </Alert>
+      )}
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         {compareVersions(toValue, fromValue) <= 0
           ? "Pick a version newer than the one you are upgrading from."

@@ -20,7 +20,16 @@ export default function UpgradeNotesWidget() {
   if (!installed) return null;
 
   const newer = feed && latest && compareVersions(latest, installed) > 0;
-  const summary = newer ? summarize(select(feed, { from: installed, to: latest, modules: notes.modules })) : undefined;
+  // Without the module list the notes cannot be narrowed: wait for it, and
+  // where the agent will not give it, count every module's notes and say so.
+  const unfiltered = notes.modulesState === "unavailable";
+  const summary =
+    newer && notes.modulesState !== "loading"
+      ? summarize(select(feed, { from: installed, to: latest, modules: notes.modules, allModules: unfiltered }))
+      : undefined;
+  const scope = unfiltered
+    ? "in total; which modules this agent runs is not available to you"
+    : "the modules this agent has enabled";
 
   return (
     <Grid size={{ xs: 12, md: 6 }}>
@@ -35,7 +44,9 @@ export default function UpgradeNotesWidget() {
               browser.
             </Typography>
           )}
-          {notes.isLoading && <CircularProgress size={20} aria-label="Loading the upgrade notes" />}
+          {(notes.isLoading || (newer && notes.modulesState === "loading")) && (
+            <CircularProgress size={20} aria-label="Loading the upgrade notes" />
+          )}
           {notes.error && !notes.isLoading && <Alert severity="warning">{notes.error}</Alert>}
           {feed && !newer && (
             <Typography variant="body2" color="text.secondary">
@@ -46,9 +57,11 @@ export default function UpgradeNotesWidget() {
             <>
               <Typography variant="body2" sx={{ mb: 1 }}>
                 {latest} is available; this agent runs {installed}.{" "}
-                {summary.total === 0
-                  ? "None of its upgrade notes concern the modules this agent has enabled."
-                  : `${summary.total} upgrade ${summary.total === 1 ? "note concerns" : "notes concern"} the modules this agent has enabled.`}
+                {unfiltered
+                  ? `It has ${summary.total} upgrade ${summary.total === 1 ? "note" : "notes"} ${scope}.`
+                  : summary.total === 0
+                    ? `None of its upgrade notes concern ${scope}.`
+                    : `${summary.total} upgrade ${summary.total === 1 ? "note concerns" : "notes concern"} ${scope}.`}
               </Typography>
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
                 {summary.required > 0 && (

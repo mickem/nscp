@@ -3,6 +3,7 @@ export const sampleFeed = {
   schema: 1,
   page: "https://nsclient.org/setup/upgrading/",
   areas: { service: ["core", "filters", "packaging"], docs: ["docs"] },
+  names: { CheckSystemUnix: "CheckSystem" },
   versions: [
     {
       version: "next",
@@ -16,6 +17,15 @@ export const sampleFeed = {
           action: "none",
           security: false,
           body: "**The documentation builds with a newer mkdocs.** Nothing to do.",
+        },
+        {
+          id: "unix-memory",
+          title: "check_memory reads cgroup limits.",
+          icon: "",
+          modules: ["CheckSystemUnix"],
+          action: "required",
+          security: false,
+          body: "**`check_memory` reads cgroup limits.** Only on Linux.",
         },
       ],
     },

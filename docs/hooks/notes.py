@@ -62,6 +62,16 @@ FEED_NAME = 'upgrades.json'
 FEED_SCHEMA = 1
 DEFAULT_SITE_URL = 'https://nsclient.org'
 
+# Tags that are not the name the agent reports for the module. A note is
+# tagged with the module's directory; CheckSystemUnix builds and registers as
+# "CheckSystem", and that is the name a reader of the feed is given by the
+# agent. Listed here, and not read from module.json, because the site builds
+# without the source tree; test_notes.py holds the list to the modules where
+# there is one.
+MODULE_NAMES = {
+    'CheckSystemUnix': 'CheckSystem',
+}
+
 MARKER_FILTER = '<!-- notes:filter -->'
 MARKER_UPGRADES = '<!-- notes:upgrades -->'
 MARKER_ADVISORIES = '<!-- notes:advisories -->'
@@ -601,6 +611,7 @@ def build_feed(versions=None, site=None):
             'service': [a for a in AREA_NAMES if AREA_FILTER[a] == 'service'],
             'docs': [a for a in AREA_NAMES if AREA_FILTER[a] == 'docs'],
         },
+        'names': dict(MODULE_NAMES),
         'versions': out,
     }
 

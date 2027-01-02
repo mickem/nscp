@@ -56,7 +56,8 @@ class FeedTest(unittest.TestCase):
         self.feed = notes.build_feed(site=SITE)
 
     def test_the_shape_the_web_ui_reads(self):
-        self.assertEqual(sorted(self.feed), ['areas', 'page', 'schema', 'versions'])
+        self.assertEqual(sorted(self.feed), ['areas', 'names', 'page', 'schema', 'versions'])
+        self.assertEqual(self.feed['names'], notes.MODULE_NAMES)
         self.assertEqual(self.feed['schema'], notes.FEED_SCHEMA)
         self.assertEqual(self.feed['page'], ROOT + 'setup/upgrading/')
         self.assertEqual(self.feed['areas'], {'service': ['core', 'filters', 'packaging'], 'docs': ['docs']})
@@ -70,6 +71,21 @@ class FeedTest(unittest.TestCase):
                 self.assertIn(note['action'], notes.ACTIONS)
                 self.assertTrue(note['title'])
                 self.assertNotIn('**', note['title'])
+
+    def test_the_names_are_the_ones_the_modules_register_under(self):
+        # Only where the source tree is: the site carries the hook without it.
+        modules_dir = getattr(notes, 'MODULES_DIR', None)
+        if not modules_dir or not os.path.isdir(modules_dir):
+            self.skipTest('no module sources here')
+        registered = {}
+        for entry in sorted(os.listdir(modules_dir)):
+            path = os.path.join(modules_dir, entry, 'module.json')
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    name = json.load(f)['module']['name']
+                if name != entry:
+                    registered[entry] = name
+        self.assertEqual(notes.MODULE_NAMES, registered)
 
     def test_versions_are_newest_first(self):
         keys = [notes.version_key(v['version']) for v in self.feed['versions']]
