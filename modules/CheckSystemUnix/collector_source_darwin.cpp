@@ -48,6 +48,7 @@ std::map<std::string, cpu_times> read_cpu_times() {
     core.system = load[i].cpu_ticks[CPU_STATE_SYSTEM];
     core.idle = load[i].cpu_ticks[CPU_STATE_IDLE];
     core.counters_32bit = true;
+    core.kernel_modes = false;
     result[core.name] = core;
   }
 

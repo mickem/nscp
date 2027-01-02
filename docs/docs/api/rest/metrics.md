@@ -290,6 +290,7 @@ particular host has. The same metric is still `system.cpu.core_0.idle` on
 | Bundle                     | Label      | Value                                                        |
 |----------------------------|------------|--------------------------------------------------------------|
 | `system.cpu`               | `core`         | `0`, `1`, … and `total` for the aggregate                  |
+| `system.cpu` (`time` only) | `mode`         | what the CPU was doing: `user`, `nice`, `system`, `idle` and, on Linux, `iowait`, `irq`, `softirq`, `steal` |
 | `system.cpu_frequency`     | `cpu`          | the sysfs core (`cpu0`, `total`) on Linux; the processor's `DeviceID` (`CPU0`, `CPU1`) on Windows, which is one per socket |
 | `system.network`           | `nic`          | the interface as the OS names it — `eth0` on Linux, the adapter *description* on Windows (`Intel(R) Ethernet Connection I219-LM`), not the friendly `Ethernet 1` — and `total` for the aggregate |
 | `system.temperature`       | `zone`         | the thermal zone or sensor                                 |
@@ -436,7 +437,7 @@ included, for as long as the module's `metrics` (or `vm metrics`) switch is on.
 | Module            | Section                             | Section keys |
 |-------------------|-------------------------------------|--------------|
 | `CheckSystem`     | `/settings/system/windows/metrics`  | `mem`, `cpu`, `pressure`, `uptime`, `metrics`, `network`, `temperature`, `cpu_frequency`, `battery`, `os_updates`, `process_history`, `realtime` |
-| `CheckSystemUnix` | `/settings/system/unix/metrics`     | `cpu`, `mem`, `pressure`, `uptime`, `cpu_frequency`, `temperature`, `battery`, `network`, `process_history` |
+| `CheckSystemUnix` | `/settings/system/unix/metrics`     | `cpu`, `mem`, `pressure`, `uptime`, `cpu_frequency`, `temperature`, `battery`, `network`, `process_history`, `load`, `kernel`, `meminfo`, `os` |
 | `CheckDisk`       | `/settings/disk/metrics`            | `io`, `free` |
 | `CheckProxmox`    | `/settings/proxmox/metrics`         | `cluster`, `node`, `guest`, `storage` |
 | `CheckMSSQL`      | `/settings/mssql/metrics`           | `counters` |
@@ -460,12 +461,12 @@ What `summary` keeps, module by module:
 
 | Module            | Kept at `summary` |
 |-------------------|-------------------|
-| `CheckSystem`, `CheckSystemUnix` | `core="total"` of `cpu`, `nic="total"` of `network`, the counts of `process_history`; sections without instances in full |
+| `CheckSystem`, `CheckSystemUnix` | `core="total"` of `cpu` (every `mode` of it), `nic="total"` of `network`, the counts of `process_history`; sections without instances in full |
 | `CheckDisk`       | `disk="_Total"` of `io`, `drive="total"` of `free` |
 | `CheckProxmox`    | `node="total"` of `node`, `vmid="total"` of `guest`; `cluster` (already the cluster as a whole) and `storage` (no safe total, see below) in full |
 | `CheckMSSQL`      | everything: the engine counters are server-wide |
 | `CheckHyperV`     | the host counters and `vms.total` / `vms.running`; the per-VM rows (`vm=`) go |
-| `PythonScript`    | the metrics a script published without labels, and those whose every label value is `total` or `_Total`; a script that labels nothing publishes the same as at `full` |
+| `PythonScript`    | the metrics a script published without labels, and those whose first label value is `total` or `_Total`; a script that labels nothing publishes the same as at `full` |
 | `Scheduler`, `GearmanClient`, the core | everything: their bundles describe a pool as a whole |
 
 Some sections had no aggregate row, so one was added. It is published at

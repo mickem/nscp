@@ -153,6 +153,10 @@ TEST(MetricsPrune, CountersSinceBootDoNotKeepAdaptersAndCoresApart) {
     const instance_scope c = for_instance(cpu, name, "core");
     c.metric("total").gauge(5);
     for (const char *key : {"user_seconds", "kernel_seconds", "idle_seconds"}) c.metric(key).counter(++value);
+    // And the same time mode by mode, one family labelled by core and mode.
+    for (const char *mode : {"user", "iowait"}) {
+      metric(cpu, "time").key(std::string(name) + ".time." + mode).label("core", name).label("mode", mode).unit("seconds").counter(++value);
+    }
   }
   metrics_prune::rules r;
   r.duplicates = true;

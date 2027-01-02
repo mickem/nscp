@@ -209,6 +209,26 @@ TEST(MetricsLevel, SummaryKeepsTheTotalAndDropsTheInstances) {
   EXPECT_EQ(keys_of(b.children(2)), std::vector<std::string>{"physical.total"});
 }
 
+// A family broken down by something that is not an instance (the mode of CPU
+// time) keeps the breakdown of its total row.
+TEST(MetricsLevel, SummaryKeepsEveryBreakdownOfTheTotal) {
+  using namespace nscapi::metrics;
+  PB::Metrics::MetricsBundle top;
+  top.set_key("system");
+  PB::Metrics::MetricsBundle *cpu = top.add_children();
+  cpu->set_key("cpu");
+  for (const std::string name : {"core_0", "total"}) {
+    for (const std::string mode : {"user", "idle"}) {
+      metric(cpu, "time").key(name + ".time." + mode).label("core", core_label(name)).label("mode", mode).unit("seconds").counter(1);
+    }
+  }
+  // An instance that is not the aggregate stays out, whatever a later label
+  // happens to read.
+  metric(cpu, "time").key("core_1.time.total").label("core", "1").label("mode", "total").unit("seconds").counter(1);
+  nscapi::metrics_level::apply(policy(level::summary), &top, kSummarisable);
+  EXPECT_EQ(keys_of(top.children(0)), (std::vector<std::string>{"total.time.user", "total.time.idle"}));
+}
+
 TEST(MetricsLevel, SummaryIsAStrictSubsetOfFull) {
   const PB::Metrics::MetricsBundle full = sample_bundle();
   PB::Metrics::MetricsBundle summary = full;

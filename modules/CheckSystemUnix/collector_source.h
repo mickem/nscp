@@ -48,6 +48,10 @@ struct cpu_times {
   // counters), a counter that went down is not a wrap but a decrease the
   // kernel documents - iowait can drop - and it counts as no time.
   bool counters_32bit = false;
+  // iowait, irq, softirq and steal are measured (Linux). False on Darwin,
+  // where they are part of the other four rather than zero, so a reader that
+  // publishes each mode on its own leaves them out.
+  bool kernel_modes = true;
 
   unsigned long long total_idle() const { return idle + iowait; }
   unsigned long long total_busy() const { return user + nice + system + irq + softirq + steal; }

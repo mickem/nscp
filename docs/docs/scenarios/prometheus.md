@@ -220,14 +220,24 @@ Available on **both platforms** from `CheckSystem`:
 
 | Family prefix              | Examples                                                                         |
 |----------------------------|----------------------------------------------------------------------------------|
-| `system_cpu_*`             | `system_cpu_idle_percent`, `..._user_*`, `..._kernel_*`, labelled by `core`; on Linux and macOS also the counters `system_cpu_idle_seconds_total`, `..._user_*`, `..._kernel_*` |
+| `system_cpu_*`             | `system_cpu_idle_percent`, `..._user_*`, `..._kernel_*`, labelled by `core`; on Linux and macOS also the counters `system_cpu_idle_seconds_total`, `..._user_*`, `..._kernel_*`, and `system_cpu_time_seconds_total` labelled by `core` and `mode` |
 | `system_mem_*`             | families differ per platform — see below                                        |
-| `system_uptime_*`          | `system_uptime_ticks_raw`, `system_uptime_boot_raw`                              |
+| `system_uptime_*`          | `system_uptime_ticks_raw`, `system_uptime_boot_raw`; on Linux also `system_uptime_boot_time_seconds`, the boot as a timestamp |
 | `system_network_*`         | labelled by `nic`: the rates `received`, `sent`, `total` (bytes/s; `BytesReceivedPersec` and so on on Windows), and the counters `received_bytes_total`, `sent_bytes_total`, `received_packets_total`, `sent_packets_total`, `rx_errors_total`, `tx_errors_total`, `rx_dropped_total`, `tx_dropped_total` |
 | `system_temperature_*`     | thermal sensors, labelled by `zone` (WMI/ACPI on Windows, sysfs on Linux)        |
 | `system_battery_*`         | charge/health, labelled by `battery`, on machines that have one                   |
 | `system_cpu_frequency_*`   | current/max clock, labelled by `cpu` (a socket on Windows), where exposed        |
 | `system_process_history_*` | `times_seen` / `currently_running`, labelled by `exe` (opt-in, below)            |
+
+On **Linux and macOS** `CheckSystem` also publishes what the kernel counts,
+as it counts it:
+
+| Family prefix      | Examples                                                                                   |
+|--------------------|--------------------------------------------------------------------------------------------|
+| `system_load_*`    | `system_load_load1`, `system_load_load5`, `system_load_load15`                             |
+| `system_os_info`   | one series whose labels name the kernel and the distribution: `sysname`, `release`, `version`, `machine`, `nodename`, `distribution`, `distribution_name`, `distribution_version`, `pretty_name` |
+| `system_kernel_*`  | Linux: the counters `system_kernel_context_switches_total`, `system_kernel_forks_total`, `system_kernel_interrupts_total`, and the gauges `system_kernel_procs_running`, `system_kernel_procs_blocked` |
+| `system_meminfo_*` | Linux: every line of `/proc/meminfo` under the kernel's name, in bytes where the kernel gives a size: `system_meminfo_MemAvailable_bytes`, `system_meminfo_Active_anon_bytes`, `system_meminfo_HugePages_Total` |
 
 Add `CheckDisk` (either platform) and you also get `disk_io_*` (throughput,
 IOPS, queue length, busy time, and the counters `disk_io_read_bytes_total`,
@@ -355,9 +365,10 @@ lifetime of the agent — `workers_jobs`, `scheduler_jobs`, `scheduler_errors`,
 `system_process_history_<exe>_times_seen` and the real-time filter counts - or
 for as long as the machine is up: what an interface has carried
 (`system_network_received_bytes_total`), a disk has read and written
-(`disk_io_read_bytes_total`), the CPU time spent (`system_cpu_user_seconds_total`)
-and the bytes swapped (`system_mem_swap_in_bytes_total`), the last two on Linux
-and macOS.
+(`disk_io_read_bytes_total`), the CPU time spent (`system_cpu_user_seconds_total`,
+and mode by mode in `system_cpu_time_seconds_total`) and the bytes swapped
+(`system_mem_swap_in_bytes_total`), both on Linux and macOS, and the context
+switches, forks and interrupts (`system_kernel_context_switches_total`) on Linux.
 Those are the ones `rate()` and `increase()` are meaningful on, and their
 sample carries the `_total` suffix the spec reserves for them.
 
@@ -365,6 +376,18 @@ sample carries the `_total` suffix the spec reserves for them.
 # bytes received per second over the last five minutes, bursts between two scrapes included
 rate(system_network_received_bytes_total{nic="eth0"}[5m])
 ```
+
+```promql
+# share of each core's time spent waiting for I/O
+rate(system_cpu_time_seconds_total{mode="iowait",core!="total"}[5m])
+```
+
+`system_cpu_user_seconds_total` and `system_cpu_kernel_seconds_total` are sums
+(user with nice, kernel with the interrupt and stolen time);
+`system_cpu_time_seconds_total` is the same time with nothing added up, so its
+modes sum to the time the core has been up. The kernel takes time back from a core now and then (`iowait`, and on some
+hosts `idle` and `steal`); the agent holds the counter still across such a dip
+rather than let it fall.
 
 The counters are published per interface, disk and core. The `total` and
 `_Total` rows have none for interfaces and disks, as a sum drops when one is

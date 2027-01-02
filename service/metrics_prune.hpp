@@ -179,6 +179,7 @@ struct metrics_prune {
         "system.cpu.*.user_seconds",
         "system.cpu.*.kernel_seconds",
         "system.cpu.*.idle_seconds",
+        "system.cpu.*.time.*",
         // Uptime: boot.raw is ticks.raw, and uptime is it human-readable.
         "system.uptime.boot.raw",
         "system.uptime.uptime",

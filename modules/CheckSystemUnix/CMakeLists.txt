@@ -13,6 +13,7 @@ set(SRCS
     ${NSCP_FILTER_CPP}
     realtime_thread.cpp
     collector_calc.cpp
+    system_metrics.cpp
     realtime_data.cpp
     filter_config_object.cpp
     check_uptime.cpp
@@ -140,6 +141,7 @@ if(WIN32)
         check_memory.h
         check_cpu.h
         check_load.h
+        system_metrics.h
         check_cpu_utilization.h
         check_kernel_stats.h
         check_swap_io.h
@@ -235,6 +237,8 @@ NSCP_CREATE_TEST(
         network_facts_unix_test.cpp
         collector_calc.cpp
         collector_calc_test.cpp
+        system_metrics.cpp
+        system_metrics_test.cpp
         check_pressure.cpp
         check_pressure_test.cpp
         pressure.cpp
