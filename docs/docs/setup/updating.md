@@ -57,7 +57,9 @@ you when an update did not go through.
    is, and `nscp --version` a minute later tells whether it worked.
 
 The configuration is kept, as on any package upgrade: the installers leave
-`nsclient.ini` and the files next to it alone.
+`nsclient.ini` and the files next to it alone. On Windows the update is
+installed into the folder the agent is already in, so an agent installed
+somewhere other than `C:\Program Files\NSClient++` stays there.
 
 ### What it trusts
 
@@ -69,7 +71,10 @@ or a redirect to another host are all refused rather than installed.
 An older release is never installed on its own, whatever the server offers: a
 server that answers with an old release only makes the agent say it is up to
 date. Going back is something you ask for, with `--to <version>
---allow-downgrade`.
+--allow-downgrade`. That works on Linux and macOS. The Windows installer does
+not install an older version over a newer one, so on Windows `nscp update`
+refuses to: uninstall the agent and install the older version, which
+`--download-only` fetches and verifies for you.
 
 The key is built into the agent, not read from `nsclient.ini`. The service
 account may be allowed to write the configuration, and the update runs as root
@@ -154,7 +159,7 @@ where `nscp` is installed, and load it with `sudo launchctl bootstrap system
 | `--download-only` | Download the package and verify it against the signed manifest, but do not install it. |
 | `--dir <path>` | Download the package here and leave it. Default: a private temporary directory. |
 | `--to <version>` | Update to this version instead of the latest. |
-| `--allow-downgrade` | With `--to`: install a version older than the running one. |
+| `--allow-downgrade` | With `--to`: install a version older than the running one. Not on Windows, where the installer refuses it. |
 | `--prerelease` | Also consider pre-releases. |
 | `--asset <suffix>` | The package to take, as the part of its file name after `NSCP-<version>-`. |
 | `--url <url>` | Where releases are listed: a GitHub-style releases API url. Default `https://api.github.com/repos/mickem/nscp/releases`. |

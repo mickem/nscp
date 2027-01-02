@@ -158,6 +158,10 @@ struct installer_tools {
   bool yum = false;
   // The package being installed is older than the one installed.
   bool downgrade = false;
+  // Windows: the folder the agent is installed in. The MSI installs into
+  // its default folder unless told, and an agent installed elsewhere would
+  // be moved there, leaving its configuration behind.
+  std::string install_location;
 };
 
 // The argument vector that installs `file` unattended. Never a shell string:

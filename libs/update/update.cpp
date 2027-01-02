@@ -370,8 +370,15 @@ package_kind kind_of(const std::string &file_name) {
 
 std::vector<std::string> install_command(const package_kind kind, const std::string &file, const std::string &log_file, const installer_tools &tools) {
   switch (kind) {
-    case package_kind::msi:
-      return {"msiexec", "/i", file, "/qn", "/norestart", "/l*v", log_file};
+    case package_kind::msi: {
+      std::vector<std::string> command = {"msiexec", "/i", file, "/qn", "/norestart", "/l*v", log_file};
+      std::string location = tools.install_location;
+      // A trailing backslash would escape the quote that closes the value
+      // on the command line.
+      while (location.size() > 3 && (location.back() == '\\' || location.back() == '/')) location.pop_back();
+      if (!location.empty()) command.push_back("INSTALLLOCATION=" + location);
+      return command;
+    }
     case package_kind::deb:
       // apt-get rather than dpkg so a dependency the new version gained is
       // pulled in. --force-confold: an unattended upgrade keeps the

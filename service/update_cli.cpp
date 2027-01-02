@@ -257,7 +257,20 @@ bool installed_from_package(const self_update::package_kind kind) {
 #ifdef WIN32
 std::wstring quote(const std::string &arg) {
   const std::wstring w = utf8::cvt<std::wstring>(arg);
-  return w.find(L' ') == std::wstring::npos ? w : L"\"" + w + L"\"";
+  if (w.find(L' ') == std::wstring::npos) return w;
+  // A property is quoted as NAME="value": msiexec does not take the name
+  // inside the quotes.
+  const std::wstring::size_type eq = w.find(L'=');
+  if (eq != std::wstring::npos && eq < w.find(L' ') && w[0] != L'/') return w.substr(0, eq + 1) + L"\"" + w.substr(eq + 1) + L"\"";
+  return L"\"" + w + L"\"";
+}
+
+// The folder this agent is installed in: where nscp.exe is.
+std::string install_folder() {
+  std::vector<wchar_t> buffer(32768);
+  const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+  if (length == 0 || length >= buffer.size()) throw update_error("cannot tell where nscp.exe is installed");
+  return fs::path(std::wstring(buffer.data(), length)).parent_path().string();
 }
 
 // Start the installer and let go of it. It cannot be waited for: it replaces
@@ -425,6 +438,15 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       err << latest_version << " is older than the running " << running.to_string() << ". Pass --allow-downgrade to go back to it." << std::endl;
       return 1;
     }
+#ifdef WIN32
+    // The MSI refuses to install over a newer version, and it is started
+    // detached, so that refusal would never be seen here.
+    if (order < 0 && installing) {
+      err << "The Windows installer does not install " << latest_version << " over the newer " << running.to_string()
+          << ": uninstall NSClient++ first, then install " << latest_version << ". --download-only fetches and verifies the package." << std::endl;
+      return 1;
+    }
+#endif
     out << (order > 0 ? "Update available: " : "Downgrade: ") << running.to_string() << " -> " << latest_version << std::endl;
     if (opts.check) return 0;
 
@@ -518,7 +540,9 @@ int update_cli::run(const options &opts, const std::string &running_version, std
 
 #ifdef WIN32
     const fs::path log = directory / (asset_name + ".log");
-    start_detached(self_update::install_command(kind, file.string(), log.string(), self_update::installer_tools()));
+    self_update::installer_tools tools;
+    tools.install_location = install_folder();
+    start_detached(self_update::install_command(kind, file.string(), log.string(), tools));
     // Not "installed": the installer has only been started, and it cannot be
     // waited for (see start_detached). The version is what tells.
     out << "Started the installer for " << latest_version << ". It stops the service, replaces the files and starts it again." << std::endl;

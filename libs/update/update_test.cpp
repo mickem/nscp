@@ -368,6 +368,13 @@ TEST(UpdateInstall, CommandsAreArgumentVectorsThatRunUnattended) {
   EXPECT_EQ(self_update::install_command(self_update::package_kind::msi, "C:\\t\\a.msi", "C:\\t\\a.log", none),
             argv({"msiexec", "/i", "C:\\t\\a.msi", "/qn", "/norestart", "/l*v", "C:\\t\\a.log"}));
 
+  // The folder the agent is in is handed to the installer, which would
+  // otherwise move an agent installed elsewhere to its default folder.
+  self_update::installer_tools elsewhere;
+  elsewhere.install_location = "C:\\Monitoring\\NSC\\";
+  EXPECT_EQ(self_update::install_command(self_update::package_kind::msi, "C:\\t\\a.msi", "C:\\t\\a.log", elsewhere),
+            argv({"msiexec", "/i", "C:\\t\\a.msi", "/qn", "/norestart", "/l*v", "C:\\t\\a.log", "INSTALLLOCATION=C:\\Monitoring\\NSC"}));
+
   const argv apt = self_update::install_command(self_update::package_kind::deb, "/t/a.deb", "", all);
   EXPECT_EQ(apt.front(), "apt-get");
   EXPECT_EQ(apt.back(), "/t/a.deb");

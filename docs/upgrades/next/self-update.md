@@ -24,4 +24,5 @@ against that manifest and installs it with the platform's installer. See
   Chocolatey, Scoop, a package repository or configuration management where
   one of them installed the agent.
 - **An older release is never installed on its own;** going back takes
-  `--to <version> --allow-downgrade`.
+  `--to <version> --allow-downgrade`, and is not possible on Windows, where
+  the installer does not install over a newer version.

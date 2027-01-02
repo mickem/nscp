@@ -1310,7 +1310,7 @@ int cli_parser::parse_update(int argc, char *argv[]) {
       ("check", po::bool_switch(&options.check), "Only report whether a newer release exists. Needs no privileges and installs nothing")
       ("download-only", po::bool_switch(&options.download_only), "Download the package for this host and verify it against the signed manifest, but do not install it")
       ("to", po::value<std::string>(&options.to), "Update to this version instead of the latest release, e.g. 0.30.3")
-      ("allow-downgrade", po::bool_switch(&options.allow_downgrade), "With --to: install a version older than the running one. Without it an older release is never installed, whatever the server offers")
+      ("allow-downgrade", po::bool_switch(&options.allow_downgrade), "With --to: install a version older than the running one (not on Windows, where the installer refuses to). Without it an older release is never installed, whatever the server offers")
       ("prerelease", po::bool_switch(&options.include_prerelease), "Also consider pre-releases")
       ("asset", po::value<std::string>(&options.asset), "The package to take, as the part of its file name after NSCP-<version>-, e.g. ubuntu-24.04-amd64.deb. Default: the one built for this host; a host no package is built for is refused rather than given another distribution's")
       ("dir", po::value<std::string>(&options.directory), "Download the package here and leave it. Default: a private temporary directory, removed after the install")
