@@ -81,7 +81,7 @@ struct facts {
   std::string join_name;       // the AD domain as the join API reports it (usually the DNS name) or the workgroup; empty when none
   std::string smbios_uuid;     // SMBIOS system UUID in smbios_uuid::normalize() form; empty when unknown, a placeholder or a container
   os_release release;          // the distribution, see above
-  time_zone zone;              // the time zone; not gathered with the rest but read on every round
+  time_zone zone;              // the time zone, see above
   long long cpu_cores;         // logical processors; 0 unknown
   long long memory_gb;         // installed physical memory in whole GB; 0 unknown
 

@@ -19,8 +19,4 @@ namespace system_facts {
 // A fact that cannot be determined is left empty; see host_facts::publish.
 host_facts::facts gather();
 
-// This host's time zone. Not part of gather(), whose values are cached: the
-// zone can change while the agent runs, so it is read on every round.
-host_facts::time_zone read_timezone();
-
 }  // namespace system_facts

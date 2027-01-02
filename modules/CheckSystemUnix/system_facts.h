@@ -81,9 +81,7 @@ host_facts::time_zone make_timezone(const std::string &name, const zone_sample &
 // contents of /etc/timezone. Pure. Empty when none of them names it.
 std::string zone_name(const std::string &tz, const std::string &localtime_link, const std::string &etc_timezone);
 
-// This host's time zone; timezone_facts_unix.cpp. Not part of gather(), whose
-// values are cached: the zone can change while the agent runs, so it is read on
-// every round.
+// This host's time zone; timezone_facts_unix.cpp.
 host_facts::time_zone read_timezone();
 
 // Gather this host's facts. Every source is a local file, uname(2), sysctl or

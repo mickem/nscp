@@ -142,8 +142,6 @@ std::string read_smbios_uuid() {
   return smbios_uuid::from_table(reinterpret_cast<const unsigned char *>(buffer.data()) + header, table);
 }
 
-}  // namespace
-
 // The time zone, from the configuration and not from what is in force now.
 // GetTimeZoneInformation rather than the Dynamic variant, which XP lacks; the
 // key name, the one that is not localized, is in the registry from Vista on.
@@ -164,6 +162,8 @@ host_facts::time_zone read_timezone() {
   return out;
 }
 
+}  // namespace
+
 host_facts::facts gather() {
   host_facts::facts f;
   f.os_family = "windows";
@@ -172,6 +172,7 @@ host_facts::facts gather() {
     f.os_version = str::xtos(info->dwMajorVersion) + "." + str::xtos(info->dwMinorVersion) + "." + str::xtos(info->dwBuildNumber);
   }
   f.os_name = windows::system_info::get_version_string();
+  f.zone = read_timezone();
   f.arch = native_arch();
 
   const long cores = windows::system_info::get_numberOfProcessorscores();
