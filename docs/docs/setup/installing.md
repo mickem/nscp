@@ -38,6 +38,7 @@ See [Supported platforms](supported-platforms.md) for the Windows and Linux vers
   - [On-disk layout (LAYOUT)](#on-disk-layout-layout)
   - [Features](#features)
   - [Silent install](#silent-install)
+  - [Upgrading](#upgrading-with-the-msi)
   - [Visual C++ runtime](#visual-c-runtime)
   - [Windows Server Core](#windows-server-core)
   - [Debugging](#debugging)
@@ -749,6 +750,7 @@ A list of all the MSI options can be found below.
 | OP5_HOSTGROUPS      | Additional hostgroups to add to the host.                                                                               |
 | OP5_CONTACTGROUP    | Additional contactgroups to add to the host.                                                                            |
 | NO_SERVICE          | Set to 1 to disable installing the service (then you can manually create and activate the service when needed)          |
+| KEEP_SERVICE_STATE  | Set to 0 on an upgrade to set the service to automatic start and start it, whatever it was set to before. See [Upgrading](#upgrading-with-the-msi) |
 | SKIP_VCRUNTIME_CHECK | Set to 1 to let the `VCRuntime` feature be deselected on a machine without a suitable Microsoft Visual C++ Redistributable. See [Visual C++ runtime](#visual-c-runtime) |
 | TLS_VERSION         | The TLS version to use (1.0, 1.1, 1.2, *1.3*)                                                                           |
 | TLS_VERIFY_MODE     | The TLS verify mode to use (none, *peer*, fail_if_no_peer_cert)                                                         |
@@ -912,6 +914,54 @@ Python script binaries.
 msiexec /qn /l* log.txt /i NSCP-0.4.3.50-x64.msi INSTALLLOCATION=c:\FooBar CONFIGURATION_TYPE=registry://HKEY_LOCAL_MACHINE/software/NSClient++ ADDLOCAL=ALL REMOVE=PythonScript
 ```
 
+### Upgrading {#upgrading-with-the-msi}
+
+Installing a newer package over an installed one upgrades it. Run without
+anything else on the command line, the upgrade keeps what the installation it
+finds was set up with:
+
+```
+msiexec /qn /norestart /i NSCP-<version>-x64.msi
+```
+
+* **The feature selection.** A feature that was left out or removed stays out,
+  and a feature that is new in the package is installed with its default.
+  Naming features on the command line (`ADDLOCAL`, `REMOVE`, `ADDDEFAULT`)
+  decides afresh, for all of them: `ADDLOCAL=ALL REMOVE=PythonScript` is then
+  the whole selection. Give `REMOVE` together with `ADDLOCAL=ALL`, as there:
+  `REMOVE=<feature>` on its own also leaves out the bundled Visual C++
+  runtime, and is refused (exit code 1603) on a machine without the Microsoft
+  Visual C++ Redistributable. In the setup wizard the feature page opens with
+  the installed selection.
+* **The service's start type.** A service set to manual or disabled start
+  stays that way, and so does automatic (delayed start).
+* **Whether the service runs.** A service that was running is stopped for the
+  upgrade and started again. One that was stopped is left stopped - also when
+  it had stopped by itself, so check that the service runs before an
+  unattended upgrade if that is what you expect afterwards. A disabled service
+  is never started: if it was still running, the upgrade stops it.
+* **The account the service runs as**, and the configuration - with one
+  exception, which is older than this: an installation set up for op5 has to
+  be upgraded with `MONITORING_TOOL=OP5` again. Without it a silent upgrade
+  takes the installation for a generic one, removes the `OP5Monitoring`
+  feature and points the agent at a default `nsclient.ini`. The settings in
+  the registry are left where they are, but no longer used.
+
+`KEEP_SERVICE_STATE=0` brings back what an upgrade did before it kept the
+service's state: automatic start, and started.
+
+```
+msiexec /qn /norestart /i NSCP-<version>-x64.msi KEEP_SERVICE_STATE=0
+```
+
+The MSI log (`/l* log.txt`) has a line starting `Service state:` that says
+what the installer found and what it did with it. A fresh install and a
+repair (`msiexec /f`) are not upgrades: they set the service to automatic
+start and start it.
+
+The Visual C++ runtime is a feature too, so leaving it out is kept as well,
+and checked again on each upgrade; see [below](#visual-c-runtime).
+
 ### Visual C++ runtime {#visual-c-runtime}
 
 NSClient++ is built with Microsoft Visual C++ and needs its runtime
@@ -977,9 +1027,10 @@ process uses the Visual C++ runtime, plan for that in one of these ways:
     ```
 
     The installer then never writes to the shared runtime, on this install or
-    on a later upgrade that deselects the feature again. The choice is not
-    remembered: an upgrade run without `REMOVE=VCRuntime` installs the bundled
-    runtime as before.
+    on a later upgrade. The choice is kept: an upgrade run without naming
+    features leaves the runtime out again, and makes the check below again. To
+    go back to the bundled runtime, name the features on the upgrade
+    (`ADDLOCAL=ALL`).
 
     The installer refuses this (exit code 1603) unless the machine has a
     redistributable that is version 14.16 or later **and** at least as new as
@@ -1015,7 +1066,8 @@ process uses the Visual C++ runtime, plan for that in one of these ways:
     `Visual C++ Redistributable for` show what the installer found.
 
     The check is made when the feature is left out of an install or an
-    upgrade, and when it is removed from an installed product. It is not made
+    upgrade - also an upgrade that leaves it out because the installed product
+    was set up that way - and when it is removed from an installed product. It is not made
     again on a repair (`msiexec /f`) or an unrelated change of a product
     already installed without it. `SKIP_VCRUNTIME_CHECK=1` turns it off, for a
     machine whose runtime is provided some other way.

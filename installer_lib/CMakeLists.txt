@@ -272,6 +272,8 @@ set(SRCS
     nrpe_mode.hpp
     # Likewise, for vcredist_test.cpp.
     vcredist.hpp
+    # And for service_state_test.cpp.
+    service_state.hpp
     ${NSCP_INCLUDEDIR}/win/service_control.hpp
     ${NSCP_ERROR_CPP}
     ${NSCP_ERROR_HPP}

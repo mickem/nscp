@@ -46,6 +46,7 @@
 #include "installer_helper.hpp"
 #include "keys.hpp"
 #include "nrpe_mode.hpp"
+#include "service_state.hpp"
 #include "vcredist.hpp"
 
 const UINT COST_SERVICE_INSTALL = 2000;
@@ -2402,6 +2403,96 @@ extern "C" UINT __stdcall ExecEnrollFleet(MSIHANDLE hInstall) {
     return ERROR_INSTALL_FAILURE;
   }
   return ERROR_SUCCESS;
+}
+
+namespace {
+// Closes a service control manager handle when it goes out of scope.
+struct sc_handle {
+  SC_HANDLE handle;
+  explicit sc_handle(SC_HANDLE handle_) : handle(handle_) {}
+  ~sc_handle() {
+    if (handle != NULL) ::CloseServiceHandle(handle);
+  }
+  sc_handle(const sc_handle &) = delete;
+  sc_handle &operator=(const sc_handle &) = delete;
+};
+}  // namespace
+
+// On an upgrade: how the service is set up right now, before the upgrade
+// touches it. Sets PREVIOUS_SERVICE_START to 3 (manual) or 4 (disabled) when
+// the start type is one the package would overwrite, and
+// PREVIOUS_SERVICE_STOPPED when the service should not be started afterwards.
+// See service_state.hpp for the rule and Product.wxs for what reads the two.
+//
+// Always succeeds: a service that is not there, or cannot be asked, sets
+// nothing, and the upgrade then does what it always did.
+extern "C" UINT __stdcall ReadServiceState(MSIHANDLE hInstall) {
+  msi_helper h(hInstall, L"ReadServiceState");
+  try {
+    const std::wstring name = h.getMsiPropery(L"SERVICE_NAME");
+    if (name.empty()) return ERROR_SUCCESS;
+    const sc_handle manager(::OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT));
+    if (manager.handle == NULL) {
+      h.logMessage("Service state: could not reach the service control manager (error " + str::xtos(::GetLastError()) + "), keeping nothing");
+      return ERROR_SUCCESS;
+    }
+    const sc_handle service(::OpenServiceW(manager.handle, name.c_str(), SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS));
+    if (service.handle == NULL) {
+      h.logMessage("Service state: no readable service " + utf8::cvt<std::string>(name) + " (error " + str::xtos(::GetLastError()) + "), keeping nothing");
+      return ERROR_SUCCESS;
+    }
+    // 8K is the documented upper bound for what QueryServiceConfig returns.
+    std::vector<BYTE> buffer(8192);
+    QUERY_SERVICE_CONFIGW *const config = reinterpret_cast<QUERY_SERVICE_CONFIGW *>(buffer.data());
+    DWORD needed = 0;
+    SERVICE_STATUS status;
+    if (!::QueryServiceConfigW(service.handle, config, static_cast<DWORD>(buffer.size()), &needed) || !::QueryServiceStatus(service.handle, &status)) {
+      h.logMessage("Service state: could not query " + utf8::cvt<std::string>(name) + " (error " + str::xtos(::GetLastError()) + "), keeping nothing");
+      return ERROR_SUCCESS;
+    }
+    const installer::service_state::decision decision = installer::service_state::decide(config->dwStartType, status.dwCurrentState);
+    h.logMessage("Service state: " + utf8::cvt<std::string>(name) + " is " + installer::service_state::start_name(config->dwStartType) + ", state " +
+                 str::xtos(status.dwCurrentState) + "; " +
+                 (decision.restore_start != 0 ? "the start type is put back after the upgrade" : "the start type needs no restoring") + ", and the service is " +
+                 (decision.keep_stopped ? "not started" : "started again"));
+    if (decision.restore_start != 0) h.setPropertyValue(L"PREVIOUS_SERVICE_START", std::to_wstring(decision.restore_start));
+    if (decision.keep_stopped) h.setPropertyValue(L"PREVIOUS_SERVICE_STOPPED", L"1");
+    return ERROR_SUCCESS;
+  } catch (...) {
+    return ERROR_SUCCESS;
+  }
+}
+
+// Deferred, right after InstallServices: puts the start type ReadServiceState
+// found back on the service. CustomActionData is the start type digit followed
+// by the service name.
+//
+// Never fails the upgrade: a service left on automatic start is a smaller
+// problem than an upgrade rolled back over it. The log says what happened.
+extern "C" UINT __stdcall RestoreServiceStart(MSIHANDLE hInstall) {
+  msi_helper h(hInstall, L"RestoreServiceStart");
+  try {
+    unsigned long start_type = 0;
+    std::wstring name;
+    if (!installer::service_state::parse_restore_data(h.getMsiPropery(L"CustomActionData"), start_type, name)) {
+      h.logMessage("WARNING: RestoreServiceStart was given nothing it understands; the service start type is left as installed");
+      return ERROR_SUCCESS;
+    }
+    const std::string wanted = installer::service_state::start_name(start_type);
+    const sc_handle manager(::OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT));
+    const sc_handle service(manager.handle == NULL ? static_cast<SC_HANDLE>(NULL) : ::OpenServiceW(manager.handle, name.c_str(), SERVICE_CHANGE_CONFIG));
+    if (service.handle == NULL ||
+        !::ChangeServiceConfigW(service.handle, SERVICE_NO_CHANGE, start_type, SERVICE_NO_CHANGE, NULL, NULL, NULL, NULL, NULL, NULL, NULL)) {
+      const DWORD error = ::GetLastError();
+      h.logMessage("WARNING: could not set the service " + utf8::cvt<std::string>(name) + " back to " + wanted + " start (error " + str::xtos(error) +
+                   "); it is left on automatic start");
+      return ERROR_SUCCESS;
+    }
+    h.logMessage("Service " + utf8::cvt<std::string>(name) + " set back to " + wanted + " start");
+    return ERROR_SUCCESS;
+  } catch (...) {
+    return ERROR_SUCCESS;
+  }
 }
 
 extern "C" UINT __stdcall NeedUninstall(MSIHANDLE hInstall) {

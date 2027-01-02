@@ -98,6 +98,11 @@
 	<Property Id="OP5_PASSWORD" Secure="yes" Hidden="yes" />
 	<Property Id="OP5_HOSTGROUPS" Secure="yes" />
 	<Property Id="OP5_CONTACTGROUP" Secure="yes" />
+	<!-- KEEP_SERVICE_STATE=0 makes an upgrade set the service to automatic
+	     start and start it, instead of keeping what it finds (see
+	     ReadServiceState in Product.wxs). Secure so the choice survives a
+	     managed/elevated install. -->
+	<Property Id="KEEP_SERVICE_STATE" Secure="yes" />
 
 	<Property Id="CERTIFICATE" Secure="yes" />
 	<Property Id="CERTIFICATE_KEY" Secure="yes" />

@@ -1218,3 +1218,16 @@ NSCP_CREATE_TEST(
     INCLUDES
         ${CMAKE_SOURCE_DIR}/installer_lib
 )
+
+# What an upgrade keeps of the service's start type and running state. Same
+# arrangement again: the rule lives in a header free of MSI and of the service
+# control manager.
+NSCP_CREATE_TEST(
+    installer_service_state_test
+    SOURCES
+        ${CMAKE_SOURCE_DIR}/installer_lib/service_state_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${CMAKE_SOURCE_DIR}/installer_lib
+)

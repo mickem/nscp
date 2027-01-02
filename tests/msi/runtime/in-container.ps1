@@ -12,8 +12,15 @@
 #                Minor, Bld) into the registry without installing anything, to
 #                stand in for a redistributable too old to download reliably
 #   unregister : delete that registration, as if the redistributable had gone
+#   service    : change the service before the next step: { startup = Manual |
+#                Disabled | Automatic; status = Stopped | Running }
 #   runtime    : none | baseline | bundled | present
-#   agent      : running | absent
+#   agent      : running | installed | absent. `installed` is `running`
+#                without the requirement that the service runs.
+#   startup    : Automatic | Manual | Disabled - the service's start type
+#   status     : Running | Stopped - the service's state
+#   present    : files, relative to the install folder, that must exist
+#   missing    : files, relative to the install folder, that must not
 #   version    : text `nscp --version` must contain
 #   notVersion : text it must not contain - an upgrade that never happened
 #                still leaves a running agent
@@ -21,6 +28,7 @@ $ErrorActionPreference = 'Stop'
 $scenario = Get-Content 'C:\work\scenario.json' -Raw | ConvertFrom-Json
 $system = $scenario.system
 $nscp = $scenario.agent
+$installFolder = Split-Path $nscp
 # Where the redistributable registers itself; it writes both registry views.
 $registrations = @(
   "HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\$($scenario.redistArch)",
@@ -43,7 +51,7 @@ function Get-RuntimeVersion {
 function Show-InstallLog($log) {
   if (-not (Test-Path $log)) { return }
   Get-Content $log |
-    Select-String -Pattern 'Return value 3|Error \d{4}|Visual C\+\+' |
+    Select-String -Pattern 'Return value 3|Error \d{4}|Visual C\+\+|Service state|MigrateFeatureStates' |
     Select-Object -First 15 |
     ForEach-Object { Write-Host "      $($_.Line)" }
 }
@@ -80,6 +88,13 @@ foreach ($step in $scenario.steps) {
     $msiArgs = @('/x', "C:\work\$($step.remove)", '/qn', '/l*v', $log)
     Write-Host "   $n. msiexec $($msiArgs -join ' ')"
     $exit = (Start-Process msiexec.exe -ArgumentList $msiArgs -Wait -PassThru).ExitCode
+  } elseif ($step.service) {
+    Write-Host "   $n. service: startup $($step.service.startup), status $($step.service.status)"
+    # Stopped first: a disabled service cannot be stopped through Stop-Service
+    # on every Windows, and one set to Running has to be startable.
+    if ($step.service.status -eq 'Stopped') { Stop-Service -Name nscp -Force }
+    if ($step.service.startup) { Set-Service -Name nscp -StartupType $step.service.startup }
+    if ($step.service.status -eq 'Running') { Start-Service -Name nscp }
   } elseif ($step.redist) {
     Write-Host "   $n. $($step.redist) /install /quiet /norestart"
     $exit = (Start-Process "C:\work\$($step.redist)" -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru).ExitCode
@@ -104,29 +119,46 @@ foreach ($step in $scenario.steps) {
     'bundled'  { if ($runtime -ne $scenario.bundled) { Fail "expected the bundled runtime $($scenario.bundled), found $runtime" } }
   }
 
-  switch ($step.agent) {
-    'absent' {
-      if (Test-Path $nscp) { Fail "expected no agent, but $nscp exists" }
-    }
-    'running' {
-      if (-not (Test-Path $nscp)) {
-        Fail "expected the agent, but $nscp is missing"
-      } else {
-        $version = & $nscp --version
-        Write-Host "      $version"
-        if ($LASTEXITCODE -ne 0) { Fail "nscp --version exited with $LASTEXITCODE" }
-        if ($step.version -and ("$version" -notmatch [regex]::Escape($step.version))) {
-          Fail "expected version $($step.version)"
-        }
-        if ($step.notVersion -and ("$version" -match [regex]::Escape($step.notVersion))) {
-          Fail "still version $($step.notVersion): the upgrade did not replace the agent"
-        }
+  if ($step.agent -eq 'absent') {
+    if (Test-Path $nscp) { Fail "expected no agent, but $nscp exists" }
+  } elseif ($step.agent -eq 'running' -or $step.agent -eq 'installed') {
+    if (-not (Test-Path $nscp)) {
+      Fail "expected the agent, but $nscp is missing"
+    } else {
+      $version = & $nscp --version
+      Write-Host "      $version"
+      if ($LASTEXITCODE -ne 0) { Fail "nscp --version exited with $LASTEXITCODE" }
+      if ($step.version -and ("$version" -notmatch [regex]::Escape($step.version))) {
+        Fail "expected version $($step.version)"
+      }
+      if ($step.notVersion -and ("$version" -match [regex]::Escape($step.notVersion))) {
+        Fail "still version $($step.notVersion): the upgrade did not replace the agent"
+      }
+      if ($step.agent -eq 'running') {
         $service = Get-Service -Name nscp -ErrorAction SilentlyContinue
         if (-not $service -or $service.Status -ne 'Running') {
           Fail "the nscp service is not running ($($service.Status))"
         }
       }
     }
+  }
+
+  if ($step.startup -or $step.status) {
+    $service = Get-Service -Name nscp -ErrorAction SilentlyContinue
+    if (-not $service) {
+      Fail "expected the nscp service, but there is none"
+    } else {
+      Write-Host "      service: $($service.StartType), $($service.Status)"
+      if ($step.startup -and "$($service.StartType)" -ne $step.startup) { Fail "expected start type $($step.startup), found $($service.StartType)" }
+      if ($step.status -and "$($service.Status)" -ne $step.status) { Fail "expected the service to be $($step.status), found $($service.Status)" }
+    }
+  }
+
+  foreach ($file in @($step.present | Where-Object { $_ })) {
+    if (-not (Test-Path (Join-Path $installFolder $file))) { Fail "expected $file to be installed" }
+  }
+  foreach ($file in @($step.missing | Where-Object { $_ })) {
+    if (Test-Path (Join-Path $installFolder $file)) { Fail "expected $file not to be installed" }
   }
 }
 

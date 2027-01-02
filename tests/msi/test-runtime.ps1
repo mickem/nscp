@@ -1,4 +1,6 @@
-# Installer tests for the Visual C++ runtime (GitHub #1776).
+# Installer tests that need a clean machine: what the installer does to the
+# Visual C++ runtime (GitHub #1776), and what a real upgrade from a published
+# release keeps of the installation it finds.
 #
 # The ordinary installer tests run on the build runner, which already has a
 # newer Visual C++ runtime than any MSI carries - there, the installer never
@@ -6,6 +8,11 @@
 # run each scenario in a fresh Windows Server Core container instead: a machine
 # with no Visual C++ runtime at all, which is what a real upgrade from a
 # previous release needs too.
+#
+# The upgrade scenarios at the end use the same machinery for the same reason:
+# the other installer tests simulate an upgrade by laying down configuration
+# files, and what an upgrade keeps - the feature selection, the service's start
+# type and state - only exists once a previous product is really installed.
 #
 # Needs Docker in Windows-container mode and a host that can run the
 # servercore:ltsc2022 image (the windows-2022 runner).
@@ -18,6 +25,9 @@ param(
   # The release an upgrade is tested from: the last one whose MSI always
   # installed the runtime.
   [string]$PreviousVersion = '0.27.0',
+  # The release the "upgrade keeps ..." scenarios start from. Its installer has
+  # the VCRuntime feature, which the one above predates.
+  [string]$UpgradeFromVersion = '0.30.2',
   [string]$Image = 'mcr.microsoft.com/windows/servercore:ltsc2022',
   [string]$Matches = ''
 )
@@ -66,6 +76,8 @@ function Get-File($url, $target) {
 }
 Write-Host "* Downloading the $PreviousVersion MSI to upgrade from"
 Get-File "https://github.com/mickem/nscp/releases/download/$PreviousVersion/NSCP-$PreviousVersion-$Platform.msi" (Join-Path $work 'previous.msi')
+Write-Host "* Downloading the $UpgradeFromVersion MSI for the upgrade scenarios"
+Get-File "https://github.com/mickem/nscp/releases/download/$UpgradeFromVersion/NSCP-$UpgradeFromVersion-$Platform.msi" (Join-Path $work 'from.msi')
 # The Visual Studio 2019 redistributable: a runtime that is sufficient for the
 # agent and older than the one the MSI bundles, standing in for the runtime
 # some other software on the host depends on.
@@ -112,9 +124,14 @@ if ([version]$redistCurrent -lt [version]$bundled) {
 }
 
 $deselect = @('ADDLOCAL=ALL', 'REMOVE=VCRuntime')
+# What the PythonScript feature installs, and a module of a feature nobody
+# deselects, to tell "the feature is gone" from "the install is broken".
+$python = @('modules\PythonScript.dll')
+$checks = @('modules\CheckDisk.dll')
+$withoutPython = @('ADDLOCAL=ALL', 'REMOVE=PythonScript')
 $scenarios = [ordered]@{
   'clean machine, default install' = @(
-    @{ install = 'new.msi'; runtime = 'bundled'; agent = 'running' }
+    @{ install = 'new.msi'; runtime = 'bundled'; agent = 'running'; startup = 'Automatic'; present = $python }
     @{ remove = 'new.msi'; runtime = 'none'; agent = 'absent' }
   )
   'clean machine, runtime deselected: refused' = @(
@@ -198,6 +215,70 @@ $scenarios = [ordered]@{
     @{ redist = 'redist-current.exe' }
     @{ install = 'new.msi'; args = $deselect; runtime = 'baseline'; agent = 'running'; notVersion = $PreviousVersion }
     @{ remove = 'new.msi'; runtime = 'baseline'; agent = 'absent' }
+  )
+
+  # What an upgrade keeps. Every one of these starts from a real install of a
+  # published release and upgrades it the way an unattended update does: the
+  # package and nothing else on the command line.
+  'upgrade keeps: a default install stays complete, automatic and running' = @(
+    @{ install = 'from.msi'; agent = 'running'; version = $UpgradeFromVersion; startup = 'Automatic'; present = $python }
+    @{ install = 'new.msi'; agent = 'running'; notVersion = $UpgradeFromVersion; startup = 'Automatic'; status = 'Running'; present = ($python + $checks) }
+  )
+  'upgrade keeps: a deselected feature stays out' = @(
+    @{ install = 'from.msi'; args = $withoutPython; agent = 'running'; version = $UpgradeFromVersion; missing = $python; present = $checks }
+    @{ install = 'new.msi'; agent = 'running'; notVersion = $UpgradeFromVersion; missing = $python; present = $checks }
+  )
+  # ADDLOCAL on the command line is the operator deciding again.
+  'upgrade keeps: features named on the command line still win' = @(
+    @{ install = 'from.msi'; args = $withoutPython; agent = 'running'; version = $UpgradeFromVersion; missing = $python }
+    @{ install = 'new.msi'; args = @('ADDLOCAL=ALL'); agent = 'running'; notVersion = $UpgradeFromVersion; present = ($python + $checks) }
+  )
+  'upgrade keeps: a stopped service on manual start' = @(
+    @{ install = 'from.msi'; agent = 'running'; version = $UpgradeFromVersion }
+    @{ service = @{ startup = 'Manual'; status = 'Stopped' } }
+    @{ install = 'new.msi'; agent = 'installed'; notVersion = $UpgradeFromVersion; startup = 'Manual'; status = 'Stopped' }
+  )
+  # The two are kept separately: a manual service that was running is started
+  # again, still manual.
+  'upgrade keeps: a running service on manual start' = @(
+    @{ install = 'from.msi'; agent = 'running'; version = $UpgradeFromVersion }
+    @{ service = @{ startup = 'Manual' } }
+    @{ install = 'new.msi'; agent = 'running'; notVersion = $UpgradeFromVersion; startup = 'Manual'; status = 'Running' }
+  )
+  'upgrade keeps: a disabled service' = @(
+    @{ install = 'from.msi'; agent = 'running'; version = $UpgradeFromVersion }
+    @{ service = @{ startup = 'Disabled'; status = 'Stopped' } }
+    @{ install = 'new.msi'; agent = 'installed'; notVersion = $UpgradeFromVersion; startup = 'Disabled'; status = 'Stopped' }
+  )
+  # A stopped service on automatic start is not started either; its start type
+  # is what the package writes anyway.
+  'upgrade keeps: a stopped service on automatic start' = @(
+    @{ install = 'from.msi'; agent = 'running'; version = $UpgradeFromVersion }
+    @{ service = @{ status = 'Stopped' } }
+    @{ install = 'new.msi'; agent = 'installed'; notVersion = $UpgradeFromVersion; startup = 'Automatic'; status = 'Stopped' }
+  )
+  # The way back to what an upgrade used to do.
+  'upgrade keeps: KEEP_SERVICE_STATE=0 resets the service' = @(
+    @{ install = 'from.msi'; agent = 'running'; version = $UpgradeFromVersion }
+    @{ service = @{ startup = 'Manual'; status = 'Stopped' } }
+    @{ install = 'new.msi'; args = @('KEEP_SERVICE_STATE=0'); agent = 'running'; notVersion = $UpgradeFromVersion; startup = 'Automatic'; status = 'Running' }
+  )
+  # The runtime is a feature like any other, so leaving it out is remembered
+  # too - and the upgrade must then leave the shared runtime alone.
+  'upgrade keeps: the runtime stays deselected' = @(
+    @{ redist = 'redist-current.exe' }
+    @{ install = 'from.msi'; args = $deselect; runtime = 'baseline'; agent = 'running'; version = $UpgradeFromVersion }
+    @{ install = 'new.msi'; runtime = 'baseline'; agent = 'running'; notVersion = $UpgradeFromVersion }
+    @{ remove = 'new.msi'; runtime = 'baseline'; agent = 'absent' }
+  )
+  # A remembered choice is checked like a typed one: with the redistributable
+  # gone, an upgrade that would leave the product without a runtime is refused
+  # rather than allowed to take the agent's runtime away.
+  'upgrade keeps: the runtime stays deselected, redistributable gone: refused' = @(
+    @{ redist = 'redist-current.exe' }
+    @{ install = 'from.msi'; args = $deselect; runtime = 'baseline'; agent = 'running'; version = $UpgradeFromVersion }
+    @{ unregister = $true }
+    @{ install = 'new.msi'; exit = 1603; runtime = 'baseline'; agent = 'running'; version = $UpgradeFromVersion }
   )
 }
 
