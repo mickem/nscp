@@ -2,27 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
 // check_connections on macOS: the protocol control block lists the kernel
-// exports through sysctl, which is what netstat reads. No privilege is needed.
+// exports through sysctl. No privilege is needed.
 //
-// `pcblist64` rather than `pcblist`: the plain one exports structures laid out
-// for a 32 bit caller, which a 64 bit process cannot read through the SDK's
-// declarations.
+// `pcblist_n` is the list netstat reads, and the only one that includes the
+// connections of the userspace network stack; see count_pcblist_n().
 
-// clang-format off
 #include <sys/types.h>
-#include <sys/socket.h>
-#include <sys/socketvar.h>
 #include <sys/sysctl.h>
-#include <net/route.h>
-#include <netinet/in.h>
-#include <netinet/in_systm.h>
-#include <netinet/ip.h>
-#include <netinet/in_pcb.h>
-#include <netinet/ip_var.h>
-#include <netinet/tcp.h>
-#include <netinet/tcp_timer.h>
-#include <netinet/tcp_var.h>
-// clang-format on
 
 #include <cerrno>
 #include <cstddef>
@@ -62,10 +48,10 @@ bool read_sysctl(const char *name, std::vector<char> &buffer, std::string &error
   return false;
 }
 
-bool count(const char *name, const pcblist_layout &layout, pcblist_counts &out, std::string &error) {
+bool count(const char *name, pcblist_counts &out, std::string &error) {
   std::vector<char> buffer;
   if (!read_sysctl(name, buffer, error)) return false;
-  if (!count_pcblist(buffer.data(), buffer.size(), layout, out)) {
+  if (!count_pcblist_n(buffer.data(), buffer.size(), out)) {
     error = std::string("Failed to read ") + name + ": unexpected format";
     return false;
   }
@@ -75,20 +61,10 @@ bool count(const char *name, const pcblist_layout &layout, pcblist_counts &out, 
 }  // namespace
 
 bool read_connection_counts(connection_counts &counts, std::string &error) {
-  pcblist_layout tcp_layout;
-  tcp_layout.record_size = sizeof(struct xtcpcb64);
-  tcp_layout.vflag_offset = offsetof(struct xtcpcb64, xt_inpcb) + offsetof(struct xinpcb64, inp_vflag);
-  tcp_layout.has_state = true;
-  tcp_layout.state_offset = offsetof(struct xtcpcb64, t_state);
-
-  pcblist_layout udp_layout;
-  udp_layout.record_size = sizeof(struct xinpcb64);
-  udp_layout.vflag_offset = offsetof(struct xinpcb64, inp_vflag);
-
   pcblist_counts tcp;
   pcblist_counts udp;
-  if (!count("net.inet.tcp.pcblist64", tcp_layout, tcp, error)) return false;
-  if (!count("net.inet.udp.pcblist64", udp_layout, udp, error)) return false;
+  if (!count("net.inet.tcp.pcblist_n", tcp, error)) return false;
+  if (!count("net.inet.udp.pcblist_n", udp, error)) return false;
 
   counts.tcp4 = tcp.v4;
   counts.tcp6 = tcp.v6;

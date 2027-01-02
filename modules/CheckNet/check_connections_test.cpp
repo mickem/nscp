@@ -3,8 +3,8 @@
 
 // Tests for check_connections.
 //
-// The pure half - the BSD state table and the walk over a pcblist buffer that
-// the macOS reader uses - runs on every platform, against buffers built here.
+// The pure half - the BSD state table and the walk over a pcblist_n buffer
+// that the macOS reader uses - runs on every platform, against buffers built here.
 //
 // The end-to-end half runs where the check has a live reader that a test can
 // rely on: /proc/net on Linux and the pcblist sysctls on macOS. It opens its
@@ -28,50 +28,46 @@
 namespace {
 
 using check_net::check_connections_internal::bsd_tcp_state;
-using check_net::check_connections_internal::count_pcblist;
+using check_net::check_connections_internal::count_pcblist_n;
 using check_net::check_connections_internal::linux_tcp_state;
 using check_net::check_connections_internal::pcblist_counts;
-using check_net::check_connections_internal::pcblist_layout;
 
-// A pcblist buffer with a made-up layout: a 24 byte header and trailer, and
-// 64 byte records with the address-family flags at byte 40 and the state at
-// byte 48. The real offsets come from the macOS SDK; the walk only needs them
-// to be consistent.
+// Builders for a pcblist_n buffer shaped like the one macOS returns: a 24
+// byte header and trailer, and per socket an xinpcb_n, an xsocket_n, two
+// xsockbuf_n, an xsockstat_n and - for TCP - an xtcpcb_n, each padded to 8.
+// Only the offsets the walk reads are real; the item sizes are stand-ins,
+// since the walk goes by each item's own length.
 const std::size_t kHeader = 24;
-const std::size_t kRecord = 64;
-const std::size_t kVflag = 40;
-const std::size_t kState = 48;
 
-pcblist_layout tcp_layout() {
-  pcblist_layout l;
-  l.record_size = kRecord;
-  l.vflag_offset = kVflag;
-  l.has_state = true;
-  l.state_offset = kState;
-  return l;
-}
-
-pcblist_layout udp_layout() {
-  pcblist_layout l;
-  l.record_size = kRecord;
-  l.vflag_offset = kVflag;
-  return l;
-}
-
-void put_length(std::vector<char> &buffer, const std::size_t at, const std::uint32_t length) { std::memcpy(buffer.data() + at, &length, sizeof(length)); }
+void put_u32(std::vector<char> &buffer, const std::size_t at, const std::uint32_t value) { std::memcpy(buffer.data() + at, &value, sizeof(value)); }
 
 void append_header(std::vector<char> &buffer) {
   const std::size_t at = buffer.size();
   buffer.resize(at + kHeader, 0);
-  put_length(buffer, at, static_cast<std::uint32_t>(kHeader));
+  put_u32(buffer, at, static_cast<std::uint32_t>(kHeader));
 }
 
-void append_record(std::vector<char> &buffer, const unsigned char vflag, const int state, const std::size_t size = kRecord) {
+// Appends one item of `len` bytes (padded to 8) and returns where it starts.
+std::size_t append_item(std::vector<char> &buffer, const std::uint32_t kind, const std::size_t len) {
   const std::size_t at = buffer.size();
-  buffer.resize(at + size, 0);
-  put_length(buffer, at, static_cast<std::uint32_t>(size));
-  buffer[at + kVflag] = static_cast<char>(vflag);
-  std::memcpy(buffer.data() + at + kState, &state, sizeof(state));
+  buffer.resize(at + ((len + 7) & ~static_cast<std::size_t>(7)), 0);
+  put_u32(buffer, at, static_cast<std::uint32_t>(len));
+  put_u32(buffer, at + 4, kind);
+  return at;
+}
+
+// One socket. `state` < 0 leaves the TCP control block out, as for UDP.
+void append_socket(std::vector<char> &buffer, const unsigned char vflag, const int state) {
+  const std::size_t inp = append_item(buffer, 0x010, 104);
+  buffer[inp + 44] = static_cast<char>(vflag);
+  append_item(buffer, 0x001, 92);   // xsocket_n
+  append_item(buffer, 0x002, 32);   // receive buffer
+  append_item(buffer, 0x004, 32);   // send buffer
+  append_item(buffer, 0x008, 168);  // statistics
+  if (state >= 0) {
+    const std::size_t tcp = append_item(buffer, 0x020, 208);
+    std::memcpy(buffer.data() + tcp + 36, &state, sizeof(state));
+  }
 }
 
 }  // namespace
@@ -100,19 +96,19 @@ TEST(BsdTcpState, UsesTheSameNamesAsLinux) {
   }
 }
 
-TEST(CountPcblist, CountsFamiliesAndStates) {
+TEST(CountPcblistN, CountsFamiliesAndStates) {
   std::vector<char> buffer;
   append_header(buffer);
-  append_record(buffer, 0x1, 1);  // IPv4 listener
-  append_record(buffer, 0x1, 4);  // IPv4 established
-  append_record(buffer, 0x1, 4);
-  append_record(buffer, 0x2, 4);  // IPv6 established
-  append_record(buffer, 0x3, 1);  // dual-stack listener: counted as IPv6
-  append_record(buffer, 0x1, 10);
+  append_socket(buffer, 0x1, 1);  // IPv4 listener
+  append_socket(buffer, 0x1, 4);  // IPv4 established
+  append_socket(buffer, 0x1, 4);
+  append_socket(buffer, 0x2, 4);  // IPv6 established
+  append_socket(buffer, 0x3, 1);  // dual-stack listener: counted as IPv6
+  append_socket(buffer, 0x1, 10);
   append_header(buffer);  // the trailer
 
   pcblist_counts counts;
-  ASSERT_TRUE(count_pcblist(buffer.data(), buffer.size(), tcp_layout(), counts));
+  ASSERT_TRUE(count_pcblist_n(buffer.data(), buffer.size(), counts));
   EXPECT_EQ(4, counts.v4);
   EXPECT_EQ(2, counts.v6);
   EXPECT_EQ(2, counts.states["LISTEN"]);
@@ -121,81 +117,93 @@ TEST(CountPcblist, CountsFamiliesAndStates) {
   EXPECT_EQ(3u, counts.states.size());
 }
 
-TEST(CountPcblist, UdpRecordsCarryNoState) {
+TEST(CountPcblistN, UdpSocketsCarryNoState) {
   std::vector<char> buffer;
   append_header(buffer);
-  append_record(buffer, 0x1, 4);
-  append_record(buffer, 0x2, 4);
+  append_socket(buffer, 0x1, -1);
+  append_socket(buffer, 0x2, -1);
   append_header(buffer);
 
   pcblist_counts counts;
-  ASSERT_TRUE(count_pcblist(buffer.data(), buffer.size(), udp_layout(), counts));
+  ASSERT_TRUE(count_pcblist_n(buffer.data(), buffer.size(), counts));
   EXPECT_EQ(1, counts.v4);
   EXPECT_EQ(1, counts.v6);
   EXPECT_TRUE(counts.states.empty());
 }
 
-TEST(CountPcblist, AnEmptyTableIsJustTheHeader) {
+TEST(CountPcblistN, AnEmptyTableIsJustTheHeader) {
   // With no sockets the kernel writes the header and returns.
   std::vector<char> buffer;
   append_header(buffer);
   pcblist_counts counts;
-  ASSERT_TRUE(count_pcblist(buffer.data(), buffer.size(), tcp_layout(), counts));
+  ASSERT_TRUE(count_pcblist_n(buffer.data(), buffer.size(), counts));
   EXPECT_EQ(0, counts.v4);
   EXPECT_EQ(0, counts.v6);
 }
 
-TEST(CountPcblist, LargerRecordsAreWalkedByTheirOwnLength) {
-  // A newer kernel may append fields: the record's own length is what moves
-  // the walk on, not the size we were compiled with.
+TEST(CountPcblistN, StepsOverItemsItDoesNotKnow) {
+  // A later macOS may add a kind of item, or lengthen one: each is stepped
+  // over by its own length.
   std::vector<char> buffer;
   append_header(buffer);
-  append_record(buffer, 0x1, 4, kRecord + 16);
-  append_record(buffer, 0x2, 1, kRecord + 16);
+  append_socket(buffer, 0x1, 4);
+  append_item(buffer, 0x800, 52);  // unknown kind, odd length
+  const std::size_t inp = append_item(buffer, 0x010, 136);  // a longer xinpcb_n
+  buffer[inp + 44] = 0x2;
+  const std::size_t tcp = append_item(buffer, 0x020, 240);
+  const int listen = 1;
+  std::memcpy(buffer.data() + tcp + 36, &listen, sizeof(listen));
   append_header(buffer);
 
   pcblist_counts counts;
-  ASSERT_TRUE(count_pcblist(buffer.data(), buffer.size(), tcp_layout(), counts));
+  ASSERT_TRUE(count_pcblist_n(buffer.data(), buffer.size(), counts));
   EXPECT_EQ(1, counts.v4);
   EXPECT_EQ(1, counts.v6);
+  EXPECT_EQ(1, counts.states["ESTABLISHED"]);
   EXPECT_EQ(1, counts.states["LISTEN"]);
 }
 
-TEST(CountPcblist, StopsAtATruncatedOrUndersizedRecord) {
+TEST(CountPcblistN, StopsAtATruncatedItem) {
   std::vector<char> buffer;
   append_header(buffer);
-  append_record(buffer, 0x1, 4);
-  append_record(buffer, 0x1, 4);
-  buffer.resize(buffer.size() - 8);  // the second record is cut short
+  append_socket(buffer, 0x1, 4);
+  append_socket(buffer, 0x1, 4);
+  buffer.resize(buffer.size() - 8);  // the last item is cut short
 
   pcblist_counts counts;
-  ASSERT_TRUE(count_pcblist(buffer.data(), buffer.size(), tcp_layout(), counts));
-  EXPECT_EQ(1, counts.v4);
-
-  // A record shorter than the fields we read is not read.
-  std::vector<char> small;
-  append_header(small);
-  append_record(small, 0x1, 4);
-  put_length(small, kHeader, static_cast<std::uint32_t>(kRecord - 8));
-  pcblist_counts none;
-  ASSERT_TRUE(count_pcblist(small.data(), small.size(), tcp_layout(), none));
-  EXPECT_EQ(0, none.v4);
+  ASSERT_TRUE(count_pcblist_n(buffer.data(), buffer.size(), counts));
+  EXPECT_EQ(2, counts.v4);
+  EXPECT_EQ(1, counts.states["ESTABLISHED"]);
 }
 
-TEST(CountPcblist, RejectsABufferWithoutAHeader) {
+TEST(CountPcblistN, AnItemTooShortForItsFieldIsNotRead) {
+  std::vector<char> buffer;
+  append_header(buffer);
+  append_item(buffer, 0x010, 40);  // ends before inp_vflag
+  append_item(buffer, 0x020, 36);  // ends before t_state
+  append_header(buffer);
+
   pcblist_counts counts;
-  EXPECT_FALSE(count_pcblist(nullptr, 0, tcp_layout(), counts));
+  ASSERT_TRUE(count_pcblist_n(buffer.data(), buffer.size(), counts));
+  EXPECT_EQ(0, counts.v4);
+  EXPECT_EQ(0, counts.v6);
+  EXPECT_TRUE(counts.states.empty());
+}
+
+TEST(CountPcblistN, RejectsABufferWithoutAHeader) {
+  pcblist_counts counts;
+  EXPECT_FALSE(count_pcblist_n(nullptr, 0, counts));
 
   const std::vector<char> tiny(2, 0);
-  EXPECT_FALSE(count_pcblist(tiny.data(), tiny.size(), tcp_layout(), counts));
+  EXPECT_FALSE(count_pcblist_n(tiny.data(), tiny.size(), counts));
 
   // A header that claims to be longer than the buffer, and one of length zero
   // (which would never advance).
   std::vector<char> overlong(kHeader, 0);
-  put_length(overlong, 0, 4096);
-  EXPECT_FALSE(count_pcblist(overlong.data(), overlong.size(), tcp_layout(), counts));
+  put_u32(overlong, 0, 4096);
+  EXPECT_FALSE(count_pcblist_n(overlong.data(), overlong.size(), counts));
   const std::vector<char> zero(kHeader, 0);
-  EXPECT_FALSE(count_pcblist(zero.data(), zero.size(), tcp_layout(), counts));
+  EXPECT_FALSE(count_pcblist_n(zero.data(), zero.size(), counts));
 }
 
 #if defined(__linux__) || defined(__APPLE__)

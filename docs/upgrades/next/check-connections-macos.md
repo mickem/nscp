@@ -6,7 +6,8 @@ action: conditional
 **`check_connections` counts sockets on macOS.** Nothing to do on Windows or
 Linux. On a Mac the check used to answer `UNKNOWN: check_connections is not
 implemented on this platform`. It now reads the kernel's TCP and UDP socket
-tables (the `pcblist` sysctls, which is what `netstat` reads), with the same
+tables (the `pcblist_n` sysctls, which is what `netstat` reads, so connections
+made through the userspace network stack are counted too), with the same
 buckets, keywords, state names and performance data as elsewhere. It needs no
 privilege, so it works as the `_nsclient` service account.
 
