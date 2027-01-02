@@ -61,7 +61,12 @@ bool parse_vmstat_value(const std::string &content, const std::string &key, unsi
 // is empty.
 void build_pressure_metrics(PB::Metrics::MetricsBundle *system, const sample &value);
 
-// The live sample. Defined per platform.
+// The live figures, defined per platform: the resources the kernel reports
+// (empty without PSI), and those plus the major faults.
+std::vector<resource> read_resources();
 sample read_pressure();
+
+// Why read_resources() is empty on this platform, for a check to answer with.
+const char *unavailable_reason();
 
 }  // namespace pressure
