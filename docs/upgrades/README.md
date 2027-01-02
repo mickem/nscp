@@ -96,7 +96,11 @@ a documentation build that does not run mkdocs from this repository.
 
 The build also publishes the notes as data, `upgrades.json` at the root of the
 site (`https://nsclient.org/upgrades.json`; `python3 docs/hooks/notes.py --json
-FILE` writes it without building the site). The agent's web UI reads it to
+FILE` writes it without building the site). It is not a second list to keep in
+step with the page: the same hook writes both from the same note files in the
+same build. The published one is built by the site repository
+(`www.nsclient.org`), which carries a copy of the hook and of the notes of the
+releases that are out - so it has no `next`. The agent's web UI reads it to
 show an operator what an upgrade would change for them - *Upgrade notes* in
 the menu, and a card on the dashboard - and a command line client is meant to
 read the same file. So its shape is a contract:
@@ -104,7 +108,7 @@ read the same file. So its shape is a contract:
 ```json
 {
   "schema": 1,
-  "page": "https://nsclient.org/setup/upgrading/",
+  "page": "https://nsclient.org/docs/setup/upgrading/",
   "areas": {"service": ["core", "filters", "packaging"], "docs": ["docs"]},
   "versions": [
     {"version": "next", "released": false, "notes": [

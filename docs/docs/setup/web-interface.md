@@ -380,6 +380,22 @@ enabled would use. See
 [Checking the configuration](../concepts/settings.md#checking-the-configuration)
 for what is reported and why.
 
+## Seeing what an upgrade would change
+
+**Upgrade notes** in the menu lists the [upgrade notes](upgrading.md) between
+the version the agent runs and a newer one, and leaves out those about modules
+the agent does not have enabled. *Upgrading from* starts at the installed
+version and *to* at the newest release; both can be changed, and three
+switches narrow the list to what may need action, to what is
+security-relevant, or widen it to every module. A card on the dashboard says
+whether a newer release is out and how many of its notes concern this agent.
+
+The notes are downloaded from `https://nsclient.org/upgrades.json` by your
+browser; the agent makes no connection. *Stop downloading it in this browser*
+on the page turns that off. See the
+[security notice](../security/notices.md#web-ui-the-browser-may-fetch-the-upgrade-notes-from-nsclientorg)
+for what the request carries.
+
 ## Adding certificates to NSClient++
 
 By default, NSClient++ generates a self-signed certificate on startup.

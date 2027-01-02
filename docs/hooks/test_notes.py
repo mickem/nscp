@@ -15,6 +15,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notes  # noqa: E402
 
 SITE = 'https://example.org/'
+# Where the agent documentation sits on the site: at its root when built from
+# the nscp repository, under docs/ on www.nsclient.org (which carries a copy
+# of the hook and of this test).
+ROOT = SITE + notes.UPGRADING_PAGE[:-len('setup/upgrading.md')]
 
 
 class LinkTest(unittest.TestCase):
@@ -22,16 +26,16 @@ class LinkTest(unittest.TestCase):
         body = 'See the [notice](../security/notices.md#a-title) and [this](../concepts/permissions.md "hint").'
         self.assertEqual(
             notes.absolute_links(body, SITE),
-            'See the [notice](https://example.org/security/notices/#a-title) and '
-            '[this](https://example.org/concepts/permissions/ "hint").')
+            'See the [notice](%ssecurity/notices/#a-title) and '
+            '[this](%sconcepts/permissions/ "hint").' % (ROOT, ROOT))
 
     def test_an_anchor_alone_points_at_the_upgrading_page(self):
         self.assertEqual(notes.absolute_links('[0.18.0](#0180)', SITE),
-                         '[0.18.0](https://example.org/setup/upgrading/#0180)')
+                         '[0.18.0](%ssetup/upgrading/#0180)' % ROOT)
 
     def test_an_index_page_is_its_directory(self):
         self.assertEqual(notes.absolute_links('[x](../scenarios/index.md)', SITE),
-                         '[x](https://example.org/scenarios/)')
+                         '[x](%sscenarios/)' % ROOT)
 
     def test_absolute_links_are_left_alone(self):
         body = '[a](https://github.com/mickem/nscp/issues/1) [b](mailto:someone@example.org)'
@@ -54,7 +58,7 @@ class FeedTest(unittest.TestCase):
     def test_the_shape_the_web_ui_reads(self):
         self.assertEqual(sorted(self.feed), ['areas', 'page', 'schema', 'versions'])
         self.assertEqual(self.feed['schema'], notes.FEED_SCHEMA)
-        self.assertEqual(self.feed['page'], 'https://example.org/setup/upgrading/')
+        self.assertEqual(self.feed['page'], ROOT + 'setup/upgrading/')
         self.assertEqual(self.feed['areas'], {'service': ['core', 'filters', 'packaging'], 'docs': ['docs']})
         for version in self.feed['versions']:
             self.assertEqual(sorted(version), ['notes', 'released', 'version'])
