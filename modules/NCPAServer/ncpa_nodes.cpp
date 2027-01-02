@@ -6,11 +6,14 @@
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <cmath>
+#include <cstdio>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nscapi/protobuf/facts.hpp>
 #include <str/no_locale.hpp>
+#include <tuple>
 #include <utility>
 
 namespace ncpa {
@@ -418,6 +421,13 @@ void read_string(const PB::Facts::Object &object, const std::string &key, std::s
   }
 }
 
+const PB::Facts::Object *find_object(const PB::Facts::Object &object, const std::string &key) {
+  for (const PB::Facts::Field &field : object.fields()) {
+    if (field.key() == key && field.value().kind_case() == PB::Facts::Value::kObjectValue) return &field.value().object_value();
+  }
+  return nullptr;
+}
+
 }  // namespace
 
 os_facts parse_os_facts(const std::string &envelope) {
@@ -430,6 +440,19 @@ os_facts parse_os_facts(const std::string &envelope) {
   read_string(os, "family", out.family);
   read_string(os, "version", out.version);
   read_string(os, "arch", out.arch);
+  read_string(os, "name", out.name);
+  read_string(os, "kernel_build", out.kernel_build);
+  if (const PB::Facts::Object *zone = find_object(os, "timezone")) {
+    read_string(*zone, "standard", out.zone_standard);
+    read_string(*zone, "daylight", out.zone_daylight);
+  }
+  if (const PB::Facts::Object *release = find_object(os, "release")) {
+    for (const char *key : {"name", "id", "pretty_name", "version", "version_id", "version_codename", "id_like"}) {
+      std::string v;
+      read_string(*release, key, v);
+      if (!v.empty()) out.release.emplace_back(key, v);
+    }
+  }
   return out;
 }
 
@@ -1356,13 +1379,35 @@ std::string machine_name(const os_facts &os) {
   if (os.family == "linux" && os.arch == "arm64") return "aarch64";
   return os.arch;
 }
+
+// What Python's platform.release() answers on Windows: its own name for the
+// product, by the version it is at least ("10.0.26100" on a server is
+// "2025Server"). Empty for a version that cannot be read.
+std::string windows_release(const os_facts &os) {
+  struct product {
+    int major, minor, build;
+    const char *name;
+  };
+  static const product clients[] = {{10, 1, 0, "post11"}, {10, 0, 22000, "11"}, {6, 4, 0, "10"},    {6, 3, 0, "8.1"},
+                                    {6, 2, 0, "8"},       {6, 1, 0, "7"},       {6, 0, 0, "Vista"}, {5, 1, 0, "XP"}};
+  static const product servers[] = {{10, 1, 0, "post2025Server"}, {10, 0, 26100, "2025Server"}, {10, 0, 20348, "2022Server"}, {10, 0, 17763, "2019Server"},
+                                    {6, 4, 0, "2016Server"},      {6, 3, 0, "2012ServerR2"},    {6, 2, 0, "2012Server"},      {6, 1, 0, "2008ServerR2"},
+                                    {6, 0, 0, "2008Server"},      {5, 2, 0, "2003Server"}};
+  int major = 0, minor = 0, build = 0;
+  if (std::sscanf(os.version.c_str(), "%d.%d.%d", &major, &minor, &build) != 3) return "";
+  const auto pick = [&](const product *first, const product *last) -> std::string {
+    const product *found = std::find_if(first, last, [&](const product &p) { return std::tie(major, minor, build) >= std::tie(p.major, p.minor, p.build); });
+    return found == last ? "" : found->name;
+  };
+  if (os.name.find("Server") != std::string::npos) return pick(std::begin(servers), std::end(servers));
+  return pick(std::begin(clients), std::end(clients));
+}
 }  // namespace
 
 node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, const double now, const double *uptime) {
   const auto system = std::make_shared<parent_node>("system");
   // NCPA's order. A value no source holds is left out rather than invented:
-  // the kernel build string (`version` off Windows) and the time zone have
-  // none, and the `os` facts are opt-in.
+  // the `os` facts are opt-in.
   const auto text = [&system](const std::string &name, const std::string &v) {
     if (!v.empty()) system->add(leaf(name, values_type{value::from_string(v)}, ""));
   };
@@ -1371,10 +1416,17 @@ node_ptr build_system(const os_facts &os, const std::string &host_name, const tr
   text("machine", machine_name(os));
   if (uptime != nullptr) system->add(leaf("uptime", values_type{value::from_double(std::floor(*uptime))}, "s"));
   // platform.version() is the build number on Windows ("10.0.20348") and the
-  // kernel build string elsewhere; platform.release() the other way round.
-  text("version", windows ? os.version : std::string());
+  // kernel build string elsewhere; platform.release() is the product there and
+  // the kernel version elsewhere.
+  text("version", windows ? os.version : os.kernel_build);
   system->add(leaf("time", values_type{value::from_double(now)}, ""));
-  text("release", windows ? std::string() : os.version);
+  text("release", windows ? windows_release(os) : os.version);
+  // time.tzname: two names always, the same twice in a zone without daylight
+  // time.
+  if (!os.zone_standard.empty()) {
+    const std::string &daylight = os.zone_daylight.empty() ? os.zone_standard : os.zone_daylight;
+    system->add(leaf("timezone", values_type{value::from_string(os.zone_standard), value::from_string(daylight)}, "", false));
+  }
   // The node exists either way: the XI wizard reads it, so removing it would
   // break discovery rather than hide anything.
   text("agent_version", options.expose_version ? options.agent_version : std::string("hidden"));
@@ -1382,6 +1434,13 @@ node_ptr build_system(const os_facts &os, const std::string &host_name, const tr
   text("system", str::no_locale::capitalize(os.family));
   // What Python's platform.processor() answers on Linux: the architecture.
   text("processor", os.arch);
+  // NCPA reads the os-release file, which only Linux has; the fact holds the
+  // same fields on macOS too.
+  if (os.family == "linux" && !os.release.empty()) {
+    const auto release = std::make_shared<parent_node>("os_release");
+    for (const auto &field : os.release) release->add(leaf(field.first, values_type{value::from_string(field.second)}, ""));
+    system->add(release);
+  }
   return system;
 }
 

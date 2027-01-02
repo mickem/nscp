@@ -185,8 +185,8 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   settings.alias().add_key_to_settings("facts")
     .add_bool("os", sh::bool_key(&facts_os, false),
         "OS FACTS",
-        "Collect the `os` fact set: the OS family, the distribution's product name, the kernel version, the CPU architecture, whether the host is "
-        "virtualized and the DNS domain it is in. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname and sysctl "
+        "Collect the `os` fact set: the OS family, the distribution and its release, the kernel version and build, the CPU architecture, whether the host is "
+        "virtualized, the DNS domain it is in and the time zone. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname and sysctl "
         "on macOS), and nothing is collected while this is off.")
 
     .add_bool("hardware", sh::bool_key(&facts_hardware, false),

@@ -125,7 +125,7 @@ Total CPU: 0.25 %
 | `interface/<name>`        | A network interface, named as NCPA names it: on Windows by its connection (`Ethernet`), not the adapter (`Intel(R) PRO/1000 MT Desktop Adapter`), which names only an adapter without a connection, with any `/` written `\|`. Its children: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv`, `errin`, `errout`, `dropin`, `dropout` (since boot, or with `delta` per second), `status` (0 up, 2 down, 3 unknown) |
 | `services`                | Each service and whether it is `running` or `stopped`; checked with `service=` (and `status=`, `match=`) |
 | `processes`               | The processes: `name`, `exe`, `cmd`, `pid`, `username`, `cpu_percent`, `mem_percent`, `mem_rss`, `mem_vms`; checked as a count, with the processes and their totals listed below the line. Selected with `name=`, `exe=`, `username=`, `cmd=` (and `match=`), `cpu_percent=`, `mem_percent=`, `mem_rss=`, `mem_vms=` (at least that much, the last two in `-u`) and `combiner=`; `short_output=1` leaves the list out |
-| `system`                  | `uptime`, `node`, `system`, `release` (`version` on Windows), `machine`, `processor`, `time`, `agent_version` |
+| `system`                  | `uptime`, `node`, `system`, `release`, `version`, `machine`, `processor`, `time`, `timezone`, `agent_version`, and on Linux `os_release` |
 | `user`                    | `count` and `list`: the users logged on                                              |
 
 A disk is named by its mount point with every `/` (or `\`) written as `|`, as in NCPA: `disk/logical/|` is `/`,
@@ -162,8 +162,8 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 | `services`                            | `check_service`, the services named; `status=running` makes it `critical=` not running | - |
 | `processes`                           | `check_process delta=true`, the processes selected (`exe`, `filename` for `exe=`, `command_line` for `cmd=`, `cpu_pct`, `memory_pct`, `rss`, and for `mem_vms` `virtual`, on Windows `pagefile`) | `count > 80`             |
 
-The rest of `system` - `system`, `release` (`version` on Windows), `machine` and `processor` - is only shown, never
-judged, and comes from the system module's `os` facts. They are off until switched on (`os = true` above, which
+The rest of `system` - `system`, `release`, `version`, `machine`, `processor`, `timezone` and `os_release` - is only
+shown, never judged, and comes from the system module's `os` facts. They are off until switched on (`os = true` above, which
 `nscp ncpa install` writes); without them `system` reports only `node`, `uptime`, `time` and `agent_version`. The NCPA
 server page of the web UI says when the facts are off or a module is missing, and switches the facts on.
 
@@ -183,10 +183,9 @@ check's own message as UNKNOWN.
     `delta` on anything but an interface or the bytes and counts of a disk - and on `system/time`, which no check
     measures, answer UNKNOWN with a message saying so. Without thresholds those options work as in NCPA.
     `aggregate=avg`, what the Nagios XI wizard sends, is judged on `check_cpu`'s `total` row.
-*   `system` has no `timezone`, no `os_release` (NCPA 3.5), and no `version` off Windows (no `release` on Windows):
-    no check or fact holds the time zone, the os-release fields or the kernel build string. `processor` is the
-    architecture; NCPA's is what `uname -p` prints, which is empty on Debian and Ubuntu, and on Windows the CPU's
-    name (`Intel64 Family 15 Model 107 Stepping 1, GenuineIntel`).
+*   `system/timezone`, like NCPA's, is read when the agent starts: restart it after changing the time zone.
+*   `system/processor` is the architecture; NCPA's is what `uname -p` prints, which is empty on Debian and
+    Ubuntu, and on Windows the CPU's name (`Intel64 Family 15 Model 107 Stepping 1, GenuineIntel`).
 *   `memory/virtual/used` off Windows is total less available, the share `percent` is computed from; psutil, and so
     NCPA, also leaves the reclaimable cache out of its `used`, so on Linux the two can differ by a little. `percent`,
     `available` and `free` are the same as NCPA's: `available` is `MemAvailable` (`check_memory type=available`) and

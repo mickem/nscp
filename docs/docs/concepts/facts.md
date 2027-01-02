@@ -139,7 +139,7 @@ string or zero. A consumer reads an absent key as unknown.
 
 | Set        | Fields |
 |------------|--------|
-| `os`       | `family`, `name`, `version`, `arch`, `virtualization`, `domain`, `join`, `join_name` |
+| `os`       | `family`, `name`, `version`, `arch`, `virtualization`, `domain`, `join`, `join_name`, `kernel_build`, `release`, `timezone` |
 | `hardware` | `manufacturer`, `model`, `cpu_cores`, `memory_gb`, `smbios_uuid` |
 
 `domain` is the host's **DNS** domain: the primary DNS suffix on Windows, the
@@ -157,14 +157,40 @@ report, on Windows only:
 These are the values `check_hostname` reports as its `join` and `join_name`
 keywords. On other platforms both fields are omitted.
 
+`kernel_build` is the kernel's build string (`uname -v`, e.g.
+`#45-Ubuntu SMP PREEMPT_DYNAMIC ...`). It is omitted on Windows, where `version`
+already is the build number.
+
+`release` is the distribution's description of itself, the fields of
+`/etc/os-release` that are set: `name` (`Ubuntu`), `id` (`ubuntu`), `id_like`
+(`debian`), `version` (`24.04.1 LTS (Noble Numbat)`), `version_id` (`24.04`),
+`version_codename` (`noble`) and `pretty_name`. On macOS it has `name`, `id`,
+`version_id` and `pretty_name`. It is omitted on Windows.
+
+`timezone` is the zone the host is set to:
+
+| Field                | Example            | Meaning |
+|----------------------|--------------------|---------|
+| `name`               | `Europe/Stockholm` | the zone; on Windows its key name, e.g. `W. Europe Standard Time` |
+| `standard`           | `CET`              | what the system calls standard time; on Windows in the system's language |
+| `daylight`           | `CEST`             | what it calls daylight saving time; omitted for a zone without it |
+| `utc_offset_minutes` | `60`               | standard time's offset from UTC, positive to the east |
+
+The offset does not follow daylight saving time, so the document does not
+change twice a year by itself. On Linux and macOS standard time is the one
+closer to UTC of what is in force in mid-January and in mid-July, so a zone that
+changes its standard time between the two is reported as having daylight saving
+time for that year.
+
 `smbios_uuid` is the machine's SMBIOS system UUID, the key that joins an
 agent running inside a virtual machine to the hypervisor's record of that VM:
 see [Joining a guest to its virtual machine](#joining-a-guest-to-its-virtual-machine).
 It is reported on Windows and Linux, never inside a container, and on Linux
 only when the agent runs as root.
 
-Both are read once, when the module starts, because none of it can change
-without a reboot. A manual refresh reads them again.
+Both are read once, when the module starts, because hardly any of it can change
+without a reboot. A manual refresh reads them again, which is what a changed
+time zone needs.
 
 ### `network.interfaces`
 

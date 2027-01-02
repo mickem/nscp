@@ -142,6 +142,26 @@ std::string read_smbios_uuid() {
   return smbios_uuid::from_table(reinterpret_cast<const unsigned char *>(buffer.data()) + header, table);
 }
 
+// The time zone, from the configuration and not from what is in force now.
+// GetTimeZoneInformation rather than the Dynamic variant, which XP lacks; the
+// key name, the one that is not localized, is in the registry from Vista on.
+host_facts::time_zone read_timezone() {
+  host_facts::time_zone out;
+  out.name = read_hklm_string(L"SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation", L"TimeZoneKeyName");
+  TIME_ZONE_INFORMATION info;
+  ZeroMemory(&info, sizeof(info));
+  if (GetTimeZoneInformation(&info) == TIME_ZONE_ID_INVALID) return out;
+  // Both are fixed arrays of 32, and a full one need not be terminated.
+  const auto text = [](const wchar_t(&field)[32]) { return utf8::cvt<std::string>(std::wstring(field, std::find(field, field + 32, L'\0'))); };
+  out.standard = text(info.StandardName);
+  // Windows has a daylight name for a zone that never switches as well; the
+  // month of the switch is what tells them apart.
+  if (info.DaylightDate.wMonth != 0) out.daylight = text(info.DaylightName);
+  out.has_utc_offset = true;
+  out.utc_offset_minutes = -(info.Bias + info.StandardBias);
+  return out;
+}
+
 }  // namespace
 
 host_facts::facts gather() {
@@ -152,6 +172,7 @@ host_facts::facts gather() {
     f.os_version = str::xtos(info->dwMajorVersion) + "." + str::xtos(info->dwMinorVersion) + "." + str::xtos(info->dwBuildNumber);
   }
   f.os_name = windows::system_info::get_version_string();
+  f.zone = read_timezone();
   f.arch = native_arch();
 
   const long cores = windows::system_info::get_numberOfProcessorscores();

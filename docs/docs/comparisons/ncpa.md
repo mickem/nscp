@@ -125,8 +125,7 @@ check's verdict on the value it measured.
 3. Without `opts`, `max_file_length` and `max_path_length`.
 4. With `delta` the rate of the last sample, where NCPA averages since the last request. The Windows loopback
    interface is not listed.
-5. Without `timezone` and `os_release`, and with one of `release` and `version` depending on the platform.
-   `processor` is the architecture; NCPA's is what `uname -p` prints, and the CPU's name on Windows.
+5. `processor` is the architecture; NCPA's is what `uname -p` prints, and the CPU's name on Windows.
 6. NCPA runs the files in its plugin directory. NSClient++ runs its queries, aliases and external scripts, and
    refuses arguments unless `allow arguments` is set.
 7. The same data is reached through `plugins/check_pdh` and `plugins/check_eventlog`, with different arguments, so

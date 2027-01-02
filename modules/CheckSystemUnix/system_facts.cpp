@@ -115,6 +115,15 @@ host_facts::facts build(const inputs &in) {
     f.os_name = trim(in.uname_sysname);
   }
 
+  f.release.name = release.distribution_name;
+  f.release.id = release.distribution;
+  f.release.id_like = release.id_like;
+  f.release.version = release.version_text;
+  f.release.version_id = release.version;
+  f.release.version_codename = release.codename;
+  f.release.pretty_name = release.pretty;
+  f.os_kernel_build = trim(in.uname_version);
+
   f.arch = host_facts::normalize_arch(trim(in.uname_machine));
   if (in.cpu_cores > 0) f.cpu_cores = in.cpu_cores;
   f.memory_gb = host_facts::memory_gb_from_bytes(in.memory_bytes);

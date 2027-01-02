@@ -166,6 +166,22 @@ void publish_facts(const snapshot &snap, const bool want_os, const bool want_har
     // and a domain member's suffix need not be its AD domain. `join` says
     // whether the host is a member of anything, `join_name` of what (#1672).
     os.value("join", f.join).value("join_name", f.join_name);
+    os.value("kernel_build", f.os_kernel_build);
+    // An object is written once it is opened, so one without a field is not
+    // opened at all.
+    const os_release &r = f.release;
+    if (!(r.name + r.id + r.id_like + r.version + r.version_id + r.version_codename + r.pretty_name).empty()) {
+      nscapi::facts::section release = os.object("release");
+      release.value("name", r.name).value("id", r.id).value("id_like", r.id_like).value("version", r.version);
+      release.value("version_id", r.version_id).value("version_codename", r.version_codename).value("pretty_name", r.pretty_name);
+    }
+    const time_zone &z = f.zone;
+    if (z.has_utc_offset || !(z.name + z.standard + z.daylight).empty()) {
+      nscapi::facts::section zone = os.object("timezone");
+      zone.value("name", z.name).value("standard", z.standard);
+      if (z.daylight != z.standard) zone.value("daylight", z.daylight);
+      if (z.has_utc_offset) zone.value("utc_offset_minutes", z.utc_offset_minutes);
+    }
     out.gathered(set_os, snap.taken_at);
   }
   if (want_hardware) {

@@ -54,3 +54,17 @@ TEST(CheckOsVersion, SingleQuotedValues) {
   EXPECT_EQ(r.distribution, "fedora");
   EXPECT_EQ(r.version, "40");
 }
+
+TEST(CheckOsVersion, KeepsTheFieldsAsWritten) {
+  const auto r = parse_os_release("ID=rocky\nID_LIKE=\"rhel centos fedora\"\nVERSION=\"9.4 (Blue Onyx)\"\nVERSION_CODENAME=onyx\n");
+  EXPECT_EQ(r.id_like, "rhel centos fedora");
+  EXPECT_EQ(r.version_text, "9.4 (Blue Onyx)");
+  EXPECT_EQ(r.codename, "onyx");
+}
+
+TEST(CheckOsVersion, EscapedCharactersInQuotesAreUnescaped) {
+  const auto r = parse_os_release("NAME=\"A \\\"quoted\\\" \\$5 \\\\ name\"\nPRETTY_NAME=\"C:\\temp\\\"\n");
+  EXPECT_EQ(r.distribution_name, "A \"quoted\" $5 \\ name");
+  // Not an escape, and a backslash with nothing after it.
+  EXPECT_EQ(r.pretty, "C:\\temp\\");
+}
