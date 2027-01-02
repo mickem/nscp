@@ -330,7 +330,8 @@ TEST_F(CheckSystemModule, MetricsLevelsDefaultToFullWithEverySectionInheriting) 
   ASSERT_TRUE(load());
 
   EXPECT_EQ(core().default_for(kMetrics, "default"), "full");
-  for (const char *key : {"cpu", "mem", "pressure", "uptime", "cpu_frequency", "temperature", "battery", "network", "process_history"}) {
+  for (const char *key :
+       {"cpu", "mem", "pressure", "uptime", "cpu_frequency", "temperature", "battery", "network", "process_history", "load", "kernel", "meminfo", "os"}) {
     EXPECT_EQ(core().default_for(kMetrics, key), "") << key;
   }
 }

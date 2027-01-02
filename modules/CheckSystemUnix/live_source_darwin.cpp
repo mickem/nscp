@@ -27,6 +27,7 @@
 #include "check_uptime.h"
 #include "collector_source.h"
 #include "mach_stats_darwin.h"
+#include "system_metrics.h"
 
 namespace {
 
@@ -153,6 +154,12 @@ void kernel_stats_check::check_kernel_stats(const PB::Commands::QueryRequestMess
   const kstat_counters none;
   check_kernel_stats_from(request, response, none, none, 1.0, threads);
 }
+
+// Darwin has no /proc/stat and no /proc/meminfo, and no unprivileged counters
+// to stand in for them, so these sections of the metrics stay unpublished.
+system_metrics::kernel_sample system_metrics::read_kernel_sample() { return kernel_sample(); }
+
+std::vector<system_metrics::meminfo_entry> system_metrics::read_meminfo() { return std::vector<meminfo_entry>(); }
 
 bool swap_io_check::read_swap_sample(swap_sample &out, std::string &error) {
   vm_statistics64_data_t stats;

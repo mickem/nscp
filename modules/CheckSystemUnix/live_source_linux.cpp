@@ -22,6 +22,7 @@
 #include "check_swap_io.h"
 #include "check_uptime.h"
 #include "procfs_linux.h"
+#include "system_metrics.h"
 
 using procfs::read_file;
 
@@ -90,6 +91,10 @@ bool swap_io_check::read_swap_sample(swap_sample &out, std::string &error) {
   out.page_size = page_size > 0 ? page_size : 4096;
   return true;
 }
+
+system_metrics::kernel_sample system_metrics::read_kernel_sample() { return parse_proc_stat(read_file("/proc/stat")); }
+
+std::vector<system_metrics::meminfo_entry> system_metrics::read_meminfo() { return parse_meminfo(read_file("/proc/meminfo")); }
 
 long long swap_io_check::read_swap_count() { return count_swaps(read_file("/proc/swaps")); }
 

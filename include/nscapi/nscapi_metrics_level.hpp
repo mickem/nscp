@@ -191,15 +191,22 @@ class policy_holder {
 inline bool is_aggregate_label(const std::string &value) { return value == "total" || value == "_Total"; }
 
 // Whether a metric survives a summary: one with no dimension at all (a count,
-// a loose value) or one whose every dimension is an aggregate. Deciding on the
-// labels rather than on the key is what keeps the rule the same in every
-// section, whatever its keys look like, and what makes a summary a strict
-// subset of full by construction - it only ever removes.
+// a loose value) or one measured on an aggregate. Deciding on the labels
+// rather than on the key is what keeps the rule the same in every section,
+// whatever its keys look like, and what makes a summary a strict subset of
+// full by construction - it only ever removes.
+//
+// One aggregate dimension is enough. A sample can carry a second dimension
+// that is not an instance at all but a breakdown of the value - the `mode` of
+// CPU time, next to the `core` it was measured on - and the total row of such
+// a family is `core="total", mode="user"`: still the aggregate, and still
+// what a summary is there to keep.
 inline bool kept_in_summary(const PB::Metrics::Metric &metric) {
+  if (metric.dims_size() == 0) return true;
   for (const PB::Common::KeyValue &dim : metric.dims()) {
-    if (!is_aggregate_label(dim.value())) return false;
+    if (is_aggregate_label(dim.value())) return true;
   }
-  return true;
+  return false;
 }
 
 // Reduces a section to the metrics kept_in_summary() keeps, preserving their

@@ -52,6 +52,7 @@
 #include "collector_source.h"
 #include "pressure.h"
 #include "system_facts.h"
+#include "system_metrics.h"
 
 namespace sh = nscapi::settings_helper;
 namespace po = boost::program_options;
@@ -63,15 +64,16 @@ namespace {
 // clang-format off
 const nscapi::metrics_level::section_key metrics_sections[] = {
   {"cpu", "CPU METRICS",
-   "Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary keeps the total row (system.cpu.total.*) and drops "
-   "the per-core rows."},
+   "Level for system.cpu, CPU time over the last 5 minutes per core and in total, and the time spent in each mode (user, nice, system, idle "
+   "and, on Linux, iowait, irq, softirq and steal) since boot. summary keeps the total row (system.cpu.total.*) and drops the per-core rows."},
   {"mem", "MEMORY METRICS",
    "Level for system.mem, physical, cached and swap memory. It has no per-instance samples, so summary is the same as full."},
   {"pressure", "PRESSURE METRICS",
    "Level for system.pressure, pressure stall information per resource (cpu, memory, io) and major page faults. The resources are different "
    "things rather than instances that add up, so summary is the same as full."},
   {"uptime", "UPTIME METRICS",
-   "Level for system.uptime, time since boot. It has no per-instance samples, so summary is the same as full."},
+   "Level for system.uptime, time since boot and, on Linux, when the machine booted. It has no per-instance samples, so summary is the same "
+   "as full."},
   {"cpu_frequency", "CPU FREQUENCY METRICS",
    "Level for system.cpu_frequency, the clock frequency of each core. There is no aggregate to keep, so summary is the same as full."},
   {"temperature", "TEMPERATURE METRICS",
@@ -87,6 +89,17 @@ const nscapi::metrics_level::section_key metrics_sections[] = {
   {"process_history", "PROCESS HISTORY METRICS",
    "Level for system.process_history (published only while 'process history' is on). summary keeps the count and running totals and drops the "
    "per-executable rows."},
+  {"load", "LOAD AVERAGE METRICS",
+   "Level for system.load, the load average over 1, 5 and 15 minutes. It has no per-instance samples, so summary is the same as full."},
+  {"kernel", "KERNEL COUNTER METRICS",
+   "Level for system.kernel, what /proc/stat counts for the whole system: context switches, forks, interrupts, and the tasks running and "
+   "blocked (Linux only). It has no per-instance samples, so summary is the same as full."},
+  {"meminfo", "MEMINFO METRICS",
+   "Level for system.meminfo, every line of /proc/meminfo under the kernel's own name for it (Linux only). It has no per-instance samples, "
+   "so summary is the same as full."},
+  {"os", "OPERATING SYSTEM METRICS",
+   "Level for system.os, the kernel (name, release, build, architecture, host name) and the distribution, as strings. It has no per-instance "
+   "samples, so summary is the same as full."},
 };
 // clang-format on
 
@@ -497,6 +510,19 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
   const std::shared_ptr<pdh_thread> collector_ = get_collector();
   if (!collector_) return;
 
+  // The lines of /proc/stat that are not a CPU row, read once for the two
+  // sections that publish them. Empty where the platform has no such table.
+  system_metrics::kernel_sample kernel;
+  if (levels->publishes("uptime") || levels->publishes("kernel")) {
+    try {
+      kernel = system_metrics::read_kernel_sample();
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to read the kernel counters: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to read the kernel counters");
+    }
+  }
+
   if (levels->publishes("cpu")) {
     // CPU metrics: system.cpu.<core>.{idle,user,kernel,total}
     try {
@@ -521,13 +547,16 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
         }
         // The same time as counters, for rate(). There is no total on macOS,
         // where each core's count wraps on its own.
-        for (const collector_calc::cpu_seconds &s : collector_calc::to_cpu_seconds(collector_source::read_cpu_times(), collector_source::ticks_per_second())) {
+        const std::map<std::string, collector_source::cpu_times> cpu_times = collector_source::read_cpu_times();
+        for (const collector_calc::cpu_seconds &s : collector_calc::to_cpu_seconds(cpu_times, collector_source::ticks_per_second())) {
           const std::string name = s.core < 0 ? "total" : "core_" + std::to_string(s.core);
           const instance_scope c = for_instance(cpu, name, "core", core_label(name));
           c.metric("user_seconds").help("CPU time spent in user space since boot").unit("seconds").counter(s.user);
           c.metric("kernel_seconds").help("CPU time spent in the kernel since boot").unit("seconds").counter(s.kernel);
           c.metric("idle_seconds").help("CPU time spent idle since boot, not counting the time spent waiting for I/O").unit("seconds").counter(s.idle);
         }
+        // And mode by mode, with nothing added up: system.cpu.<core>.time.<mode>
+        system_metrics::build_cpu_time_metrics(cpu, system_metrics::to_cpu_mode_seconds(cpu_times, collector_source::ticks_per_second(), &cpu_iowait_));
       }
     } catch (const std::exception &e) {
       NSC_LOG_ERROR(std::string("Failed to fetch cpu metrics: ") + e.what());
@@ -613,6 +642,11 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
         metric(up, "uptime").help("Time since the machine booted, human readable").info(str::format::itos_as_time(value * 1000));
         metric(up, "boot").help("When the machine booted, human readable").info(str::format::format_date(boot));
       }
+      // The kernel's own record of the boot, which does not move by a second
+      // between two readings the way "now minus the uptime" does.
+      if (kernel.boot_time) {
+        metric(up, "boot_time").help("When the machine booted, in seconds since the Unix epoch").unit("seconds").gauge(kernel.boot_time.value());
+      }
     } catch (const std::exception &e) {
       NSC_LOG_ERROR(std::string("Failed to fetch uptime metrics: ") + e.what());
     } catch (...) {
@@ -672,6 +706,53 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
       NSC_LOG_ERROR(std::string("Failed to fetch process history metrics: ") + e.what());
     } catch (...) {
       NSC_LOG_ERROR("Failed to fetch process history metrics");
+    }
+  }
+
+  if (levels->publishes("load")) {
+    // Load average metrics: system.load.{load1,load5,load15}
+    try {
+      system_metrics::load_sample load;
+      if (system_metrics::read_load(load)) system_metrics::build_load_metrics(bundle, load);
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch load metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch load metrics");
+    }
+  }
+
+  if (levels->publishes("kernel")) {
+    // Kernel counter metrics: system.kernel.{context_switches,forks,interrupts,procs_running,procs_blocked}
+    try {
+      system_metrics::build_kernel_metrics(bundle, kernel);
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch kernel metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch kernel metrics");
+    }
+  }
+
+  if (levels->publishes("meminfo")) {
+    // Meminfo metrics: system.meminfo.<Name>
+    try {
+      system_metrics::build_meminfo_metrics(bundle, system_metrics::read_meminfo());
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch meminfo metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch meminfo metrics");
+    }
+  }
+
+  if (levels->publishes("os")) {
+    // Operating system metrics: system.os.{sysname,release,version,machine,nodename,distribution,...}
+    try {
+      system_metrics::uname_info identity;
+      system_metrics::read_uname(identity);
+      system_metrics::build_os_metrics(bundle, identity, os_version::read_os_release());
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch os metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch os metrics");
     }
   }
 

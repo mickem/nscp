@@ -396,6 +396,81 @@ describeWithModules("CheckSystem")("metrics and real-time checks", () => {
     }
   });
 
+  it("publishes what the kernel counts on Linux: CPU modes, load, /proc/stat, meminfo and the OS", async () => {
+    if (!onLinux) return;
+    const modes = ["user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"];
+    const wanted = [
+      ...modes.map((m) => `system.cpu.total.time.${m}`),
+      "system.cpu.core_0.time.user",
+      "system.load.load1",
+      "system.load.load5",
+      "system.load.load15",
+      "system.kernel.context_switches",
+      "system.kernel.forks",
+      "system.kernel.interrupts",
+      "system.kernel.procs_running",
+      "system.uptime.boot_time",
+      "system.meminfo.MemTotal",
+      "system.meminfo.MemFree",
+    ];
+    // Before the first metrics round the endpoint has no map to look in.
+    const described = await poll(
+      () => getJson<DescribedMetrics>(key, "/api/v2/metrics?meta=1"),
+      (d) => d.metrics !== undefined && wanted.every((k) => k in d.metrics),
+    );
+    for (const k of wanted) {
+      expect(typeof described.metrics[k]).toBe("number");
+      expect(described.metrics[k] as number).toBeGreaterThanOrEqual(0);
+      expect(described.metadata[k].help).toBeTruthy();
+    }
+    // CPU time is one counter family in seconds, told apart by core and mode.
+    for (const m of modes) {
+      const meta = described.metadata[`system.cpu.total.time.${m}`];
+      expect(meta.type).toEqual("counter");
+      expect(meta.unit).toEqual("seconds");
+      expect(meta.labels).toEqual({ core: "total", mode: m });
+    }
+    expect(described.metadata["system.cpu.core_0.time.user"].labels).toEqual({
+      core: "0",
+      mode: "user",
+    });
+    // We are running, so something is on the run queue and the machine has
+    // switched context and forked at least once.
+    expect(described.metrics["system.kernel.procs_running"] as number).toBeGreaterThanOrEqual(1);
+    expect(described.metrics["system.kernel.context_switches"] as number).toBeGreaterThan(0);
+    expect(described.metadata["system.kernel.context_switches"].type).toEqual("counter");
+    expect(described.metadata["system.kernel.forks"].type).toEqual("counter");
+    expect(described.metadata["system.kernel.procs_running"].type).toEqual("gauge");
+    expect(described.metadata["system.load.load1"].type).toEqual("gauge");
+    // The boot time is a timestamp, not an age: after 2020 and not in the future.
+    const boot = described.metrics["system.uptime.boot_time"] as number;
+    expect(boot).toBeGreaterThan(1577836800);
+    expect(boot).toBeLessThanOrEqual(Date.now() / 1000);
+    // /proc/meminfo is in kB and published in bytes.
+    const memTotalKb = Number(
+      /^MemTotal:\s+(\d+) kB$/m.exec(fs.readFileSync("/proc/meminfo", "utf8"))?.[1],
+    );
+    expect(described.metrics["system.meminfo.MemTotal"]).toEqual(memTotalKb * 1024);
+    expect(described.metadata["system.meminfo.MemTotal"].unit).toEqual("bytes");
+    // The OS is strings: on the flat map under their own keys.
+    expect(described.metrics["system.os.sysname"]).toEqual("Linux");
+    expect(typeof described.metrics["system.os.release"]).toBe("string");
+
+    const text = await poll(
+      () => getText(key, "/api/v2/openmetrics"),
+      (t) => /^system_cpu_time_seconds_total\{/m.test(t),
+    );
+    expect(text).toMatch(/^# TYPE system_cpu_time_seconds(_total)? counter$/m);
+    expect(text).toMatch(/^system_cpu_time_seconds_total\{core="total",mode="user"\} [\d.e+]+$/m);
+    expect(text).toMatch(/^system_cpu_time_seconds_total\{core="0",mode="iowait"\} [\d.e+]+$/m);
+    expect(text.match(/^# TYPE system_cpu_time_seconds(_total)? /gm) ?? []).toHaveLength(1);
+    expect(text).toMatch(/^system_load_load1 [\d.e+-]+$/m);
+    expect(text).toMatch(/^system_kernel_context_switches_total \d+$/m);
+    expect(text).toMatch(/^system_uptime_boot_time_seconds \d+$/m);
+    expect(text).toMatch(/^system_meminfo_MemTotal_bytes \d+$/m);
+    expect(text).toMatch(/^system_os_info\{.*sysname="Linux".*\} 1$/m);
+  });
+
   it("publishes collector-backed network metrics after warm-up", async () => {
     const metrics = await poll(
       () => getMetrics(key),
