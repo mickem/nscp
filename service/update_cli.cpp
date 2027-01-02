@@ -1,0 +1,544 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#include "update_cli.hpp"
+
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem.hpp>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <net/http/client.hpp>
+#include <onboarding/sync.hpp>
+#include <sstream>
+#include <str/utf8.hpp>
+#include <str/xtos.hpp>
+#include <update/update.hpp>
+
+#ifdef WIN32
+#include <shlobj.h>
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <process/exec_command.hpp>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#endif
+
+namespace fs = boost::filesystem;
+
+namespace {
+
+const int max_redirects = 5;
+// The release listing and the manifest are small; a package is bounded by the
+// size its manifest entry states instead.
+const std::size_t max_document_bytes = 8u * 1024u * 1024u;
+#ifndef WIN32
+// A package manager resolving dependencies over a slow mirror takes a while,
+// but an installer that never returns must not hold the timer forever.
+const int install_timeout_ms = 30 * 60 * 1000;
+#endif
+
+struct update_error : std::runtime_error {
+  explicit update_error(const std::string &what) : std::runtime_error(what) {}
+};
+
+std::string user_agent(const std::string &running_version) { return "NSClient++/" + running_version + " nscp-update"; }
+
+struct transport {
+  const update_cli::options &opts;
+  std::string agent;
+
+  http::http_client_options client_options(const http::parsed_url &url) const {
+    if (url.host.empty() || (url.protocol != "https" && url.protocol != "http")) throw update_error("not an http(s) url");
+    http::http_client_options o(url.protocol, opts.tls_version, opts.verify_mode, opts.ca);
+    o.timeout_seconds_ = opts.timeout_seconds;
+    return o;
+  }
+
+  http::request request(const http::parsed_url &url, const std::string &accept) const {
+    http::request rq("GET", url.host, url.path);
+    rq.add_header("Accept", accept);
+    // The GitHub API refuses a request without one.
+    rq.add_header("User-Agent", agent);
+    return rq;
+  }
+
+  static bool is_redirect(const unsigned int status) { return status == 301 || status == 302 || status == 303 || status == 307 || status == 308; }
+
+  static std::string next_hop(const std::string &url, const http::response &resp) {
+    const auto location = resp.headers_.find("location");
+    std::string next, error;
+    if (!self_update::resolve_redirect(url, location == resp.headers_.end() ? std::string() : location->second, next, error)) throw update_error(error);
+    return next;
+  }
+
+  // A small document, whole, following redirects.
+  std::string get(std::string url, const std::string &accept) const {
+    for (int hop = 0; hop <= max_redirects; ++hop) {
+      try {
+        const http::parsed_url parsed = http::parse_url(url);
+        http::http_client_options o = client_options(parsed);
+        o.max_response_bytes_ = max_document_bytes;
+        http::simple_client client(o);
+        const http::response resp = client.fetch(parsed.host, parsed.port, request(parsed, accept));
+        if (is_redirect(resp.status_code_)) {
+          url = next_hop(url, resp);
+          continue;
+        }
+        if (!resp.is_2xx()) throw update_error("HTTP " + str::xtos(resp.status_code_));
+        return resp.payload_;
+      } catch (const update_error &e) {
+        throw update_error(std::string(e.what()) + " from " + url);
+      } catch (const std::exception &e) {
+        throw update_error(utf8::utf8_from_native(e.what()) + " (" + url + ")");
+      }
+    }
+    throw update_error("too many redirects fetching " + url);
+  }
+
+  // A package, streamed to `file` and hashed on the way so what is verified
+  // is what arrived rather than what is later read back. Stops as soon as
+  // more than `expected_size` bytes have come in. Returns the digest.
+  std::string download(std::string url, const fs::path &file, const unsigned long long expected_size) const {
+    for (int hop = 0; hop <= max_redirects; ++hop) {
+      try {
+        const http::parsed_url parsed = http::parse_url(url);
+        http::simple_client client(client_options(parsed));
+        client.connect_and_send(parsed.host, parsed.port, request(parsed, "application/octet-stream"));
+        boost::asio::streambuf buffer;
+        const http::response resp = client.read_result(buffer);
+        if (is_redirect(resp.status_code_)) {
+          url = next_hop(url, resp);
+          continue;
+        }
+        if (!resp.is_2xx()) throw update_error("HTTP " + str::xtos(resp.status_code_));
+        const auto encoding = resp.headers_.find("transfer-encoding");
+        if (encoding != resp.headers_.end() && !boost::iequals(encoding->second, "identity"))
+          throw update_error("the server sent the package with Transfer-Encoding " + encoding->second + ", which is not supported");
+
+        std::ofstream out(file.string().c_str(), std::ios::binary | std::ios::trunc);
+        if (!out) throw update_error("cannot write " + file.string());
+        onboarding::sha256_stream digest;
+        unsigned long long received = 0;
+        const auto drain = [&]() {
+          const std::size_t n = buffer.size();
+          if (n == 0) return;
+          const std::string chunk(boost::asio::buffers_begin(buffer.data()), boost::asio::buffers_end(buffer.data()));
+          buffer.consume(n);
+          received += n;
+          if (received > expected_size) throw update_error("the download is larger than the " + str::xtos(expected_size) + " bytes the manifest lists");
+          digest.update(chunk);
+          out.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+          if (!out) throw update_error("failed writing " + file.string() + " (disk full?)");
+        };
+        drain();
+        boost::system::error_code error;
+        while (client.is_open() && client.read_some(buffer, error)) drain();
+        drain();
+        out.close();
+        if (!out) throw update_error("failed writing " + file.string() + " (disk full?)");
+        if (received != expected_size)
+          throw update_error("the download ended after " + str::xtos(received) + " of " + str::xtos(expected_size) + " bytes" +
+                             (error && error != boost::asio::error::eof ? ": " + utf8::utf8_from_native(error.message()) : std::string()));
+        return digest.hex_final();
+      } catch (const update_error &e) {
+        throw update_error(std::string(e.what()) + " from " + url);
+      } catch (const std::exception &e) {
+        throw update_error(utf8::utf8_from_native(e.what()) + " (" + url + ")");
+      }
+    }
+    throw update_error("too many redirects fetching " + url);
+  }
+};
+
+std::string read_text_file(const std::string &path) {
+  std::ifstream in(path.c_str(), std::ios::binary);
+  if (!in) throw update_error("cannot read " + path);
+  std::ostringstream os;
+  os << in.rdbuf();
+  return os.str();
+}
+
+self_update::platform detect_platform() {
+  self_update::platform p;
+#if defined(_M_ARM64) || defined(__aarch64__)
+  p.arch = "arm64";
+#elif defined(_M_X64) || defined(__x86_64__)
+  p.arch = "x64";
+#elif defined(_M_IX86) || defined(__i386__)
+  p.arch = "x86";
+#else
+  p.arch = "unknown";
+#endif
+#if defined(WIN32)
+  p.os = "windows";
+#ifdef NSCP_UPDATE_LEGACY_WINDOWS
+  p.legacy_windows = true;
+#endif
+#elif defined(__APPLE__)
+  p.os = "macos";
+#elif defined(__linux__)
+  p.os = "linux";
+  for (const char *file : {"/etc/os-release", "/usr/lib/os-release"}) {
+    std::ifstream in(file);
+    if (!in) continue;
+    std::ostringstream os;
+    os << in.rdbuf();
+    self_update::parse_os_release(os.str(), p);
+    break;
+  }
+#else
+  p.os = "unknown";
+#endif
+  return p;
+}
+
+bool can_install(std::string &why) {
+#ifdef WIN32
+  if (!IsUserAnAdmin()) {
+    why = "Installing an update needs an elevated prompt (Run as administrator), or the SYSTEM account.";
+    return false;
+  }
+#else
+  if (::geteuid() != 0) {
+    why = "Installing an update needs root: run it with sudo, or enable nsclient-update.timer.";
+    return false;
+  }
+#endif
+  return true;
+}
+
+#ifndef WIN32
+// Where a system tool lives, looked up in the system directories rather than
+// through $PATH: this runs as root, and what it runs must not depend on the
+// environment of whoever - or whatever - started it. Empty when it is absent.
+std::string find_tool(const std::string &tool) {
+  for (const char *dir : {"/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/"}) {
+    const std::string candidate = dir + tool;
+    if (::access(candidate.c_str(), X_OK) == 0) return candidate;
+  }
+  return "";
+}
+
+std::string self_path() {
+#if defined(__APPLE__)
+  char buffer[4096];
+  uint32_t size = sizeof(buffer);
+  if (_NSGetExecutablePath(buffer, &size) == 0) return buffer;
+  return "";
+#else
+  // Read before the package is replaced: afterwards the link names the
+  // deleted file, while this path names whatever the package put there.
+  boost::system::error_code ec;
+  const fs::path self = fs::read_symlink("/proc/self/exe", ec);
+  return ec ? std::string() : self.string();
+#endif
+}
+
+// Whether the package manager knows an installed `nscp` package. A build from
+// source or an unpacked archive has nothing for a package to replace:
+// installing one would put a second agent next to it.
+bool installed_from_package(const self_update::package_kind kind) {
+  if (kind == self_update::package_kind::deb) {
+    const std::string tool = find_tool("dpkg-query");
+    if (tool.empty()) return false;
+    const system_exec::exec_result r = system_exec::run({tool, "-W", "-f=${Status}", "nscp"});
+    return r.started && r.exit_code == 0 && r.output.find("install ok installed") != std::string::npos;
+  }
+  if (kind == self_update::package_kind::rpm) {
+    const std::string tool = find_tool("rpm");
+    if (tool.empty()) return false;
+    const system_exec::exec_result r = system_exec::run({tool, "-q", "nscp"});
+    return r.started && r.exit_code == 0;
+  }
+  return true;
+}
+#endif
+
+#ifdef WIN32
+std::wstring quote(const std::string &arg) {
+  const std::wstring w = utf8::cvt<std::wstring>(arg);
+  return w.find(L' ') == std::wstring::npos ? w : L"\"" + w + L"\"";
+}
+
+// Start the installer and let go of it. It cannot be waited for: it replaces
+// nscp.exe, and a running nscp.exe is a file in use that Windows Installer
+// then defers to the next reboot.
+void start_detached(const std::vector<std::string> &argv) {
+  // msiexec by its full path: CreateProcess would otherwise look in this
+  // program's folder and the current directory before the system one, and
+  // this runs elevated.
+  wchar_t system_dir[MAX_PATH + 1] = {};
+  const UINT length = GetSystemDirectoryW(system_dir, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) throw update_error("cannot find the Windows system directory");
+  std::wstring command_line = L"\"" + std::wstring(system_dir) + L"\\" + utf8::cvt<std::wstring>(argv.front()) + L".exe\"";
+  for (std::size_t i = 1; i < argv.size(); ++i) command_line += L" " + quote(argv[i]);
+  std::vector<wchar_t> mutable_line(command_line.begin(), command_line.end());
+  mutable_line.push_back(L'\0');
+  STARTUPINFOW si = {};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi = {};
+  const DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+  // Out of the job first - Task Scheduler and some remote shells run us in
+  // one that ends its processes with us - and without that where the job
+  // does not allow leaving it.
+  BOOL ok = CreateProcessW(nullptr, mutable_line.data(), nullptr, nullptr, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &si, &pi);
+  if (!ok) ok = CreateProcessW(nullptr, mutable_line.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi);
+  if (!ok) throw update_error("failed to start msiexec: error " + str::xtos(GetLastError()));
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+}
+#endif
+
+fs::path prepare_directory(const update_cli::options &opts, bool &is_temporary) {
+  boost::system::error_code ec;
+  if (!opts.directory.empty()) {
+    is_temporary = false;
+    const fs::path dir(opts.directory);
+    fs::create_directories(dir, ec);
+    if (!fs::is_directory(dir)) throw update_error("cannot use " + dir.string() + " as the download directory");
+    return dir;
+  }
+  // A fresh directory only this account can enter: the package sits in it
+  // between being verified and being installed, and nobody else may be able
+  // to swap it in that window.
+  is_temporary = true;
+  const fs::path dir = fs::temp_directory_path() / fs::unique_path("nscp-update-%%%%-%%%%-%%%%-%%%%");
+  if (!fs::create_directory(dir, ec) || ec) throw update_error("cannot create " + dir.string() + (ec ? ": " + utf8::utf8_from_native(ec.message()) : ""));
+#ifndef WIN32
+  if (::chmod(dir.string().c_str(), 0700) != 0) throw update_error("cannot restrict " + dir.string());
+#endif
+  return dir;
+}
+
+std::string releases_url(const update_cli::options &opts) {
+  std::string url = opts.url;
+  while (!url.empty() && url.back() == '/') url.pop_back();
+  // Only a url that names the release collection is extended; anything else
+  // (a mirror serving one static document) is fetched as given.
+  if (!boost::algorithm::ends_with(url, "/releases")) return url;
+  if (!opts.to.empty()) return url + "/tags/" + opts.to;
+  // /releases/latest is the newest stable release; the list is needed only
+  // to see pre-releases.
+  return opts.include_prerelease ? url : url + "/latest";
+}
+
+}  // namespace
+
+int update_cli::run(const options &opts, const std::string &running_version, std::ostream &out, std::ostream &err) {
+  fs::path directory;
+  bool temporary_directory = false;
+  const auto cleanup = [&directory, &temporary_directory]() {
+    if (!temporary_directory || directory.empty()) return;
+    boost::system::error_code ec;
+    fs::remove_all(directory, ec);
+  };
+  try {
+    self_update::version running;
+    if (!self_update::parse_version(running_version, running)) {
+      err << "Cannot tell which version this is (" << running_version << "): not updating a build without a release version." << std::endl;
+      return 1;
+    }
+    if (!opts.to.empty()) {
+      self_update::version wanted;
+      if (!self_update::parse_version(opts.to, wanted) || wanted.to_string() != opts.to) {
+        err << "--to takes a release version such as 0.30.3, not '" << opts.to << "'." << std::endl;
+        return 1;
+      }
+    }
+    const bool installing = !opts.check && !opts.download_only;
+
+    // Everything that can be refused without touching the network first: an
+    // hourly timer on a host that can never update should not download the
+    // release listing to find that out.
+    std::vector<std::string> keys;
+    if (opts.public_key_files.empty()) {
+      keys = self_update::release_public_keys();
+    } else {
+      for (const std::string &file : opts.public_key_files) keys.push_back(read_text_file(file));
+    }
+    if (keys.empty() && !opts.check) {
+      err << "This build carries no release signing key, so it cannot verify an update." << std::endl;
+      err << "Pass the key the release was signed with: --public-key <file.pem>." << std::endl;
+      return 1;
+    }
+    std::string suffix = opts.asset;
+    if (suffix.empty() && !opts.check) {
+      std::string why;
+      if (!self_update::select_asset_suffix(detect_platform(), suffix, why)) {
+        err << "Cannot choose a package for this host: " << why << "." << std::endl;
+        return 1;
+      }
+    }
+    if (installing) {
+      std::string why;
+      if (!can_install(why)) {
+        err << why << std::endl;
+        err << "Use --check to only look for an update, or --download-only to fetch and verify the package." << std::endl;
+        return 1;
+      }
+    }
+
+    const transport http{opts, user_agent(running.to_string())};
+
+    self_update::release release;
+    std::string error;
+    if (!self_update::parse_release(http.get(releases_url(opts), "application/vnd.github+json"), opts.include_prerelease, release, error)) {
+      err << "Cannot read the release listing: " << error << "." << std::endl;
+      return 1;
+    }
+    self_update::version latest;
+    if (!self_update::parse_version(release.tag, latest)) {
+      err << "The release is tagged '" << release.tag << "', which is not a version." << std::endl;
+      return 1;
+    }
+    const std::string latest_version = latest.to_string();
+    const int order = self_update::compare(latest, running);
+    if (order == 0 || (order < 0 && opts.to.empty())) {
+      out << "NSClient++ " << running.to_string() << " is up to date";
+      if (order < 0) out << " (the latest release is " << latest_version << ")";
+      out << "." << std::endl;
+      return 0;
+    }
+    if (order < 0 && !opts.allow_downgrade) {
+      err << latest_version << " is older than the running " << running.to_string() << ". Pass --allow-downgrade to go back to it." << std::endl;
+      return 1;
+    }
+    out << (order > 0 ? "Update available: " : "Downgrade: ") << running.to_string() << " -> " << latest_version << std::endl;
+    if (opts.check) return 0;
+
+    // The manifest: the one thing that is trusted, once its signature holds.
+    const std::string manifest_name = self_update::manifest_file_name(latest_version);
+    const std::string manifest_url = release.url_of(manifest_name);
+    const std::string signature_url = release.url_of(manifest_name + ".sig");
+    if (manifest_url.empty() || signature_url.empty()) {
+      err << "Release " << latest_version << " has no signed manifest (" << manifest_name << " and " << manifest_name
+          << ".sig), so it cannot be verified. Releases older than the self-update feature have none: install it by hand." << std::endl;
+      return 1;
+    }
+    const std::string manifest_bytes = http.get(manifest_url, "application/octet-stream");
+    const std::string signature = http.get(signature_url, "application/octet-stream");
+    if (!self_update::verify_manifest(keys, manifest_bytes, signature, error)) {
+      err << "Refusing release " << latest_version << ": its manifest is not signed by the release key (" << error << ")." << std::endl;
+      return 1;
+    }
+    self_update::manifest manifest;
+    if (!self_update::parse_manifest(manifest_bytes, manifest, error)) {
+      err << "Refusing release " << latest_version << ": " << error << "." << std::endl;
+      return 1;
+    }
+    // A validly signed manifest of another release, served under this tag, is
+    // how a downgrade would be smuggled past the version check above.
+    if (manifest.version != latest_version) {
+      err << "Refusing release " << latest_version << ": its manifest is for " << manifest.version << "." << std::endl;
+      return 1;
+    }
+
+    const std::string asset_name = self_update::asset_file_name(latest_version, suffix);
+    const self_update::manifest_asset *asset = manifest.find(asset_name);
+    if (asset == nullptr) {
+      err << "Release " << latest_version << " has no " << asset_name << " in its manifest: no package was built for this host." << std::endl;
+      return 1;
+    }
+    const self_update::package_kind kind = self_update::kind_of(asset_name);
+    if (installing && kind == self_update::package_kind::unknown) {
+      err << asset_name << " is not an installable package. Use --download-only to fetch it." << std::endl;
+      return 1;
+    }
+#ifndef WIN32
+    if (installing && !installed_from_package(kind)) {
+      err << "This host has no installed 'nscp' package for " << asset_name
+          << " to upgrade: the agent was built from source or unpacked from an archive. Not installing a second copy next to it." << std::endl;
+      return 1;
+    }
+#endif
+    const std::string asset_url = release.url_of(asset_name);
+    if (asset_url.empty()) {
+      err << "Release " << latest_version << " lists " << asset_name << " in its manifest but does not offer it for download." << std::endl;
+      return 1;
+    }
+
+    directory = prepare_directory(opts, temporary_directory);
+    const fs::path file = directory / asset_name;
+    out << "Downloading " << asset_name << " (" << asset->size << " bytes)" << std::endl;
+    const std::string digest = http.download(asset_url, file, asset->size);
+    if (digest != asset->sha256) {
+      boost::system::error_code ec;
+      fs::remove(file, ec);
+      cleanup();
+      err << "Refusing " << asset_name << ": its SHA-256 is " << digest << ", the signed manifest lists " << asset->sha256 << "." << std::endl;
+      return 1;
+    }
+    out << "Verified " << asset_name << " against the signed manifest (sha256 " << digest << ")" << std::endl;
+
+    if (opts.download_only) {
+      // The caller asked for the file, so it stays, temporary directory or not.
+      out << "Downloaded to " << file.string() << std::endl;
+      return 0;
+    }
+
+#ifdef WIN32
+    const fs::path log = directory / (asset_name + ".log");
+    start_detached(self_update::install_command(kind, file.string(), log.string(), self_update::installer_tools()));
+    // Not "installed": the installer has only been started, and it cannot be
+    // waited for (see start_detached). The version is what tells.
+    out << "Started the installer for " << latest_version << ". It stops the service, replaces the files and starts it again." << std::endl;
+    out << "Check the result with `nscp --version` in a minute; the installer log is " << log.string() << std::endl;
+    return 0;
+#else
+    self_update::installer_tools tools;
+    tools.apt_get = !find_tool("apt-get").empty();
+    tools.dnf = !find_tool("dnf").empty();
+    tools.yum = !find_tool("yum").empty();
+    const std::string self = self_path();
+    std::vector<std::string> command = self_update::install_command(kind, file.string(), "", tools);
+    // install_command names the tool; run it from where the system keeps it.
+    if (command.front().find('/') == std::string::npos) {
+      const std::string tool = find_tool(command.front());
+      if (tool.empty()) {
+        cleanup();
+        err << "Cannot install " << asset_name << ": there is no " << command.front() << " on this host." << std::endl;
+        return 1;
+      }
+      command.front() = tool;
+    }
+    ::setenv("DEBIAN_FRONTEND", "noninteractive", 1);
+    out << "Installing with " << command.front() << std::endl;
+    const system_exec::exec_result result = system_exec::run(command, install_timeout_ms, 1024 * 1024, true);
+    cleanup();
+    if (!result.started || result.exit_code != 0) {
+      err << "The installer failed";
+      if (result.timed_out)
+        err << " (gave up after " << install_timeout_ms / 60000 << " minutes)";
+      else if (result.started)
+        err << " (exit code " << result.exit_code << ")";
+      else
+        err << " to start (" << result.failure << ")";
+      err << ":" << std::endl << result.output << result.error_output << std::endl;
+      return 1;
+    }
+    // The installer exiting 0 says the package manager is content, not that
+    // the agent on disk is the new one. Ask the binary.
+    if (!self.empty()) {
+      const system_exec::exec_result installed = system_exec::run({self, "--version"});
+      self_update::version now;
+      const std::size_t marker = installed.output.find("Version: ");
+      if (marker == std::string::npos || !self_update::parse_version(installed.output.substr(marker + 9), now) || self_update::compare(now, latest) != 0) {
+        err << "The installer reported success, but " << self << " is not version " << latest_version << ":" << std::endl
+            << (installed.output.empty() ? "(no answer)" : installed.output) << std::endl;
+        return 1;
+      }
+    }
+    out << "Updated NSClient++ " << running.to_string() << " -> " << latest_version << std::endl;
+    return 0;
+#endif
+  } catch (const std::exception &e) {
+    cleanup();
+    err << "Update failed: " << utf8::utf8_from_native(e.what()) << std::endl;
+    return 1;
+  }
+}

@@ -10,6 +10,8 @@ on:
       - 'packaging/**'
       - 'files/nsclient.service.in'
       - 'files/nsclient-cert-renew.*'
+      - 'files/nsclient-update.*'
+      - 'libs/update/release_keys.cpp'
       - 'files/deb/**'
       - 'files/rpm/**'
       - '.github/workflows/test-packaging.yml'
@@ -18,6 +20,8 @@ on:
       - 'packaging/**'
       - 'files/nsclient.service.in'
       - 'files/nsclient-cert-renew.*'
+      - 'files/nsclient-update.*'
+      - 'libs/update/release_keys.cpp'
       - 'files/deb/**'
       - 'files/rpm/**'
       - '.github/workflows/test-packaging.yml'
@@ -40,7 +44,7 @@ jobs:
       - name: Run packaging-script unit tests
         working-directory: packaging/scripts
         run: |
-          python -m unittest test_render_templates test_verify_manifest_hashes -v
+          python -m unittest test_render_templates test_verify_manifest_hashes test_release_manifest -v
 
   test-service-unit:
     # A hosted runner rather than a container: this starts a real unit, so it
@@ -58,3 +62,6 @@ jobs:
       # them, and runs the ExecStart restart logic against stand-ins.
       - name: Check the certificate renewal units
         run: ./packaging/scripts/test_cert_renew_units.sh
+
+      - name: Check the self-update units
+        run: ./packaging/scripts/test_update_units.sh

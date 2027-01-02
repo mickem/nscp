@@ -1,0 +1,197 @@
+# Updating the agent (`nscp update`)
+
+NSClient++ can update itself: `nscp update` finds the latest release, verifies
+it, and installs the package built for the host it runs on. It is a command,
+not something the service does in the background - run it by hand, or have the
+operating system's scheduler run it periodically.
+
+<!-- @formatter:off -->
+!!! warning "Experimental"
+    Self-update is new. Its options and output may still change, and it is off
+    unless you run the command or enable the scheduled job yourself.
+<!-- @formatter:on -->
+
+For what changes between versions, and what to check before moving to a new
+one, see [Upgrading](upgrading.md).
+
+## Quick start
+
+```
+nscp update --check     # is there a newer release? needs no privileges
+sudo nscp update        # Linux, macOS: download, verify, install
+nscp update             # Windows: from an elevated prompt
+```
+
+`nscp update` exits 0 when the host is already up to date or the update was
+installed, and 1 on any failure - so a scheduler that reports failed jobs tells
+you when an update did not go through.
+
+## What it does
+
+1. **Finds the release.** It asks the GitHub releases API for the newest stable
+   release (`--prerelease` also considers pre-releases, `--to 0.31.0` names a
+   version). If that is not newer than the running agent it stops.
+2. **Verifies the release manifest.** Every release carries
+   `NSCP-<version>-manifest.json`, listing the SHA-256 and size of each
+   package, and a signature over it made with the project's release key. The
+   agent carries the public half of that key and refuses a manifest it did not
+   sign.
+3. **Chooses the package** for this host: the MSI for the Windows architecture,
+   the `.deb` or `.rpm` for the distribution release, the `.pkg` on macOS.
+4. **Downloads and verifies the package** against the manifest: the size must
+   match and so must the SHA-256, computed while the bytes arrive.
+5. **Installs it** with the platform's own installer, which also restarts the
+   service:
+
+    | Platform | Installer |
+    |----------|-----------|
+    | Windows | `msiexec /i <package> /qn /norestart` |
+    | Debian, Ubuntu | `apt-get install -y <package>` (`dpkg -i` where there is no `apt-get`) |
+    | Rocky, RHEL and relatives | `dnf install -y <package>` (`yum`, then `rpm -U`) |
+    | macOS | `installer -pkg <package> -target /` |
+
+6. **Checks the result.** On Linux and macOS it asks the installed binary for
+   its version and fails if that is not the new one. On Windows the installer
+   is started and left to finish on its own - it has to replace the very
+   `nscp.exe` that started it - so the command reports where the installer log
+   is, and `nscp --version` a minute later tells whether it worked.
+
+The configuration is kept, as on any package upgrade: the installers leave
+`nsclient.ini` and the files next to it alone.
+
+### What it trusts
+
+Only the release key. The server the release is listed on, the server the
+package comes from and the connection to both are treated as untrusted, which
+is why a mirror works (`--url`) and why a tampered package, a swapped manifest
+or a redirect to another host are all refused rather than installed.
+
+An older release is never installed on its own, whatever the server offers: a
+server that answers with an old release only makes the agent say it is up to
+date. Going back is something you ask for, with `--to <version>
+--allow-downgrade`.
+
+The key is built into the agent, not read from `nsclient.ini`. The service
+account may be allowed to write the configuration, and the update runs as root
+or SYSTEM: a key or a download location taken from the configuration would let
+the service account choose what gets installed. For the same reason the
+options live on the command line of the scheduled job.
+
+### Where it will not update
+
+- **A host no package is built for.** Packages are linked against one
+  distribution release; `nscp update` refuses a host it has no package for
+  rather than install a neighbouring one. `--asset` overrides the choice for a
+  derivative you know to be compatible, e.g.
+  `--asset ubuntu-24.04-amd64.deb`.
+- **An agent not installed from a package.** On Linux, a build from source or
+  an unpacked archive has no `nscp` package to upgrade, and is refused.
+- **A release without a signed manifest.** That is every release older than
+  this feature; install those by hand.
+- **Installs managed by something else.** If winget, Chocolatey, Scoop, a
+  package repository or a configuration management tool installs the agent,
+  keep updating it there. `nscp update` installs the MSI or package directly,
+  and that tool's records then no longer match what is on disk. A Scoop
+  install in particular is an unpacked archive, not an MSI.
+
+## Running it on a schedule
+
+### Linux (systemd)
+
+The packages install a timer that runs `nscp update` once a day, at a time
+randomised over twelve hours so a fleet neither asks in the same minute nor
+restarts together. It is installed but not enabled:
+
+```
+sudo systemctl enable --now nsclient-update.timer
+```
+
+`systemctl status nsclient-update.service` and `journalctl -u
+nsclient-update.service` show the last run; the unit is left failed when an
+update did not go through, which is the thing to alert on.
+
+To change what it runs - a mirror, a pinned version, pre-releases - override
+the command with a drop-in (`sudo systemctl edit nsclient-update.service`):
+
+```
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/nscp update --url https://mirror.example.com/nscp/releases
+```
+
+### Windows (Task Scheduler)
+
+Create a task that runs as SYSTEM. Weekly, on a night of your choosing:
+
+```
+schtasks /create /tn "NSClient++ update" /ru SYSTEM /rl HIGHEST ^
+    /sc weekly /d SUN /st 03:00 ^
+    /tr "\"C:\Program Files\NSClient++\nscp.exe\" update"
+```
+
+The installer's verbose log is written next to the downloaded package, in a
+folder under the temporary directory of the account that ran the update
+(`C:\Windows\Temp\nscp-update-…` for SYSTEM). The package and its log are left
+there after the update; remove old ones when you tidy that directory.
+
+### macOS (launchd)
+
+Run it from a LaunchDaemon, which runs as root. Save this as
+`/Library/LaunchDaemons/com.nsclient.nscp.update.plist`, adjust the path to
+where `nscp` is installed, and load it with `sudo launchctl bootstrap system
+/Library/LaunchDaemons/com.nsclient.nscp.update.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.nsclient.nscp.update</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/sbin/nscp</string>
+    <string>update</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>3</integer></dict>
+</dict>
+</plist>
+```
+
+## Options
+
+| Option | Meaning |
+|--------|---------|
+| `--check` | Only report whether a newer release exists. Needs no privileges, installs nothing. |
+| `--download-only` | Download the package and verify it against the signed manifest, but do not install it. |
+| `--dir <path>` | Download the package here and leave it. Default: a private temporary directory. |
+| `--to <version>` | Update to this version instead of the latest. |
+| `--allow-downgrade` | With `--to`: install a version older than the running one. |
+| `--prerelease` | Also consider pre-releases. |
+| `--asset <suffix>` | The package to take, as the part of its file name after `NSCP-<version>-`. |
+| `--url <url>` | Where releases are listed: a GitHub-style releases API url. Default `https://api.github.com/repos/mickem/nscp/releases`. |
+| `--public-key <file>` | PEM file with the Ed25519 public key release manifests must be signed by, instead of the key built into the agent. Repeatable. |
+| `--ca`, `--tls-version`, `--verify` | TLS settings for the download. Default: verify against the platform CA bundle, TLS 1.2 or later. |
+| `--timeout <seconds>` | How long a single read or write to the server may take. Default 60. |
+
+## Using a mirror
+
+A host without access to GitHub can update from a server of your own. Serve,
+over http or https:
+
+- a JSON document shaped like the GitHub release listing - `tag_name`, and an
+  `assets` array of `name` and `browser_download_url` - at
+  `<url>/latest` (and at `<url>/tags/<version>` if you use `--to`), where
+  `<url>` ends in `/releases`; any other `--url` is fetched exactly as given;
+- the release's `NSCP-<version>-manifest.json`, its `.sig`, and the packages,
+  unchanged, at the urls the listing names.
+
+The manifest and signature are the ones from the project's release: the mirror
+does not need, and must not have, the signing key.
+
+## How it relates to `check_nscp_update`
+
+[`check_nscp_update`](../reference/check/CheckNSCP.md#check_nscp_update) is a
+check: it tells your monitoring that a host is behind. `nscp update` is what
+brings it up to date. They are independent - the check needs no privileges and
+changes nothing.

@@ -53,7 +53,8 @@ place of both, see [Migrating from the Icinga 2 Windows Agent](../scenarios/migr
 4. Installed by PowerShell from its own repositories; the framework, the plugins and each add-on are separate
    components.
 5. The Windows package includes plugins; on Linux they come from the distribution's `monitoring-plugins`.
-6. `check_nscp_update` reports a new release; installing it is up to you.
+6. `check_nscp_update` reports a new release; `nscp update` installs it, by hand or from a scheduled job you enable
+   (see [Updating the agent](../setup/updating.md)).
 
 See [Supported platforms](../setup/supported-platforms.md) and [Installing](../setup/installing.md).
 
