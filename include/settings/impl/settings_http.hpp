@@ -487,7 +487,9 @@ class settings_http : public settings::settings_interface_impl {
           if (!boost::filesystem::exists(tr.parent_path())) {
             boost::filesystem::create_directories(tr.parent_path());
           }
-          get_logger()->error("settings", __FILE__, __LINE__, "Unzip to:: " + tr.string());
+          // Debug: this is progress, not a problem, and the installer treats an
+          // error-level line while loading as a configuration that failed.
+          get_logger()->debug("settings", __FILE__, __LINE__, "Unzip to:: " + tr.string());
           if (!mz_zip_reader_is_file_a_directory(&zip_archive, i)) {
             mz_zip_reader_extract_to_file(&zip_archive, i, tr.string().c_str(), 0);
           }

@@ -8,8 +8,9 @@
 # the service at boot.
 #
 # If that export is missing, or the fetch fails or is reported as an error, the
-# installer falls back to a local ini and boot.ini does not carry the URL - so
-# asserting on the URL here is what makes the whole chain testable.
+# install now fails (see remote-config-not-loadable); it used to fall back to a
+# local ini without saying so. Either way boot.ini carrying the URL is what
+# shows the whole chain worked.
 command_line: ["msiexec.exe", "/i", "$MSI-FILE", "/qn", "/l*", "log.txt", "ADDLOCAL=ALL", "CONFIGURATION_TYPE=https://raw.githubusercontent.com/mickem/nscp/refs/heads/main/tests/msi/nsclient.ini" ]
 replace_password: true
 boot.ini: |

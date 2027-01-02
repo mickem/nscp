@@ -1,0 +1,16 @@
+# A configuration named on the command line that cannot be loaded fails the
+# install.
+#
+# It used to succeed. With no configuration on the host yet the installer took
+# the failed fetch for "there is no configuration", exited 0, wrote a default
+# local nsclient.ini and dropped every other property on the command line -
+# so ALLOWED_HOSTS and CONF_NRPE below went nowhere either, and the only trace
+# was in the verbose log. Reported with a settings server whose certificate the
+# machine did not trust (discussion #1315).
+#
+# Nothing listens on port 1, so the fetch fails without depending on the
+# network or on what any real server's certificate looks like.
+command_line: ["msiexec.exe", "/i", "$MSI-FILE", "/qn", "/l*", "log.txt", "ADDLOCAL=ALL", "CONFIGURATION_TYPE=https://127.0.0.1:1/nsclient.ini", "ALLOWED_HOSTS=1.2.3.4", "CONF_NRPE=1" ]
+expect_failure:
+  log:
+    - "The configuration given on the command line (https://127.0.0.1:1/nsclient.ini) could not be loaded"

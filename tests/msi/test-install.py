@@ -2,7 +2,7 @@ from os import path, listdir, environ
 from glob import glob
 from argparse import ArgumentParser
 
-from helpers import ensure_uninstalled, read_config, install, compare_file, create_upgrade_config, validate_files, validate_files_absent, resolve_folder, validate_secured, generate_certificates, validate_copied_files, validate_masked_values
+from helpers import ensure_uninstalled, read_config, install, install_expecting_failure, compare_file, create_upgrade_config, validate_files, validate_files_absent, resolve_folder, validate_secured, generate_certificates, validate_copied_files, validate_masked_values
 
 # Argument parsing for test selection
 parser = ArgumentParser(description="Run NSCP MSI installer tests.")
@@ -59,6 +59,20 @@ for test_case_file in test_cases:
 
     if test_case.get('certificates'):
         generate_certificates(TEST_DATA_FOLDER)
+
+    if 'expect_failure' in test_case:
+        # The install itself has to fail, so there is no configuration to
+        # compare: the exit code, the empty install folder and the reason in
+        # the log are the whole assertion. `expect_failure.log` lists the text
+        # the log must contain.
+        if not install_expecting_failure(msi_file, target_folder, test_case["command_line"], test_case['expect_failure'].get('log', []), TEST_DATA_FOLDER):
+            print("! Test failed.", flush=True)
+            failure = True
+            results.append((test_case_file, False))
+            break
+        ensure_uninstalled(msi_file, target_folder)
+        results.append((test_case_file, True))
+        continue
 
     install(msi_file, target_folder, test_case["command_line"], TEST_DATA_FOLDER)
 

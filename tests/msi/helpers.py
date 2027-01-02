@@ -247,6 +247,53 @@ def install(msi_file, target_folder, command_line, test_data_folder=None):
         exit(1)
 
 
+def install_expecting_failure(msi_file, target_folder, command_line, expected_log, test_data_folder=None):
+    """Run an install a test case says has to FAIL, and check that it did.
+
+    For a test case with `expect_failure:`. A failed install is the contract
+    here, not an accident: an install that names a configuration it cannot load
+    used to exit 0 with a default configuration and none of what was asked for.
+    So three things are asserted - a non-zero exit code, nothing left in the
+    install folder (the failure comes before any file is copied, and a later
+    one is rolled back), and the reason in the log, where an operator looks.
+    """
+    command_line = list(map(lambda x: x.replace("$MSI-FILE", msi_file), command_line))
+    if test_data_folder:
+        command_line = list(map(lambda x: x.replace("$TEST-DATA", test_data_folder), command_line))
+    print(f"- Installing NSClient++ (expecting the install to fail): {' '.join(command_line)}", flush=True)
+    try:
+        return_code = run_with_timeout(command_line)
+    except CalledProcessError as e:
+        return_code = e.returncode
+    except Exception as e:
+        print(f"! Install could not be run: {e}", flush=True)
+        print_install_log()
+        return False
+
+    if return_code == 0:
+        print("! The install succeeded, but this test case expects it to fail.", flush=True)
+        print_install_log()
+        return False
+    print(f"- The install failed as expected, exit code: {return_code}", flush=True)
+
+    if path.exists(path.join(target_folder, "nscp.exe")):
+        print(f"! The failed install left nscp.exe behind in: {target_folder}", flush=True)
+        return False
+
+    log_file = "log.txt"
+    content = read_and_remove_bom(log_file) if path.exists(log_file) else ""
+    ok = True
+    for text in expected_log:
+        if text in content:
+            print(f"- The log says why: {text}", flush=True)
+        else:
+            print(f"! The log does not contain: {text}", flush=True)
+            ok = False
+    if not ok:
+        print_install_log()
+    return ok
+
+
 # The stored form nscp/password_hash.cpp writes: pbkdf2-sha256, iterations,
 # salt and hash, the last two as hex.
 HASHED_PASSWORD = re_compile(r"^pbkdf2-sha256\$\d+\$[0-9a-fA-F]+\$[0-9a-fA-F]+$")
