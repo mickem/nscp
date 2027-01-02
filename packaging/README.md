@@ -47,6 +47,36 @@ re-published. If you need tag-locked templates, change
 `actions/checkout@v6` in each publish workflow to use
 `ref: ${{ github.event.release.tag_name }}`.
 
+## The release manifest (`nscp update`)
+
+`release.yml` also writes `NSCP-<version>-manifest.json` - the SHA-256 and size
+of every package - and signs it, attaching both files to the draft. It is what
+`nscp update` verifies before it installs anything (see
+[Updating the agent](../docs/docs/setup/updating.md));
+[`scripts/release_manifest.py`](scripts/release_manifest.py) creates, signs and
+verifies it, and needs only Python and the `openssl` command line.
+
+The signing key is an Ed25519 key pair made once:
+
+```
+openssl genpkey -algorithm ed25519 -out release-manifest-key.pem
+openssl pkey -in release-manifest-key.pem -pubout
+```
+
+* The **private** key goes into the `RELEASE_MANIFEST_KEY` repository secret
+  (the whole PEM file), and into an offline backup. Nowhere else: whoever holds
+  it can make every agent with scheduled updates install what they like.
+* The **public** key goes into
+  [`libs/update/release_keys.cpp`](../libs/update/release_keys.cpp), which is
+  compiled into the agent.
+
+Without the secret the release is still cut, with a warning and no manifest,
+and `nscp update` refuses it. With the secret, the workflow also checks the
+signature against the keys in `release_keys.cpp`, so a release cannot go out
+signed by a key the agents do not carry. Rotating the key is described in that
+file: agents must have received the new public key, in a release signed by the
+old one, before the secret changes.
+
 ## First-time setup
 
 The pipeline assumes three external accounts and one external repository

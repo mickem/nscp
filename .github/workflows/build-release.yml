@@ -168,6 +168,10 @@ jobs:
       id-token: write
       attestations: write
     uses: ./.github/workflows/release.yml
+    secrets:
+      # Signs the release manifest `nscp update` verifies. Optional: without
+      # it the release is cut unsigned and says so.
+      RELEASE_MANIFEST_KEY: ${{ secrets.RELEASE_MANIFEST_KEY }}
     with:
       version: ${{ needs.detect.outputs.version }}
       # Publishing the draft creates the tag here, on the commit that was

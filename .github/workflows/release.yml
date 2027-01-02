@@ -22,6 +22,12 @@ on:
           the tag on it, rather than on the tip of the default branch at the
           time someone presses Publish.
         required: true
+    secrets:
+      RELEASE_MANIFEST_KEY:
+        description: >-
+          PEM Ed25519 private key that signs the release manifest. Its public
+          half is compiled into the agent (libs/update/release_keys.cpp).
+        required: false
 
 env:
   PYTHON_VERSION: 3.11
@@ -155,6 +161,51 @@ jobs:
           installers/installer-NSCP/NSCP-${{ inputs.version }}-ARM64.msi
         sbom-path: NSCP-${{ inputs.version }}-ARM64.cdx.json
 
+    # What `nscp update` trusts: the SHA-256 and size of every package, in a
+    # manifest signed with the release key (packaging/scripts/release_manifest.py,
+    # include/update/update.hpp). The attestations above tie the files to this
+    # workflow for a human with `gh`; this is the statement an agent can check
+    # on its own, against the public key compiled into it.
+    - name: Create the release manifest
+      shell: bash
+      run: |
+        python packaging/scripts/release_manifest.py create \
+          --version "${{ inputs.version }}" \
+          --output "NSCP-${{ inputs.version }}-manifest.json" \
+          installers/installer-NSCP/NSCP-${{ inputs.version }}-*.msi \
+          NSCP-${{ inputs.version }}-*.deb \
+          NSCP-${{ inputs.version }}-*.rpm \
+          macos/NSCP-${{ inputs.version }}-macos-arm64.pkg \
+          macos/NSCP-${{ inputs.version }}-macos-arm64.tar.gz \
+          NSCP-${{ inputs.version }}-x64.zip \
+          NSCP-${{ inputs.version }}-Win32.zip \
+          NSCP-${{ inputs.version }}-Win32-legacy-xp.zip \
+          NSCP-${{ inputs.version }}-ARM64.zip
+
+    # Without the key the release is still cut, but carries no manifest, and
+    # no agent will update itself to it - so say so loudly rather than fail a
+    # release over it. With the key, the signature must also verify against a
+    # key the agents built from this commit carry: a release signed by a key
+    # nobody trusts is the same as an unsigned one, found out a release later.
+    - name: Sign the release manifest
+      shell: bash
+      env:
+        RELEASE_MANIFEST_KEY: ${{ secrets.RELEASE_MANIFEST_KEY }}
+      run: |
+        manifest="NSCP-${{ inputs.version }}-manifest.json"
+        if [ -z "${RELEASE_MANIFEST_KEY}" ]; then
+          echo "::warning::RELEASE_MANIFEST_KEY is not set: this release has no signed manifest, so 'nscp update' will refuse it."
+          rm -f "${manifest}"
+          exit 0
+        fi
+        python packaging/scripts/release_manifest.py sign "${manifest}"
+        if grep -v '^ *//' libs/update/release_keys.cpp | grep -q 'BEGIN PUBLIC KEY'; then
+          python packaging/scripts/release_manifest.py verify --keys-from libs/update/release_keys.cpp "${manifest}"
+        else
+          echo "::warning::libs/update/release_keys.cpp holds no public key: agents built from this commit cannot verify the manifest without --public-key."
+          python packaging/scripts/release_manifest.py verify --key-env RELEASE_MANIFEST_KEY "${manifest}"
+        fi
+
     - name: Create Release
       id: create_release
       uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
@@ -208,3 +259,5 @@ jobs:
           macos/NSCP-${{ inputs.version }}-macos-arm64.tar.gz
           NSCP-Web-${{ inputs.version }}.zip
           NSCP-Web-${{ inputs.version }}.sha256
+          NSCP-${{ inputs.version }}-manifest.json
+          NSCP-${{ inputs.version }}-manifest.json.sig
