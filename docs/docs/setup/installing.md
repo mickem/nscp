@@ -330,9 +330,19 @@ a warning — you opted into trusting a local path.
     like is not settled yet.
 <!-- @formatter:on -->
 
-macOS builds are **Apple silicon (arm64) only** and are distributed as a
-standard installer package, `NSCP-<version>-macos-arm64.pkg`, on the
-[releases page](https://github.com/mickem/nscp/releases). The package is
+macOS builds are distributed as a standard installer package on the
+[releases page](https://github.com/mickem/nscp/releases), one per processor
+architecture:
+
+| Mac | Package |
+|-----|---------|
+| Apple silicon (M1 and later) | `NSCP-<version>-macos-arm64.pkg` |
+| Intel | `NSCP-<version>-macos-x86_64.pkg` |
+
+*About This Mac* names the processor, and so does `uname -m`, which prints
+`arm64` or `x86_64` - the same word the file name carries. The two packages
+hold the same agent and install the same way; the examples below use the Apple
+silicon name, so substitute `x86_64` on an Intel Mac. Each package is
 self-contained: everything it links against is inside it, so the target Mac
 does not need Homebrew or any other prerequisite.
 
@@ -359,13 +369,14 @@ the bypass at all.
 
 <!-- @formatter:off -->
 !!! note
-    An Intel Mac will be refused by the installer rather than silently
-    installing something that cannot run. Rosetta 2 does not help: the package
-    contains arm64 code only.
+    A package for the other architecture is refused by the installer rather
+    than silently installing something that cannot run. There is no universal
+    package: pick the one that matches the Mac.
 <!-- @formatter:on -->
 
-A plain `NSCP-<version>-macos-arm64.tar.gz` of the same install tree is published
-alongside it, for anyone who would rather unpack than install. It is rolled from
+A plain `NSCP-<version>-macos-arm64.tar.gz` (or `-x86_64.tar.gz`) of the same
+install tree is published alongside each package, for anyone who would rather
+unpack than install. It is rolled from
 the very tree the `.pkg` installs, so it carries the same bundled libraries and
 needs no Homebrew either:
 

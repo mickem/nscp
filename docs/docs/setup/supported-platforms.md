@@ -34,12 +34,13 @@ NSClient++ runs on most modern Linux distributions. There is no single "minimum 
     rather than apply blind.
 <!-- @formatter:on -->
 
-macOS builds are **Apple silicon (arm64) only** and are published as a `.pkg`
-installer plus a tarball of the same tree; both bundle their dependencies, so
-neither needs Homebrew on the target. The minimum macOS version is the one the
+macOS builds are published for **Apple silicon (arm64) and Intel (x86_64)**,
+as a package for each rather than one universal package: a `.pkg` installer
+plus a tarball of the same tree. Both bundle their dependencies, so neither
+needs Homebrew on the target. The minimum macOS version is the one the
 release was built on, because the package carries the dependency libraries
 built for it; the installer refuses anything older rather than failing at
-launch. There is no Intel build, and Rosetta 2 does not substitute for one.
+launch, and likewise refuses a package built for the other architecture.
 
 The packages are not yet signed with a Developer ID or notarized, so Gatekeeper
 blocks a double-click install. Install from the command line
@@ -59,7 +60,7 @@ macOS](installing.md#installing-on-macos-pkg) for the full picture.
 
 * Windows: x86 (32-bit) and x64 (64-bit)
 * Linux: x86_64 and arm64
-* macOS: arm64 (Apple silicon) only
+* macOS: arm64 (Apple silicon) and x86_64 (Intel), as separate packages
 
 ## Choosing an edition on Windows
 

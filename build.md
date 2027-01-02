@@ -910,8 +910,10 @@ Individual modules can also be dropped without touching dependencies — see
 
 ## macOS version
 
-macOS builds are Apple silicon (arm64) only, and the CI job that produces the
-release package is
+macOS builds are native to the Mac they are built on - Apple silicon (arm64) or
+Intel (x86_64); there is no cross or universal build, because the dependencies
+come from Homebrew, which installs them for the host only. The CI job that
+produces the release packages, one per architecture, is
 [`.github/workflows/build-macos.yml`](.github/workflows/build-macos.yml) — read
 that first if something here disagrees with it, since it is what actually runs.
 
@@ -938,7 +940,7 @@ cmake .. \
     -DBUILD_VERSION=0.0.0 \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr/local \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" \
     -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
     -DPROTOBUF_ROOT="$(brew --prefix protobuf)" \
     -DCRYPTOPP_ROOT="$(brew --prefix cryptopp)" \
@@ -1030,12 +1032,12 @@ and what each piece does. To reproduce it locally:
 ```bash
 # from build-macos/
 make install DESTDIR="$PWD/stage"
-../packaging/macos/bundle_dylibs.sh "$PWD/stage" usr/local/lib/nsclient
 . files/macos/pkg.env
+../packaging/macos/bundle_dylibs.sh "$PWD/stage" "${NSCP_PKGLIBDIR#/}"
 pkgbuild --root stage --scripts files/macos/scripts \
     --identifier "$NSCP_PKG_IDENTIFIER" --version "$NSCP_VERSION" \
     --install-location / --ownership recommended \
-    "NSCP-${NSCP_VERSION}-macos-arm64-component.pkg"
+    "$NSCP_PKG_COMPONENT_FILE"
 ```
 
 `cpack -G TGZ` also works, but note what it gives you: CPack re-runs the install

@@ -1,8 +1,9 @@
 # macOS packaging
 
 The macOS artifacts are built by
-[`.github/workflows/build-macos.yml`](../../.github/workflows/build-macos.yml)
-on an Apple silicon runner. Unlike Windows (WiX/MSI) and Linux (CPack DEB/RPM),
+[`.github/workflows/build-macos.yml`](../../.github/workflows/build-macos.yml),
+once per architecture: Apple silicon (arm64) and Intel (x86_64), each on a
+runner of its own kind (see *Two architectures, two packages* below). Unlike Windows (WiX/MSI) and Linux (CPack DEB/RPM),
 neither artifact is produced by the build system: both the `.pkg` and the
 tarball are assembled from a staged install tree, by Apple's own `pkgbuild` and
 `productbuild` and by `tar`.
@@ -47,7 +48,8 @@ the first time either changed.
 
 The build links against Homebrew's Boost, OpenSSL, protobuf and Lua, and the
 linker records those by absolute path
-(`/opt/homebrew/opt/boost/lib/libboost_thread.dylib`). On the build machine that
+(`/opt/homebrew/opt/boost/lib/libboost_thread.dylib`, or under `/usr/local/opt`
+on Intel). On the build machine that
 is fine. In a package it is not: on a Mac without Homebrew the daemon dies at
 load time, and on a Mac *with* Homebrew it silently runs against whatever
 version that machine happens to have.
@@ -61,6 +63,42 @@ linker produced. An ad-hoc signature satisfies the loader.
 
 The script ends by asserting that no absolute non-system reference is left, so a
 library the pass missed fails the build rather than a customer's install.
+
+## Two architectures, two packages
+
+The workflow's `build-macos` job is a matrix over `arm64` and `x86_64`, and
+everything after it - the artifact, the integration job, the release upload -
+is named for the leg:
+
+| | Apple silicon | Intel |
+|---|---|---|
+| Runner (`runner` / `runner-intel` inputs) | `macos-15` | `macos-15-intel` |
+| Homebrew prefix | `/opt/homebrew` | `/usr/local` |
+| Package | `NSCP-<version>-macos-arm64.pkg` | `NSCP-<version>-macos-x86_64.pkg` |
+| Tarball | `NSCP-<version>-macos-arm64.tar.gz` | `NSCP-<version>-macos-x86_64.tar.gz` |
+| `hostArchitectures` in the distribution | `arm64` | `x86_64` |
+
+The names are what `uname -m` prints. CMake derives the package's file names
+and the installer's host-architecture gate from the processor it configures on
+(`NSCP_PKG_PRODUCT_FILE`, `NSCP_PKG_HOST_ARCHS`), and the workflow checks both
+against the leg before it builds the package, so a runner label that does not
+match its architecture fails instead of shipping a mislabelled package.
+
+Not a universal package: a universal binary needs universal dependencies, and
+Homebrew installs libraries for the host architecture only. Building the
+dependencies from source for both would replace the bottles, and with them the
+reason the build takes minutes.
+
+Nothing in the build or the bundling pass knows the Homebrew prefix. The one
+thing to keep in mind on Intel is that the package's own prefix, `/usr/local`,
+is also Homebrew's: the bundling pass goes by what each binary references
+rather than by where files live, so it is unaffected.
+
+Both runners are on the same macOS release on purpose. The runner's version is
+the oldest macOS the package installs on, so moving one and not the other would
+give the two packages different floors. The `arch` input (`all`, `arm64`,
+`x86_64`) limits a hand-started run to one leg; the docs-only build
+(`extract-docs`) always runs arm64 alone.
 
 ## Signing and notarization
 
@@ -109,5 +147,6 @@ Who sets `sign`:
 
 ## Not done yet
 
-* **Intel / universal builds.** arm64 only. A universal binary would mean
-  building against universal dependencies, which Homebrew does not ship.
+* **A universal package.** Apple silicon and Intel are separate packages. A
+  universal binary would mean building against universal dependencies, which
+  Homebrew does not ship.
