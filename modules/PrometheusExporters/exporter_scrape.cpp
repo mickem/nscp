@@ -37,7 +37,7 @@ std::string safe_accept(const std::string &accept) {
   return kept.empty() ? kDefaultAccept : kept;
 }
 
-long long count_series(const std::string &body) {
+long long count_lines(const std::string &body) {
   long long count = 0;
   std::size_t pos = 0;
   while (pos < body.size()) {

@@ -190,7 +190,7 @@ TEST_F(ExportersModule, CheckIsOkWhenEveryExporterAnswers) {
   ASSERT_TRUE(load());
   const query_response r = check();
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << message_of(r);
-  EXPECT_EQ(message_of(r), "OK: kube: 2 series in 7 ms");
+  EXPECT_EQ(message_of(r), "OK: kube: 2 lines in 7 ms");
   EXPECT_EQ(scraped_, (string_vector{"kube http://127.0.0.1:8080/metrics"}));
 }
 
@@ -217,10 +217,21 @@ TEST_F(ExportersModule, CheckCanBeHeldToOneExporter) {
   EXPECT_NE(message_of(unknown).find("No exporter named 'nope'"), std::string::npos);
 }
 
+// The default warning names scrape_time, which is what puts it in the
+// performance data without the caller writing a threshold.
+TEST_F(ExportersModule, CheckReportsTheScrapeTimeByDefault) {
+  configure("kube", {{"url", "http://127.0.0.1:8080/metrics"}});
+  ASSERT_TRUE(load());
+  const query_response r = check();
+  ASSERT_EQ(r.lines_size(), 1);
+  ASSERT_EQ(r.lines(0).perf_size(), 1);
+  EXPECT_EQ(r.lines(0).perf(0).alias(), "kube scrape_time");
+}
+
 TEST_F(ExportersModule, CheckThresholdsReadTheScrape) {
   configure("kube", {{"url", "http://127.0.0.1:8080/metrics"}});
   ASSERT_TRUE(load());
-  EXPECT_EQ(check({"warning=series < 100"}).result(), PB::Common::ResultCode::WARNING);
+  EXPECT_EQ(check({"warning=lines < 100"}).result(), PB::Common::ResultCode::WARNING);
   EXPECT_EQ(check({"critical=scrape_time > 5"}).result(), PB::Common::ResultCode::CRITICAL);
 }
 
@@ -339,12 +350,12 @@ TEST_F(ExportersModule, AnAliasMovesTheSectionForReadingAndForAdd) {
 
   const exec_response r = cli(&PrometheusExporters::cli_add, "add", {"--preset", "node"});
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
-  EXPECT_NE(r.message().find("(/settings/second/targets/node)"), std::string::npos) << r.message();
+  EXPECT_NE(r.message().find("(/settings/second/targets)"), std::string::npos) << r.message();
   bool wrote_url = false;
   for (const auto &k : core().updated_settings()) {
-    if (k.key == "url") {
+    if (k.key == "node") {
       wrote_url = true;
-      EXPECT_EQ(k.path, "/settings/second/targets/node");
+      EXPECT_EQ(k.path, "/settings/second/targets");
     }
     EXPECT_NE(k.path, "/modules") << "add must not enable a second instance beside the aliased one";
   }
@@ -355,8 +366,12 @@ TEST_F(ExportersModule, AddFromAPresetWritesTheUrlAndEnablesTheModule) {
   ASSERT_TRUE(load());
   const exec_response r = cli(&PrometheusExporters::cli_add, "add", {"--preset", "node"});
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
-  EXPECT_EQ(core().updated_value("url"), "http://127.0.0.1:9100/metrics");
+  // One line, `node = <url>`, as the settings are documented.
+  EXPECT_EQ(core().updated_value("node"), "http://127.0.0.1:9100/metrics");
+  EXPECT_FALSE(core().was_updated("url"));
   EXPECT_FALSE(core().was_updated("command"));
+  // The module was not enabled, and only a restart loads one.
+  EXPECT_NE(r.message().find("Restart NSClient++"), std::string::npos) << r.message();
   EXPECT_EQ(core().updated_value("PrometheusExporters"), "enabled");
   EXPECT_FALSE(core().was_updated("timeout"));
   EXPECT_NE(r.message().find("Added exporter 'node'"), std::string::npos) << r.message();
@@ -366,20 +381,47 @@ TEST_F(ExportersModule, AddFromAPresetWritesTheUrlAndEnablesTheModule) {
   EXPECT_NE(r.message().find("WEBServer module is not enabled"), std::string::npos) << r.message();
 }
 
+// A timeout needs a section, and an exporter is only ever a line or a
+// section: the line goes when the section is written.
+TEST_F(ExportersModule, AddWithATimeoutMovesALineToASection) {
+  core().set_keys(kTargets, {{"kube", "http://127.0.0.1:8080/metrics"}});
+  core().set_keys("/modules", {{"PrometheusExporters", "enabled"}});
+  ASSERT_TRUE(load());
+  ASSERT_EQ(names(), (string_vector{"kube"}));
+  const exec_response r = cli(&PrometheusExporters::cli_add, "add", {"--name", "kube", "--url", "http://127.0.0.1:8081/metrics", "--timeout", "30"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  bool wrote_section = false, touched_line = false;
+  for (const auto &k : core().updated_settings()) {
+    if (k.path == std::string(kTargets) + "/kube" && k.key == "url") wrote_section = true;
+    if (k.path == kTargets && k.key == "kube") {
+      touched_line = true;
+      EXPECT_EQ(k.default_value, "") << "the line is removed, not rewritten";
+    }
+  }
+  EXPECT_TRUE(wrote_section);
+  EXPECT_TRUE(touched_line);
+  EXPECT_NE(r.message().find("Updated exporter 'kube'"), std::string::npos) << r.message();
+  // Already loaded: a reload is enough.
+  EXPECT_NE(r.message().find("settings reload"), std::string::npos) << r.message();
+}
+
+// An exporter that has a section keeps it, and its timeout.
+TEST_F(ExportersModule, AddOfAnExporterWithASectionUpdatesTheSection) {
+  configure("node", {{"url", "http://127.0.0.1:9100/metrics"}, {"timeout", "30"}});
+  ASSERT_TRUE(load());
+  const exec_response r = cli(&PrometheusExporters::cli_add, "add", {"--name", "node", "--url", "http://127.0.0.1:9101/metrics"});
+  EXPECT_EQ(core().updated_value("url"), "http://127.0.0.1:9101/metrics");
+  EXPECT_FALSE(core().was_updated("node"));
+  EXPECT_FALSE(core().was_updated("timeout"));
+  EXPECT_NE(r.message().find("Updated exporter 'node'"), std::string::npos) << r.message();
+}
+
 TEST_F(ExportersModule, AddOfAnExporterOfYourOwn) {
   ASSERT_TRUE(load());
   const exec_response r = cli(&PrometheusExporters::cli_add, "add", {"--name", "kube", "--url", "http://127.0.0.1:8080/metrics", "--timeout", "30"});
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
   EXPECT_EQ(core().updated_value("url"), "http://127.0.0.1:8080/metrics");
   EXPECT_EQ(core().updated_value("timeout"), "30");
-}
-
-TEST_F(ExportersModule, AddOfAnExporterThatExistsSaysUpdated) {
-  configure("node", {{"url", "http://127.0.0.1:9100/metrics"}});
-  ASSERT_TRUE(load());
-  const exec_response r = cli(&PrometheusExporters::cli_add, "add", {"--name", "node", "--url", "http://127.0.0.1:9101/metrics"});
-  EXPECT_EQ(core().updated_value("url"), "http://127.0.0.1:9101/metrics");
-  EXPECT_NE(r.message().find("Updated exporter 'node'"), std::string::npos) << r.message();
 }
 
 TEST_F(ExportersModule, AddRefusesWhatLoadWouldIgnore) {

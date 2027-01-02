@@ -24,6 +24,7 @@ import {
   executeQuery,
   hasModule,
   messageOf,
+  putSettings,
   setupRestNscp,
 } from "@fixtures/index";
 
@@ -195,7 +196,7 @@ maybeDescribe("PrometheusExporters", () => {
 
   it("check_exporter is OK for an exporter that answers", async () => {
     const q = await executeQuery(admin, "check_exporter", { exporter: "node" });
-    expect(messageOf(q)).toMatch(/node: \d+ series in \d+ ms/);
+    expect(messageOf(q)).toMatch(/node: \d+ lines in \d+ ms/);
     expect(q.result).toBe(OK);
   });
 
@@ -208,11 +209,45 @@ maybeDescribe("PrometheusExporters", () => {
   it("check_exporter takes thresholds on the scrape", async () => {
     const q = await executeQuery(admin, "check_exporter", {
       exporter: "node",
-      warning: "series < 1000",
+      warning: "lines < 1000",
       critical: "none",
     });
     expect(messageOf(q)).toMatch(/node: /);
     expect(q.result).toBe(1);
+  });
+
+  it("reports the scrape time without being asked for a threshold", async () => {
+    const q = await executeQuery(admin, "check_exporter", { exporter: "node" });
+    expect(JSON.stringify(q)).toContain("node scrape_time");
+  });
+
+  it("picks up an exporter added to the settings at a reload, without a restart", async () => {
+    await get("/api/v2/exporters/added/metrics", admin).expect(404);
+    await putSettings(admin, "/settings/exporters/targets", {
+      added: `http://127.0.0.1:${exporterPort}/metrics`,
+    });
+    // Saved first: a reload re-reads the settings from disk.
+    for (const command of ["save", "reload"]) {
+      await request(REST_URL)
+        .post("/api/v2/settings/command")
+        .set("Authorization", `Bearer ${admin}`)
+        .send({ command })
+        .trustLocalhost(true)
+        .expect(200);
+    }
+    // The reload is scheduled, and takes the listener and its sessions down
+    // with it: keep asking, logging in again, until the exporter is served.
+    const served = await until(async () => {
+      try {
+        admin = await login("admin", "default-password");
+        const res = await scrape("added", admin);
+        return res.status === 200;
+      } catch {
+        return false;
+      }
+    }, 60_000);
+    expect(served).toBe(true);
+    metrics = await login("metrics", "metrics-password");
   });
 
   it("does not start or stop the exporter", async () => {

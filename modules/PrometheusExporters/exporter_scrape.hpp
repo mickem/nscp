@@ -42,8 +42,9 @@ scrape_result scrape_http(const target_config &target, const std::string &accept
 // that could end that line is not passed on.
 std::string safe_accept(const std::string &accept);
 
-// How many samples an exposition carries: its lines that are neither blank
-// nor comments. What check_exporter reports as `series`.
-long long count_series(const std::string &body);
+// How many lines of an answer are neither blank nor comments. What
+// check_exporter reports as `lines`: the body is not parsed, so this is a
+// measure of how much came back and not of whether it is a valid exposition.
+long long count_lines(const std::string &body);
 
 }  // namespace exporters

@@ -23,7 +23,7 @@ struct exporter_obj {
   std::string name, url, error, scrape_result;
   long long up = 0;  // 1 answered, 0 failed
   long long scrape_time = 0;
-  long long series = 0;
+  long long lines = 0;
 
   std::string show() const { return name + ": " + scrape_result; }
 
@@ -33,7 +33,7 @@ struct exporter_obj {
   std::string get_scrape_result() const { return scrape_result; }
   long long get_up() const { return up; }
   long long get_scrape_time() const { return scrape_time; }
-  long long get_series() const { return series; }
+  long long get_lines() const { return lines; }
 };
 
 typedef parsers::where::filter_handler_impl<std::shared_ptr<exporter_obj>> exporter_context;
@@ -42,10 +42,14 @@ struct exporter_obj_handler : public exporter_context {
     registry_.add_string_var("name", &exporter_obj::get_name, "The exporter's name: its name in the settings and in the URL it is served at")
         .add_string_var("url", &exporter_obj::get_url, "Where the agent reads the exporter's metrics")
         .add_string_var("error", &exporter_obj::get_error, "Why the scrape failed, empty when it did not")
-        .add_string_var("scrape_result", &exporter_obj::get_scrape_result, "The scrape in words: how many series arrived in how long, or why it failed");
+        .add_string_var("scrape_result", &exporter_obj::get_scrape_result, "The scrape in words: how many lines arrived in how long, or why it failed");
     registry_.add_int_var("up", &exporter_obj::get_up, "1 when the exporter answered the scrape, 0 when it did not").no_perf();
     registry_.add_int_var("scrape_time", &exporter_obj::get_scrape_time, "How long the scrape took, in milliseconds").add_int_perf("ms", "", " scrape_time");
-    registry_.add_int_var("series", &exporter_obj::get_series, "How many series the scrape returned").add_int_perf("", "", " series");
+    registry_
+        .add_int_var("lines", &exporter_obj::get_lines,
+                     "How many lines the scrape returned that are neither blank nor comments. The answer is not parsed: this says how much came "
+                     "back, not that it is valid")
+        .add_int_perf("", "", " lines");
   }
 };
 typedef modern_filter::modern_filters<exporter_obj, exporter_obj_handler> exporter_filter;
@@ -59,7 +63,9 @@ void check_exporter(const std::vector<target_config> &targets, const scraper &sc
   std::vector<std::string> only;
 
   exporter_filter filter;
-  filter_helper.add_options("", "up = 0", "", filter.get_filter_syntax(), "unknown");
+  // Critical: the exporter does not answer. Warning: it does, but slowly
+  // enough that a scraper with a ten second timeout is close to giving up.
+  filter_helper.add_options("scrape_time > 5000", "up = 0", "", filter.get_filter_syntax(), "unknown");
   filter_helper.add_syntax("${status}: ${list}", "${name}: ${scrape_result}", "${name}", "No exporters are configured", "");
   // clang-format off
   filter_helper.get_desc().add_options()
@@ -85,8 +91,8 @@ void check_exporter(const std::vector<target_config> &targets, const scraper &sc
     record->scrape_time = result.duration_ms;
     if (result.ok) {
       record->up = 1;
-      record->series = count_series(result.body);
-      record->scrape_result = std::to_string(record->series) + " series in " + std::to_string(result.duration_ms) + " ms";
+      record->lines = count_lines(result.body);
+      record->scrape_result = std::to_string(record->lines) + " lines in " + std::to_string(result.duration_ms) + " ms";
     } else {
       record->error = result.error;
       record->scrape_result = "scrape failed: " + result.error;

@@ -370,8 +370,13 @@ bool PrometheusExporters::cli_add(const PB::Commands::ExecuteRequestMessage::Req
     return true;
   }
 
+  // An exporter is one line, `<name> = <url>`, and a section of its own only
+  // when it has a timeout. Whichever it is, it is only ever one of them.
   const std::string section = targets_path_ + "/" + name;
-  const bool existed = !read_setting(section, "url").empty() || !read_setting(targets_path_, name).empty();
+  const bool has_section = !read_setting(section, "url").empty();
+  const bool has_line = !read_setting(targets_path_, name).empty();
+  const bool existed = has_section || has_line;
+  const bool as_section = has_section || vm.count("timeout") > 0;
   // Under an alias the module is loaded by that alias' own line in /modules;
   // enabling it by name as well would load a second instance beside it.
   const bool was_enabled = aliased_ || [this]() {
@@ -380,7 +385,12 @@ bool PrometheusExporters::cli_add(const PB::Commands::ExecuteRequestMessage::Req
   }();
 
   pf::settings_query s(get_id());
-  s.set(section, "url", url);
+  if (as_section) {
+    s.set(section, "url", url);
+    if (has_line) s.erase(targets_path_, name);
+  } else {
+    s.set(targets_path_, name, url);
+  }
   if (vm.count("timeout")) s.set(section, "timeout", std::to_string(timeout));
   if (!was_enabled) s.set("/modules", kModuleName, "enabled");
   s.save();
@@ -391,7 +401,7 @@ bool PrometheusExporters::cli_add(const PB::Commands::ExecuteRequestMessage::Req
   }
 
   std::stringstream out;
-  out << (existed ? "Updated" : "Added") << " exporter '" << name << "' (" << section << ")." << std::endl;
+  out << (existed ? "Updated" : "Added") << " exporter '" << name << "' (" << (as_section ? section : targets_path_) << ")." << std::endl;
   out << "  url: " << url << std::endl;
   out << "  the agent does not start it: it serves what answers on that url." << std::endl;
   if (!was_enabled) out << "Enabled the PrometheusExporters module." << std::endl;
@@ -403,7 +413,9 @@ bool PrometheusExporters::cli_add(const PB::Commands::ExecuteRequestMessage::Req
       << "/metrics on the agent's web server, to a user whose role holds the `exporters.get` grant. The built-in `metrics` and `monitoring` roles "
          "of a new installation hold it; add it to the roles of an existing one under /settings/WEB/server/roles."
       << std::endl;
-  out << "Restart NSClient++ for the change to take effect.";
+  // A module that was not loaded is only loaded by a restart; one that is
+  // picks its exporters up again at a settings reload.
+  out << (was_enabled ? "It takes effect at the next settings reload, or restart, of NSClient++." : "Restart NSClient++ for the change to take effect.");
   pf::set_response_good(*response, out.str());
   return true;
 }

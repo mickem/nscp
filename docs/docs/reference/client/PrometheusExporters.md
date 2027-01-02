@@ -44,17 +44,31 @@ once, the way the web server does for a scraper.
 The defaults answer "can Prometheus scrape this host's exporters right now":
 
 * **CRITICAL** when an exporter does not answer (`up = 0`).
+* **WARNING** when it answers, but takes more than five seconds
+  (`scrape_time > 5000`).
 * **UNKNOWN** when no exporter is configured, or `exporter=` names one that is
   not.
 
-There is no default warning. `scrape_time` (milliseconds) and `series` (how
-many samples came back) are there for thresholds of your own.
+`scrape_time` is in milliseconds. `lines` is how many lines came back that are
+neither blank nor comments; add a threshold on it to catch an answer that is
+empty or has shrunk.
 
 #### What it does not know
+
+The answer is not parsed. An exporter that answers `200` with text that is not
+a valid exposition is reported as up; `lines` says how much came back, not
+that a scraper can read it.
 
 The agent does not start the exporters, so the check knows nothing about their
 processes: an exporter is what answers on its `url`. To watch the service
 behind one, use `check_service` or `check_process` beside it.
+
+#### How long it takes
+
+The exporters are scraped one after another, and each scrape waits up to the
+exporter's `timeout` (10 seconds by default) to connect and for each read. Several exporters that hang at once can therefore
+outlast the timeout of whatever runs the check; `exporter=<name>` checks one
+at a time, and a lower `timeout` on the exporter bounds the wait.
 
 **Jump to section:**
 
@@ -71,35 +85,35 @@ behind one, use `check_service` or `check_process` beside it.
 
 ```
 check_exporter
-OK: node: 2 series in 1 ms
+OK: node: 2 lines in 1 ms|'node scrape_time'=1ms;5000
 ```
 
 **An exporter that does not answer is CRITICAL:**
 
 ```
 check_exporter
-CRITICAL: blackbox: scrape failed: Failed to connect to 127.0.0.1:9115: Connection refused, node: 2 series in 5 ms
+CRITICAL: blackbox: scrape failed: Failed to connect to 127.0.0.1:9115: Connection refused, node: 2 lines in 5 ms|'blackbox scrape_time'=0ms;5000 'node scrape_time'=5ms;5000
 ```
 
 **One exporter, by name** (`exporter=` can be given more than once):
 
 ```
 check_exporter exporter=node
-OK: node: 2 series in 1 ms
+OK: node: 2 lines in 1 ms|'node scrape_time'=1ms;5000
 ```
 
-**Alert on a slow or an empty scrape as well:**
+**Alert on a slow or an empty scrape:**
 
 ```
-check_exporter exporter=node "warning=scrape_time > 500" "critical=series < 1"
-OK: node: 2 series in 2 ms|'node scrape_time'=2ms;500 'node series'=2;;1
+check_exporter exporter=node "warning=scrape_time > 500" "critical=lines < 1"
+OK: node: 2 lines in 1 ms|'node lines'=2;;1 'node scrape_time'=1ms;500
 ```
 
 **Show where an exporter is read from:**
 
 ```
-check_exporter exporter=node "detail-syntax=${name} up=${up} series=${series} url=${url}"
-OK: node up=1 series=2 url=http://127.0.0.1:9100/metrics
+check_exporter exporter=node "detail-syntax=${name} up=${up} lines=${lines} url=${url}"
+OK: node up=1 lines=2 url=http://127.0.0.1:9100/metrics|'node scrape_time'=1ms;5000
 ```
 
 **A name that is not configured is UNKNOWN:**
@@ -114,9 +128,9 @@ No exporter named 'nosuch' is configured
 <a id="check_exporter_sources"></a>
 #### Data sources and privileges
 
-| Source                                                                    | Provides                                      | Privilege | Requires                                                                              | Notes  |
-|---------------------------------------------------------------------------|-----------------------------------------------|-----------|---------------------------------------------------------------------------------------|--------|
-| HTTP `GET` of the exporter's `url` (`/settings/exporters/targets/<name>`) | up, series, scrape_time, scrape_result, error | none      | The exporter itself, which is not part of NSClient++ and runs as a service of its own | note 1 |
+| Source                                                                    | Provides                                     | Privilege | Requires                                                                              | Notes  |
+|---------------------------------------------------------------------------|----------------------------------------------|-----------|---------------------------------------------------------------------------------------|--------|
+| HTTP `GET` of the exporter's `url` (`/settings/exporters/targets/<name>`) | up, lines, scrape_time, scrape_result, error | none      | The exporter itself, which is not part of NSClient++ and runs as a service of its own | note 1 |
 
 1. Plain HTTP to the configured address, normally loopback. *Without it:* An exporter that does not answer, answers with an error or sends a body that is not text is `up = 0` and `scrape failed: ...`.
 
@@ -144,7 +158,7 @@ These options are shared by all filter based commands and are described on the [
 | Option                                                                                                         | Default Value               |
 |----------------------------------------------------------------------------------------------------------------|-----------------------------|
 | <a id="check_exporter_filter"></a>[filter](../common-options.md#filter)                                        |                             |
-| <a id="check_exporter_warning"></a>[warning](../common-options.md#warning)                                     |                             |
+| <a id="check_exporter_warning"></a>[warning](../common-options.md#warning)                                     | scrape_time > 5000          |
 | <a id="check_exporter_warn"></a>[warn](../common-options.md#warn)                                              |                             |
 | <a id="check_exporter_critical"></a>[critical](../common-options.md#critical)                                  | up = 0                      |
 | <a id="check_exporter_crit"></a>[crit](../common-options.md#crit)                                              |                             |
@@ -175,15 +189,15 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_exporter_filter_keys"></a>
 #### Filter keywords
 
-| Option        | Description                                                                  |
-|---------------|------------------------------------------------------------------------------|
-| error         | Why the scrape failed, empty when it did not                                 |
-| name          | The exporter's name: its name in the settings and in the URL it is served at |
-| scrape_result | The scrape in words: how many series arrived in how long, or why it failed   |
-| scrape_time   | How long the scrape took, in milliseconds                                    |
-| series        | How many series the scrape returned                                          |
-| up            | 1 when the exporter answered the scrape, 0 when it did not                   |
-| url           | Where the agent reads the exporter's metrics                                 |
+| Option        | Description                                                                                                                                          |
+|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
+| error         | Why the scrape failed, empty when it did not                                                                                                         |
+| lines         | How many lines the scrape returned that are neither blank nor comments. The answer is not parsed: this says how much came back, not that it is valid |
+| name          | The exporter's name: its name in the settings and in the URL it is served at                                                                         |
+| scrape_result | The scrape in words: how many lines arrived in how long, or why it failed                                                                            |
+| scrape_time   | How long the scrape took, in milliseconds                                                                                                            |
+| up            | 1 when the exporter answered the scrape, 0 when it did not                                                                                           |
+| url           | Where the agent reads the exporter's metrics                                                                                                         |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 

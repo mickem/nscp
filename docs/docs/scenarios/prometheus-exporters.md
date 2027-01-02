@@ -85,8 +85,8 @@ Any other exporter is a name and a URL:
 $ nscp exporters add --name postgres --url http://127.0.0.1:9187/metrics
 ```
 
-The command writes the setting and enables the module. Written by hand, an
-exporter is one line:
+The command writes the setting and enables the module. An exporter is one
+line:
 
 ```ini
 [/settings/exporters/targets]
@@ -94,11 +94,13 @@ node = http://127.0.0.1:9100/metrics
 blackbox = http://127.0.0.1:9115/metrics
 ```
 
-Restart NSClient++ afterwards.
+Restart NSClient++ after enabling the module. Once it is loaded, an exporter
+that is added or changed is picked up by a settings reload.
 
 ### The Settings
 
-An exporter that needs more than its address gets a section of its own:
+An exporter that needs more than its address gets a section of its own,
+which is what `nscp exporters add --timeout` writes:
 
 ```ini
 [/settings/exporters/targets/node]
@@ -203,10 +205,11 @@ tells a monitoring server whether the exporters answer:
 
 ```commandline
 $ check_exporter
-OK: node: 1412 series in 18 ms
+OK: node: 1412 lines in 18 ms|'node scrape_time'=18ms;5000
 ```
 
-It is **CRITICAL** when an exporter does not answer. The check reads the
+It is **CRITICAL** when an exporter does not answer and **WARNING** when the
+answer takes more than five seconds. The check reads the
 exporter the way a scraper would; to watch the service behind it, add
 `check_service` or `check_process`.
 

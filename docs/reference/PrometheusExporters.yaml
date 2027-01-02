@@ -105,11 +105,16 @@ unix:
         top-syntax: '${status}: ${list}'
         w: ''
         warn: ''
-        warning: ''
+        warning: scrape_time > 5000
       fields:
       - generic: false
         long_description: Why the scrape failed, empty when it did not
         name: error
+        short_description: ''
+      - generic: false
+        long_description: 'How many lines the scrape returned that are neither blank nor comments. The
+          answer is not parsed: this says how much came back, not that it is valid'
+        name: lines
         short_description: ''
       - generic: false
         long_description: 'The exporter''s name: its name in the settings and in the URL it is served
@@ -117,16 +122,12 @@ unix:
         name: name
         short_description: ''
       - generic: false
-        long_description: 'The scrape in words: how many series arrived in how long, or why it failed'
+        long_description: 'The scrape in words: how many lines arrived in how long, or why it failed'
         name: scrape_result
         short_description: ''
       - generic: false
         long_description: How long the scrape took, in milliseconds
         name: scrape_time
-        short_description: ''
-      - generic: false
-        long_description: How many series the scrape returned
-        name: series
         short_description: ''
       - generic: false
         long_description: 1 when the exporter answered the scrape, 0 when it did not
