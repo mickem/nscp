@@ -9,11 +9,13 @@
 #include <memory>
 #include <nscapi/nscapi_metrics_level.hpp>
 #include <settings/settings_interface.hpp>
+#include <str/format.hpp>
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
 #include <string>
 #include <vector>
 
+#include "check_state_store.hpp"
 #include "diagnostics_round.hpp"
 #include "fact_repository.hpp"
 #include "failed_check_store.hpp"
@@ -38,6 +40,11 @@ namespace core_settings {
 typedef std::function<std::string(const std::string &key, const std::string &fallback)> reader;
 
 constexpr const char *const failed_checks_section = "/settings/core/failed checks";
+constexpr const char *const health_section = "/settings/core/health";
+constexpr const char *const default_health_remove_after = "60m";
+// How often silent checks are looked for and changes of the overall status are
+// sent. The scheduler starts a round somewhere in the last half of it.
+constexpr const char *const health_interval = "5s";
 // The level the core publishes its own `workers` bundle at; every module has a
 // `metrics` section of its own.
 constexpr const char *const metrics_section = "/settings/core/metrics";
@@ -164,6 +171,37 @@ inline failed_check_store::options read_failed_checks(const reader &get, failed_
   } else {
     errors.push_back("Invalid " + section + "statuses '" + statuses + "', keeping '" + failed_check_store::format_statuses(options.statuses) +
                      "': " + statuses_error);
+  }
+  return options;
+}
+
+// [/settings/core/health], read on top of the configuration in force like the
+// failed-check log. Ranges are applied by check_state_store::configure().
+inline check_state_store::options read_health(const reader &get, check_state_store::options options, std::vector<std::string> &errors) {
+  const std::string section = std::string("[") + health_section + "] ";
+  options.enabled = settings::settings_interface::string_to_bool(get("enabled", "true"));
+
+  const std::string remove_after = get("remove after", default_health_remove_after);
+  try {
+    const long long seconds = str::format::stox_as_time_sec<long long>(remove_after, "s");
+    if (seconds < 0) throw std::out_of_range("a time cannot be negative");
+    options.remove_after = std::chrono::seconds(seconds);
+  } catch (const std::exception &e) {
+    errors.push_back("Invalid " + section + "remove after '" + remove_after + "', keeping " + str::xtos(options.remove_after.count()) +
+                     "s: " + utf8::utf8_from_native(e.what()));
+  }
+
+  const std::string confirm = get("confirm", "1");
+  std::size_t results = 0;
+  if (parse_size(confirm, results) && results >= 1) {
+    options.confirm = results > static_cast<std::size_t>(check_state_store::max_confirm) ? check_state_store::max_confirm : static_cast<long long>(results);
+  } else {
+    errors.push_back("Invalid " + section + "confirm '" + confirm + "', keeping " + str::xtos(options.confirm) + ": not a number of results (1 or more)");
+  }
+
+  const std::string max_entries = get("max entries", str::xtos(check_state_store::default_max_entries));
+  if (!parse_size(max_entries, options.max_entries)) {
+    errors.push_back("Invalid " + section + "max entries '" + max_entries + "', keeping " + str::xtos(options.max_entries) + ": " + not_a_size);
   }
   return options;
 }

@@ -14,6 +14,7 @@
 #include <nscapi/protobuf/functions_convert.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/protobuf/nagios.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
@@ -453,7 +454,11 @@ void CheckHelpers::check_and_forward(const PB::Commands::QueryRequestMessage::Re
   // Convert vector to list - simple_query_on_behalf_of doesn't take
   // a vector overload and the conversion is cheap on this slow path.
   std::list<std::string> args_list(arguments.begin(), arguments.end());
-  if (!ch.simple_query_on_behalf_of(id.caller_plugin_id, id.principal, command, args_list, local_response)) {
+  // The core counts the wrapped command's result as the check `alias`, here
+  // rather than when it is submitted, as it does for a schedule: otherwise the
+  // one check would be tracked as this command and as the submission both.
+  // What this command answers itself is whether the forwarding worked.
+  if (!ch.simple_query_on_behalf_of(id.caller_plugin_id, id.principal, command, args_list, {{nscapi::health::check_name_key, alias}}, local_response)) {
     nscapi::protobuf::functions::set_response_bad(*response, "Failed to execute: " + command);
     return;
   }
@@ -483,6 +488,7 @@ void CheckHelpers::check_and_forward(const PB::Commands::QueryRequestMessage::Re
   // with no payloads at all - the check ran, the submission "succeeded" and
   // nothing whatsoever reached the monitoring server.
   nscapi::protobuf::functions::make_submit_from_query(local_response, channel, alias, destination, source);
+  nscapi::health::name_submission(local_response, alias, true);
 
   std::string submit_response;
   if (!get_core()->submit_message(channel, local_response, submit_response)) {
@@ -525,7 +531,9 @@ struct worker_object {
     // Forward the upstream caller's identity so the wrapped command's
     // permission check sees the original caller rather than CheckHelpers.
     std::list<std::string> args_list(arguments.begin(), arguments.end());
-    ok = ch.simple_query_on_behalf_of(caller_plugin_id, principal, command, args_list, response_buffer);
+    // This thread is one the core has not seen before, so it is told that the
+    // query is part of check_timeout and not a check of its own.
+    ok = ch.simple_query_on_behalf_of(caller_plugin_id, principal, command, args_list, {{nscapi::health::nested_key, "1"}}, response_buffer);
   }
   bool ok = false;
   std::string response_buffer;

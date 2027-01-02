@@ -411,6 +411,11 @@ itself, under `[/settings/core]`:
 The first four are read when the service starts. An interval that cannot be
 read as one is reported in the log, and the default is used instead.
 
+Three sections below it have a page of their own:
+`[/settings/core/failed checks]` ([Failed checks](../api/rest/failures.md#configuration)),
+`[/settings/core/health]` ([System health](../api/rest/health.md#configuration)) and
+`[/settings/core/metrics]` ([Metrics](../api/rest/metrics.md)).
+
 ### Removing single checks
 
 A module is all or nothing: enabling `CheckSystem` for `check_cpu` also brings

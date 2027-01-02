@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <utility>
@@ -189,6 +190,37 @@ TEST_F(SchedulerModule, RunSchedulesRunsTheCommandAndSubmitsTheResult) {
   ASSERT_EQ(s.payload_size(), 1);
   EXPECT_EQ(s.payload(0).alias(), "cpu");
   EXPECT_EQ(s.payload(0).result(), PB::Common::ResultCode::WARNING);
+}
+
+// The core counts a schedule as one check, under its alias (system health): the
+// query says which, and the submission that it has been counted already.
+TEST_F(SchedulerModule, TheQueryAndTheSubmissionNameTheCheck) {
+  schedules({{"cpu", "check_cpu"}, {"gone", "check_nothing"}});
+  core().set_query_result("check_cpu", PB::Common::ResultCode::OK, "fine");
+
+  ASSERT_TRUE(load());
+  run({});
+  const auto value_of = [](const PB::Common::Header &header, const std::string &key) {
+    std::string out;
+    for (const PB::Common::KeyValue &kv : header.metadata()) {
+      if (kv.key() == key) out += kv.value() + ";";
+    }
+    return out;
+  };
+
+  ASSERT_GE(core().queries().size(), 1u);
+  EXPECT_EQ(value_of(core().queries()[0].header(), nscapi::health::check_name_key), "cpu;");
+
+  ASSERT_EQ(core().submissions().size(), 2u);
+  const PB::Commands::SubmitRequestMessage &ran = core().submissions()[0];
+  EXPECT_EQ(ran.payload_size(), 1);
+  EXPECT_EQ(ran.channel(), "NSCA");
+  EXPECT_EQ(value_of(ran.header(), nscapi::health::check_name_key), "cpu;");
+  EXPECT_EQ(value_of(ran.header(), nscapi::health::counted_key), "1;");
+  // A command that could not be run produced nothing the core could count.
+  const PB::Commands::SubmitRequestMessage &failed = core().submissions()[1];
+  EXPECT_EQ(value_of(failed.header(), nscapi::health::check_name_key), "gone;");
+  EXPECT_EQ(value_of(failed.header(), nscapi::health::counted_key), "");
 }
 
 TEST_F(SchedulerModule, RunSchedulesRunsEverySchedule) {

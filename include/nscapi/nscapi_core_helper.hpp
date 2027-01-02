@@ -88,6 +88,10 @@ class NSCAPI_EXPORT core_helper {
                                                  const std::list<std::string> &argument, std::string &message, std::string &perf, std::size_t max_length);
   bool simple_query_on_behalf_of(const std::string &caller_plugin_id_str, const std::string &principal, std::string command,
                                  const std::list<std::string> &argument, std::string &result);
+  // The same with extra header metadata, for what the core cannot see for
+  // itself about the query (the nscapi::health keys).
+  bool simple_query_on_behalf_of(const std::string &caller_plugin_id_str, const std::string &principal, std::string command,
+                                 const std::list<std::string> &argument, const std::map<std::string, std::string> &metadata, std::string &result);
 
   NSCAPI::nagiosReturn simple_query_from_nrpe(std::string command, const std::string &buffer, std::string &message, std::string &perf, std::size_t max_length);
 

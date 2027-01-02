@@ -13,12 +13,14 @@
 #include <map>
 #include <memory>
 #include <nscapi/protobuf/failures.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <string>
 #include <vector>
 
 #include "event_store.hpp"
 #include "events_controller.hpp"
 #include "failures_controller.hpp"
+#include "health_controller.hpp"
 #include "log_controller.hpp"
 #include "login_controller.hpp"
 #include "metrics_controller.hpp"
@@ -609,6 +611,92 @@ TEST_F(RestControllersTest, OpenMetricsAnswersInTheDialectTheScraperAskedFor) {
   const auto openmetrics = send(controller, request);
   EXPECT_EQ(openmetrics->getBody(), "openmetrics body");
   EXPECT_EQ(openmetrics->get_headers()["Content-Type"].find("application/openmetrics-text; version=1.0.0"), 0u);
+}
+
+// --- /health ----------------------------------------------------------------
+
+class HealthControllerTest : public RestControllersTest {
+ protected:
+  health_controller controller{2, session, &core, 1};
+  PB::Health::HealthResponseMessage answer;
+  PB::Health::HealthResponseMessage::Response *payload = answer.add_payload();
+
+  void publish() const { g_core.health_response = answer.SerializeAsString(); }
+};
+
+TEST_F(HealthControllerTest, NeedsAGrantOfItsOwn) {
+  publish();
+  expect_forbidden(controller, "GET", "/api/v2/health");
+  grant("failures.list");
+  EXPECT_EQ(send(controller, "GET", "/api/v2/health")->getCode(), HTTP_FORBIDDEN);
+  grant("health.get");
+  EXPECT_EQ(send(controller, "GET", "/api/v2/health")->getCode(), HTTP_OK);
+}
+
+TEST_F(HealthControllerTest, ACoreWithoutHealthReadsAsSwitchedOff) {
+  grant("health.get");
+  const json::value body = parse(*send(controller, "GET", "/api/v2/health"));
+  EXPECT_EQ(body.at("enabled"), false);
+  EXPECT_EQ(body.at("state"), "disabled");
+  EXPECT_EQ(body.at("result"), "UNKNOWN") << "not knowing is not OK";
+  EXPECT_EQ(body.at("status"), 3);
+  EXPECT_TRUE(body.at("checks").as_array().empty());
+}
+
+TEST_F(HealthControllerTest, DescribesTheOverallStatusAndTheFailingChecks) {
+  grant("health.get");
+  payload->set_enabled(true);
+  payload->set_status(PB::Common::ResultCode::CRITICAL);
+  payload->set_since(1700000000);
+  payload->set_duration(60);
+  payload->set_revision(7);
+  payload->set_remove_after(3600);
+  payload->mutable_counts()->set_total(3);
+  payload->mutable_counts()->set_ok(2);
+  payload->mutable_counts()->set_critical(1);
+  PB::Health::CheckState *check = payload->add_checks();
+  check->set_id(4);
+  check->set_name("disk");
+  check->set_command("check_drive");
+  check->set_kind(PB::Health::CheckState::PASSIVE);
+  check->set_status(PB::Common::ResultCode::CRITICAL);
+  check->set_confirmed(true);
+  check->set_changed(true);
+  check->set_previous(PB::Common::ResultCode::WARNING);
+  check->set_message("full");
+  check->add_arguments("drive=c:");
+  publish();
+
+  const json::value body = parse(*send(controller, "GET", "/api/v2/health"));
+  EXPECT_FALSE(g_core.health_request.include_ok());
+  EXPECT_EQ(body.at("state"), "degraded");
+  EXPECT_EQ(body.at("status"), 2);
+  EXPECT_EQ(body.at("result"), "CRITICAL");
+  EXPECT_EQ(body.at("since"), 1700000000);
+  EXPECT_EQ(body.at("duration"), 60);
+  EXPECT_EQ(body.at("revision"), 7);
+  EXPECT_EQ(body.at("remove_after"), 3600);
+  EXPECT_EQ(body.at("counts"), json::parse(R"({"total":3,"ok":2,"warning":0,"critical":1,"unknown":0,"pending":0})"));
+  ASSERT_EQ(body.at("checks").as_array().size(), 1u);
+  const json::value first = body.at("checks").at(0);
+  EXPECT_EQ(first.at("id"), 4);
+  EXPECT_EQ(first.at("name"), "disk");
+  EXPECT_EQ(first.at("kind"), "passive");
+  EXPECT_EQ(first.at("result"), "CRITICAL");
+  EXPECT_EQ(first.at("previous_result"), "WARNING");
+  EXPECT_EQ(first.at("message"), "full");
+  EXPECT_EQ(first.at("arguments"), json::parse(R"(["drive=c:"])"));
+}
+
+TEST_F(HealthControllerTest, AllAsksForEveryCheck) {
+  grant("health.get");
+  payload->set_enabled(true);
+  publish();
+  EXPECT_EQ(parse(*send(controller, "GET", "/api/v2/health", "all=true")).at("state"), "ok");
+  EXPECT_TRUE(g_core.health_request.include_ok());
+  send(controller, "GET", "/api/v2/health", "all=0");
+  EXPECT_FALSE(g_core.health_request.include_ok());
+  EXPECT_EQ(send(controller, "GET", "/api/v2/health", "all=maybe")->getCode(), HTTP_BAD_REQUEST);
 }
 
 // --- /tags ------------------------------------------------------------------

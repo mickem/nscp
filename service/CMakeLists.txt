@@ -304,6 +304,8 @@ NSCP_CREATE_TEST(
         fact_repository.hpp
         failed_check_store_test.cpp
         failed_check_store.hpp
+        check_state_store_test.cpp
+        check_state_store.hpp
         metrics_snapshot.hpp
         diagnostics_snapshot.hpp
         diagnostics_round.hpp

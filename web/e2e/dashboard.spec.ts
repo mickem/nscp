@@ -49,10 +49,21 @@ test("shows the disk usage bar with formatted sizes", async ({ page }) => {
   await expect(diskCard.getByRole("progressbar")).toBeVisible();
 });
 
+test("shows the system health and the failing checks", async ({ page }) => {
+  await page.goto("/");
+
+  const card = page.locator(".MuiCard-root", { hasText: "System health" });
+  await expect(card.getByText("1 of 3 checks failing, for 5m.")).toBeVisible();
+  // The name shares its cell with the command it stands for.
+  const row = card.getByRole("row", { name: /data-disk/ });
+  await expect(row.getByRole("cell", { name: "data-disk check_drivesize drive=D:" })).toBeVisible();
+  await expect(row.getByRole("cell", { name: "D: 97% used", exact: true })).toBeVisible();
+});
+
 test("shows the latest failed checks", async ({ page }) => {
   await page.goto("/");
 
-  const card = page.locator(".MuiCard-root", { hasText: "Failed checks" });
+  const card = page.locator(".MuiCard-root", { has: page.getByText("Failed checks", { exact: true }) });
   await expect(card.getByText("check_drivesize", { exact: true })).toBeVisible();
   await expect(card.getByText("CRITICAL C: 92% used")).toBeVisible();
   await card.getByRole("link", { name: "Show all" }).click();

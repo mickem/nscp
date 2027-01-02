@@ -147,6 +147,13 @@ typedef NSCAPI::errorReturn (*lpNSAPIFactsQuery)(const char *, const unsigned in
 // recorded is the core's decision on every dispatch; a caller only reads.
 typedef NSCAPI::errorReturn (*lpNSAPIFailuresQuery)(const char *, const unsigned int, char **, unsigned int *);
 
+// System health (see service/check_state_store.hpp): the current state of
+// every check that passes through the agent, and the worst of them. Takes a
+// serialised PB::Health::HealthRequestMessage and returns a
+// PB::Health::HealthResponseMessage (free with NSAPIDestroyBuffer). Read only:
+// what is tracked is the core's decision on every result.
+typedef NSCAPI::errorReturn (*lpNSAPIHealthQuery)(const char *, const unsigned int, char **, unsigned int *);
+
 // The latest diagnostics snapshot (see service/diagnostics_snapshot.hpp): the
 // tables the core last collected from the producing modules. Takes a serialised
 // PB::Diagnostics::DiagnosticsRequestMessage (all sections, or one by name) and

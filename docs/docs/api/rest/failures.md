@@ -5,7 +5,8 @@ query it dispatched, from any transport (REST, NRPE, NSClient, the scheduler,
 a check running other checks), whose result was WARNING, CRITICAL or UNKNOWN.
 The log holds the result as the check produced it, with its performance data,
 and the WEB server serves it so you can see *what has been failing on this
-host* without going through the monitoring server.
+host* without going through the monitoring server. It is a history: what is
+failing *now* is under [System health](health.md).
 
 * [List failed checks](#list-failed-checks) — `GET /api/v2/failures`
 * [Metrics and diagnostics at the time of the failure](#metrics-at-the-time-of-the-failure) — `GET /api/v2/failures/{index}/context`

@@ -1,0 +1,130 @@
+syntax = "proto3";
+
+package PB.Health;
+
+option optimize_for = LITE_RUNTIME;
+import "common.proto";
+
+//
+// System health: the current state of every check that passes through the
+// agent, active or passive, and the worst of them as one overall status (see
+// service/check_state_store.hpp). The failed-check log (failures.proto) is the
+// history; this is what is wrong right now, so a check that comes back OK
+// leaves the list.
+//
+// Experimental: the messages may change until the feature has settled.
+//
+
+//
+// One check, as it was last seen.
+//
+message CheckState {
+	enum Kind {
+		// The agent ran it: a client asked for it, or a schedule did.
+		ACTIVE = 0;
+		// A result submitted to a channel (a real-time filter, a script).
+		PASSIVE = 1;
+	};
+
+	// Handed out when the check is first seen, and never reused while the
+	// agent runs: what tells two checks with the same name apart.
+	uint64 id = 1;
+	// What to call it: the alias of a scheduled or passive check, otherwise
+	// the command.
+	string name = 2;
+	// The command behind it; the same as `name` for a check without an alias.
+	string command = 3;
+	Kind kind = 4;
+	PB.Common.ResultCode status = 5;
+	// False while a new check has reported fewer than `confirm` results in a
+	// row: `status` is then the latest result, and the check does not count
+	// towards the overall status yet.
+	bool confirmed = 6;
+	// Whether the check has been in another status, and which one.
+	bool changed = 7;
+	PB.Common.ResultCode previous = 8;
+	// When it entered `status`, seconds since the unix epoch, and for how long
+	// it has been in it (seconds, unaffected by the clock being set).
+	int64 since = 9;
+	int64 duration = 10;
+	// When it last reported, and how long ago.
+	int64 last_seen = 11;
+	int64 age = 12;
+	// The first line of the last result that had this status, capped and with
+	// credential-looking `key=value` pairs redacted.
+	string message = 13;
+	// Who asked for it, as FailedCheck.subject spells it. Empty for a passive
+	// result.
+	string subject = 14;
+	// The options that describe the check: the ones the failed-check log's
+	// `record arguments = safe` keeps, and none when that is `none`. Never the
+	// whole list, which is also how two checks can look the same here and have
+	// different ids.
+	repeated string arguments = 15;
+}
+
+//
+// How many checks are in each status. `total` includes `pending`, the ones not
+// yet confirmed.
+//
+message Counts {
+	uint32 total = 1;
+	uint32 ok = 2;
+	uint32 warning = 3;
+	uint32 critical = 4;
+	uint32 unknown = 5;
+	uint32 pending = 6;
+}
+
+//
+// Health request message.
+// Consumer (REST, a module) -> core. An empty request asks for the overall
+// status and the failing checks.
+//
+message HealthRequestMessage {
+	message Request {
+		int64 id = 1;
+		// Return every check, not only the failing ones.
+		bool include_ok = 2;
+	};
+
+	PB.Common.Header header = 1;
+	repeated Request payload = 2;
+}
+
+//
+// Health response message.
+//
+message HealthResponseMessage {
+	message Response {
+		int64 id = 1;
+		PB.Common.Result result = 2;
+
+		// Whether checks are tracked at all ([/settings/core/health] enabled).
+		// When they are not, nothing below says anything about the system.
+		bool enabled = 3;
+		// The worst status of any confirmed check: OK, then WARNING, UNKNOWN
+		// and CRITICAL. OK when no check has reported.
+		PB.Common.ResultCode status = 4;
+		// When the overall status was entered, and for how long it has been in
+		// force (seconds).
+		int64 since = 5;
+		int64 duration = 6;
+		// Moves when a check changes status, appears or is removed, and never
+		// because one merely reported again. It starts over with the process.
+		uint64 revision = 7;
+		Counts counts = 8;
+		// The failing checks (or all of them), the worst first.
+		repeated CheckState checks = 9;
+
+		// The configuration in force.
+		int64 remove_after = 10;
+		uint64 max_entries = 11;
+		uint64 confirm = 12;
+		// Checks left out or pushed out because the cap was reached.
+		uint64 dropped = 13;
+	};
+
+	PB.Common.Header header = 1;
+	repeated Response payload = 2;
+}

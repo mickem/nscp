@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <utility>
@@ -394,6 +395,31 @@ TEST_F(CheckHelpersModule, CheckAndForwardDefaultsToNscaAndHonoursTheLegacyTarge
   EXPECT_EQ(core().submissions()[1].channel(), "NRDP");
 }
 
+// One check, one entry in the system health: the wrapped command's result is
+// counted under the alias when it runs, and the submission of that same result
+// says it has been.
+TEST_F(CheckHelpersModule, CheckAndForwardHasItsResultCountedOnceUnderTheAlias) {
+  core().set_query_result("check_cpu", PB::Common::ResultCode::CRITICAL, "CPU on fire");
+  ASSERT_TRUE(load());
+
+  run(&CheckHelpers::check_and_forward, "check_and_forward", {"command=check_cpu", "alias=cpu"});
+  const auto value_of = [](const PB::Common::Header &header, const std::string &key) {
+    for (const PB::Common::KeyValue &m : header.metadata()) {
+      if (m.key() == key) return m.value();
+    }
+    return std::string();
+  };
+  ASSERT_EQ(core().queries().size(), 1u);
+  EXPECT_EQ(value_of(core().queries()[0].header(), nscapi::health::check_name_key), "cpu");
+  ASSERT_EQ(core().submissions().size(), 1u);
+  EXPECT_EQ(value_of(core().submissions()[0].header(), nscapi::health::check_name_key), "cpu");
+  EXPECT_EQ(value_of(core().submissions()[0].header(), nscapi::health::counted_key), "1");
+  // The channel still gets the whole result.
+  ASSERT_EQ(core().submissions()[0].payload_size(), 1);
+  EXPECT_EQ(core().submissions()[0].payload(0).alias(), "cpu");
+  EXPECT_EQ(core().submissions()[0].channel(), "NSCA");
+}
+
 TEST_F(CheckHelpersModule, CheckAndForwardNeedsACommand) {
   ASSERT_TRUE(load());
   EXPECT_NE(message_of(run(&CheckHelpers::check_and_forward, "check_and_forward", {"channel=NSCA"})).find("Missing command"), std::string::npos);
@@ -457,6 +483,21 @@ TEST_F(CheckHelpersModule, CheckTimeoutReturnsACommandThatAnswersInTime) {
   EXPECT_EQ(message_of(r), "CPU high");
   r = run(&CheckHelpers::check_timeout, "check_timeout", {"command=check_cpu", "return=ok"});
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK);
+}
+
+// The core counts what a check returns towards the system health, and cannot
+// see that a query from another thread belongs to a check it already counts.
+TEST_F(CheckHelpersModule, CheckTimeoutSaysThatItsQueryIsPartOfIt) {
+  core().set_query_result("check_cpu", PB::Common::ResultCode::OK, "fine");
+  ASSERT_TRUE(load());
+
+  run(&CheckHelpers::check_timeout, "check_timeout", {"command=check_cpu", "timeout=30"});
+  ASSERT_EQ(core().queries().size(), 1u);
+  std::string nested;
+  for (const PB::Common::KeyValue &m : core().queries()[0].header().metadata()) {
+    if (m.key() == nscapi::health::nested_key) nested = m.value();
+  }
+  EXPECT_EQ(nested, "1");
 }
 
 TEST_F(CheckHelpersModule, CheckTimeoutReportsAFailingCommand) {

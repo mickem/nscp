@@ -13,6 +13,7 @@
 #include <nscapi/protobuf/functions_convert.hpp>
 #include <nscapi/protobuf/functions_status.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <str/format.hpp>
@@ -201,7 +202,10 @@ bool Scheduler::run_schedule(const schedules::target_object &item, const forward
   // Forward the caller identity (empty for our own timer runs) so an on-demand
   // run is checked against the permissions of whoever asked for it rather than
   // against the Scheduler module.
-  if (!ch.simple_query_on_behalf_of(id.caller_plugin_id, id.principal, item->command, item->arguments, response)) {
+  // The core counts the result as the check `alias`, here rather than when it
+  // is submitted: `report` can hold back the OK that ends a problem.
+  if (!ch.simple_query_on_behalf_of(id.caller_plugin_id, id.principal, item->command, item->arguments, {{nscapi::health::check_name_key, item->get_alias()}},
+                                    response)) {
     error = "Command was not found: " + item->command;
     NSC_LOG_ERROR("Failed to execute: " + item->command);
     if (item->channel.empty()) {
@@ -209,6 +213,8 @@ bool Scheduler::run_schedule(const schedules::target_object &item, const forward
       return false;
     }
     nscapi::protobuf::functions::create_simple_submit_request(item->channel, item->command, NSCAPI::query_return_codes::returnUNKNOWN, error, "", response);
+    // The query produced nothing to count, so this is the check's result.
+    nscapi::health::name_submission(response, item->get_alias(), false);
     std::string result;
     get_core()->submit_message(item->channel, response, result);
     return false;
@@ -246,6 +252,7 @@ bool Scheduler::run_schedule(const schedules::target_object &item, const forward
     return false;
   }
   nscapi::protobuf::functions::make_submit_from_query(response, item->channel, item->get_alias(), item->target_id, item->source_id);
+  nscapi::health::name_submission(response, item->get_alias(), true);
   std::string result;
   if (!get_core()->submit_message(item->channel, response, result)) {
     error = "Failed to submit: " + item->get_alias();

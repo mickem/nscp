@@ -11,6 +11,7 @@
 
 #include "fact_repository.hpp"
 #include "diagnostics_snapshot.hpp"
+#include "check_state_store.hpp"
 #include "failed_check_store.hpp"
 #include "metrics_snapshot.hpp"
 #include "nsclient_core_interface.hpp"
@@ -64,6 +65,10 @@ class NSClientT : public nsclient::core::core_interface {
   // plugin manager on every dispatch and served through NSAPIFailuresQuery.
   // Created in the constructor and never replaced, like tags_ and facts_.
   nsclient::core::failed_check_store_instance failures_;
+  // System health: the current state of every check the agent sees, recorded by
+  // the plugin manager and served through NSAPIHealthQuery. Created in the
+  // constructor and never replaced, like tags_.
+  nsclient::core::check_state_store_instance health_;
   // The latest metrics snapshot, kept after every metrics round while the
   // failed-check log captures metrics, so a failure can be recorded with what
   // the system looked like at the time. Created in the constructor and never
@@ -140,6 +145,7 @@ class NSClientT : public nsclient::core::core_interface {
   nsclient::core::tag_repository_instance get_tag_repository() { return tags_; }
   nsclient::core::fact_repository_instance get_fact_repository() { return facts_; }
   nsclient::core::failed_check_store_instance get_failed_check_store() { return failures_; }
+  nsclient::core::check_state_store_instance get_check_state_store() { return health_; }
   nsclient::core::diagnostics_snapshot_store_instance get_diagnostics_store() { return diagnostics_; }
 
   struct service_controller {
@@ -168,6 +174,9 @@ class NSClientT : public nsclient::core::core_interface {
   // core's own, cap and keep the result as the latest snapshot. A no-op
   // (which also forgets the last snapshot) while `capture diagnostics` is off.
   void process_diagnostics();
+  // Drop the checks that have stopped reporting, and tell whoever listens
+  // that the overall status changed since the last round.
+  void process_health();
 
  private:
   void reloadPlugins();
@@ -188,6 +197,8 @@ class NSClientT : public nsclient::core::core_interface {
   // Re-read [/settings/core/failed checks] and apply it to the store. Called at
   // boot and on every settings reload.
   void read_failed_check_settings();
+  // The same for [/settings/core/health].
+  void read_health_settings();
   // Log what `nscp settings --validate` would report: a warning per section or
   // key that is certainly wrong, debug lines for the ones that only nothing
   // loaded happens to use. Runs once every module has registered its settings.

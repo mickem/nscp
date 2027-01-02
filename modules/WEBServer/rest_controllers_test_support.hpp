@@ -22,6 +22,7 @@
 #include <nscapi/nscapi_core_wrapper.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/failures.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/protobuf/registry.hpp>
 #include <nscapi/protobuf/settings.hpp>
 #include <string>
@@ -58,6 +59,9 @@ struct fake_core_state {
   // What NSAPIFailuresQuery answers, and the request it was asked with.
   std::string failures_response;
   PB::Failures::FailuresRequestMessage::Request failures_request;
+  // The same for NSAPIHealthQuery.
+  std::string health_response;
+  PB::Health::HealthRequestMessage::Request health_request;
 
   // Every request, in order, and what answers it. Left unset, a handler fails
   // the call with no response, as a core that cannot serve it does.
@@ -112,6 +116,13 @@ inline NSCAPI::errorReturn fake_failures_query(const char *request, const unsign
   hand_back(g_core.failures_response, buffer, size);
   return NSCAPI::api_return_codes::isSuccess;
 }
+inline NSCAPI::errorReturn fake_health_query(const char *request, const unsigned int request_len, char **buffer, unsigned int *size) {
+  PB::Health::HealthRequestMessage message;
+  if (!message.ParseFromArray(request, static_cast<int>(request_len)) || message.payload_size() != 1) return NSCAPI::api_return_codes::hasFailed;
+  g_core.health_request = message.payload(0);
+  hand_back(g_core.health_response, buffer, size);
+  return NSCAPI::api_return_codes::isSuccess;
+}
 inline NSCAPI::errorReturn fake_settings_query(const char *request, const unsigned int request_len, char **buffer, unsigned int *size) {
   PB::Settings::SettingsRequestMessage message;
   if (!message.ParseFromArray(request, static_cast<int>(request_len))) return NSCAPI::api_return_codes::hasFailed;
@@ -158,6 +169,7 @@ inline nscapi::core_api::FUNPTR fake_loader(const char *name) {
   if (n == "NSAPISimpleMessage") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_simple_message);
   if (n == "NSAPIGetTags") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_get_tags);
   if (n == "NSAPIFailuresQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_failures_query);
+  if (n == "NSAPIHealthQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_health_query);
   if (n == "NSAPISettingsQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_settings_query);
   if (n == "NSAPIRegistryQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_registry_query);
   if (n == "NSAPIInject") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_inject);

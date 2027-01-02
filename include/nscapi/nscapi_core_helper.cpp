@@ -420,12 +420,29 @@ NSCAPI::nagiosReturn nscapi::core_helper::simple_query_on_behalf_of(const std::s
 
 bool nscapi::core_helper::simple_query_on_behalf_of(const std::string &caller_plugin_id_str, const std::string &principal, const std::string command,
                                                     const std::list<std::string> &arguments, std::string &result) {
+  return simple_query_on_behalf_of(caller_plugin_id_str, principal, command, arguments, std::map<std::string, std::string>(), result);
+}
+
+bool nscapi::core_helper::simple_query_on_behalf_of(const std::string &caller_plugin_id_str, const std::string &principal, const std::string command,
+                                                    const std::list<std::string> &arguments, const std::map<std::string, std::string> &metadata,
+                                                    std::string &result) {
   std::string request;
   try {
     if (caller_plugin_id_str.empty())
       request_builder::build_simple_query_request(plugin_id_, principal, command, arguments, request);
     else
       request_builder::build_query_request_on_behalf_of(caller_plugin_id_str, principal, command, arguments, request);
+    if (!metadata.empty()) {
+      // Appended rather than parsed back and rebuilt: two serialised messages
+      // after each other read as one, with the header's metadata of both.
+      PB::Commands::QueryRequestMessage extra;
+      for (const auto &entry : metadata) {
+        PB::Common::KeyValue *kv = extra.mutable_header()->add_metadata();
+        kv->set_key(entry.first);
+        kv->set_value(entry.second);
+      }
+      request += extra.SerializeAsString();
+    }
   } catch (std::exception &e) {
     CORE_LOG_ERROR_EXR("Failed to build query request: ", e);
     return false;

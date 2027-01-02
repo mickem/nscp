@@ -118,6 +118,41 @@ const FAILURE_CONTEXT_FIXTURE = {
   },
 };
 
+/** One failing check of three, as /api/v2/health serves it. */
+const HEALTH_FIXTURE = {
+  enabled: true,
+  state: "degraded",
+  status: 2,
+  result: "CRITICAL",
+  since: 1760000000,
+  duration: 300,
+  revision: 4,
+  counts: { total: 3, ok: 2, warning: 0, critical: 1, unknown: 0, pending: 0 },
+  remove_after: 3600,
+  max_entries: 1000,
+  confirm: 1,
+  dropped: 0,
+  checks: [
+    {
+      id: 1,
+      name: "data-disk",
+      command: "check_drivesize",
+      kind: "active",
+      status: 2,
+      result: "CRITICAL",
+      confirmed: true,
+      previous_result: "OK",
+      since: 1760000000,
+      duration: 300,
+      last_seen: 1760000290,
+      age: 10,
+      message: "D: 97% used",
+      subject: "Scheduler",
+      arguments: ["drive=D:"],
+    },
+  ],
+};
+
 /** Two failed checks, newest first, as /api/v2/failures serves them. */
 const FAILURES_FIXTURE = {
   enabled: true,
@@ -339,6 +374,8 @@ export async function mockApi(page: Page, overrides: Overrides = {}) {
         return json(route, ALIASES_FIXTURE);
       case "/api/v2/events":
         return json(route, []);
+      case "/api/v2/health":
+        return json(route, HEALTH_FIXTURE);
       case "/api/v2/failures":
         return json(route, FAILURES_FIXTURE);
       case "/api/v2/failures/2/context":

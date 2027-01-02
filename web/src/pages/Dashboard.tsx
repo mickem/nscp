@@ -14,6 +14,7 @@ import DiskIoWidget from "../components/DiskIoWidget.tsx";
 import DiskFreeWidget from "../components/DiskFreeWidget.tsx";
 import TagsWidget from "../components/TagsWidget.tsx";
 import FailedChecksWidget from "../components/FailedChecksWidget.tsx";
+import HealthWidget from "../components/HealthWidget.tsx";
 
 const REFRESH_RATES = [
   { label: "Off", value: 0 },
@@ -141,6 +142,7 @@ export default function Dashboard() {
             {isLoading && <CircularProgress size={20} />}
           </Box>
         </Grid>
+        <HealthWidget />
         {hasCpuData && (
           <Grid size={{ xs: 12, md: 6 }}>
             <CpuWidget

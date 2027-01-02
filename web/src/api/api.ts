@@ -620,6 +620,47 @@ interface ApiExtraOptions {
   keepSessionOn403?: boolean;
 }
 
+/** One check as /api/v2/health lists it: the state it is in now, not a log entry. */
+export interface HealthCheck {
+  /** Stays with the check for as long as the agent tracks it. */
+  id: number;
+  /** The alias of a scheduled or passive check, else the command. */
+  name: string;
+  command: string;
+  kind: "active" | "passive";
+  status: 0 | 1 | 2 | 3;
+  result: string;
+  /** False while a new check has fewer than `confirm` results. */
+  confirmed: boolean;
+  previous_result: string | null;
+  /** When it entered this status, and how many seconds ago. */
+  since: number;
+  duration: number;
+  last_seen: number;
+  age: number;
+  message: string;
+  subject: string;
+  arguments: string[];
+}
+
+/** GET /api/v2/health. `checks` are the failing ones, worst first. */
+export interface SystemHealth {
+  enabled: boolean;
+  state: "ok" | "degraded" | "disabled";
+  status: 0 | 1 | 2 | 3;
+  result: string;
+  since: number;
+  duration: number;
+  revision: number;
+  counts: { total: number; ok: number; warning: number; critical: number; unknown: number; pending: number };
+  /** Seconds without a result before a check is removed; 0 is never. */
+  remove_after: number;
+  max_entries: number;
+  confirm: number;
+  dropped: number;
+  checks: HealthCheck[];
+}
+
 /** GET /api/v2/failures/<index>/context. `metrics` only when `state` is `captured`. */
 export interface FailedCheckContext extends FailedCheckContextRef {
   index: number;
@@ -743,6 +784,7 @@ export const ALL_API_TAGS = [
   "Metrics",
   "Events",
   "Failures",
+  "Health",
   "Diagnostics",
   "Discovery",
 ] as const;
@@ -771,6 +813,7 @@ export const nsclientApi = createApi({
     "Metrics",
     "Events",
     "Failures",
+    "Health",
     "Diagnostics",
     "Discovery",
   ],
@@ -1115,6 +1158,15 @@ export const nsclientApi = createApi({
       }),
       invalidatesTags: ["Failures"],
     }),
+    // The dashboard asks for this on its own, and a role made before it
+    // existed lacks health.get.
+    getHealth: builder.query<SystemHealth, void>({
+      query: () => ({
+        url: "/v2/health",
+      }),
+      providesTags: ["Health"],
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
     getDiagnostics: builder.query<DiagnosticsList, void>({
       query: () => ({
         url: "/v2/diagnostics",
@@ -1247,6 +1299,7 @@ export const {
   useGetFailuresQuery,
   useGetFailureContextQuery,
   useClearFailuresMutation,
+  useGetHealthQuery,
   useGetDiagnosticsQuery,
   useGetDiagnosticsSectionQuery,
 } = nsclientApi;

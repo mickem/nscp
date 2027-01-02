@@ -20,6 +20,7 @@ Each topic has its own page:
 * [Discovery](discovery.md) — ask what is on the host (performance counters, …), answered at once and kept nowhere
 * [Metadata](metadata.md) — registered channels
 * [Results](results.md) — cached passive check results
+* [System health](health.md) — whether any check is failing right now, and which (experimental)
 * [Failed checks](failures.md) — the last checks that came back WARNING, CRITICAL or UNKNOWN
 * [Diagnostics](diagnostics.md) — small tables of what is going on now (top processes, the last failures), kept with each failed check
 * [Legacy API](legacy.md) — pre-`/api/v2` endpoints kept for backwards compatibility

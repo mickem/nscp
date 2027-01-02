@@ -25,6 +25,7 @@
 #include "../commands.hpp"
 #include "../exec_registry.hpp"
 #include "../fact_repository.hpp"
+#include "../check_state_store.hpp"
 #include "../failed_check_store.hpp"
 #include "../metrics_snapshot.hpp"
 #include "../path_manager.hpp"
@@ -103,6 +104,9 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // (see execute_query). Handed over by the core at boot, like facts_; null in
   // the tests and in any path that never boots it, where recording is a no-op.
   failed_check_store_instance failures_;
+  // The current state of every check (see check_state_store.hpp), fed by
+  // execute_query and send_notification. Null in the tests, like failures_.
+  check_state_store_instance health_;
   // The core's latest metrics snapshot, which a failure is recorded with when
   // the log captures metrics. Null in the tests, like failures_.
   metrics_snapshot_store_instance snapshots_;
@@ -325,6 +329,9 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // The failed-check log execute_query records into.
   void set_failed_check_store(const failed_check_store_instance &failures) { failures_ = failures; }
   failed_check_store_instance get_failed_check_store() const { return failures_; }
+  // The current state of every check, which execute_query and
+  // send_notification record into.
+  void set_check_state_store(const check_state_store_instance &health) { health_ = health; }
   // Where the latest metrics snapshot is read from when a failure is recorded.
   void set_metrics_snapshot_store(const metrics_snapshot_store_instance &snapshots) { snapshots_ = snapshots; }
   // Where the latest diagnostics snapshot is read from when a failure is
@@ -412,7 +419,12 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // the unknown-caller case explicitly.
   static std::string extract_subject_from_header(const PB::Common::Header &header, plugin_cache *cache);
 
-  // Failed-check log hooks, called from execute_query (see the definitions).
+  // What a finished query is recorded in: the failed-check log and the check
+  // states. Called from execute_query (see the definitions).
+  void record_results(const PB::Commands::QueryRequestMessage &request, const PB::Commands::QueryResponseMessage &response, const std::string &subject);
+  void record_health(const PB::Commands::QueryRequestMessage &request, const PB::Commands::QueryResponseMessage &response, const std::string &subject);
+  // The same for a submission, which only the check states care about.
+  void record_submission(const std::string &request);
   void record_failures(const PB::Commands::QueryRequestMessage &request, const PB::Commands::QueryResponseMessage &response, const std::string &subject);
   void record_dispatch_failure(const plugin_type &plugin, const PB::Commands::QueryRequestMessage &request, const std::string &subject);
 
