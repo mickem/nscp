@@ -52,7 +52,7 @@ TEST(settings_env, the_prefix_of_a_path_covers_the_keys_and_sections_below_it) {
 }
 
 TEST(settings_env, an_overlay_finds_a_key_by_the_variable_named_after_it) {
-  const env_overlay overlay({{"NSCP_SETTINGS_NRPE_SERVER_PORT", "15666"}});
+  const env_overlay overlay(env_overlay::variables_type{{"NSCP_SETTINGS_NRPE_SERVER_PORT", "15666"}});
   const auto found = overlay.find("/settings/NRPE/server", "port");
   ASSERT_TRUE(found.has_value());
   EXPECT_EQ(found.value().variable, "NSCP_SETTINGS_NRPE_SERVER_PORT");
@@ -62,7 +62,7 @@ TEST(settings_env, an_overlay_finds_a_key_by_the_variable_named_after_it) {
 }
 
 TEST(settings_env, an_empty_variable_overrides_with_an_empty_value) {
-  const env_overlay overlay({{"NSCP_SETTINGS_NRPE_SERVER_ALLOWED_HOSTS", ""}});
+  const env_overlay overlay(env_overlay::variables_type{{"NSCP_SETTINGS_NRPE_SERVER_ALLOWED_HOSTS", ""}});
   const auto found = overlay.find("/settings/NRPE/server", "allowed hosts");
   ASSERT_TRUE(found.has_value());
   EXPECT_EQ(found.value().value, "");
