@@ -1,0 +1,23 @@
+{
+	"module"		: {
+		"title"			: "Prometheus exporters",
+		"description"	: "Serves the metrics of other Prometheus exporters (node_exporter, windows_exporter, ...) through the agent's web server, behind its TLS, users and allowed hosts. The exporters run as services of their own.",
+		"category"	: "server",
+		"name"			: "PrometheusExporters",
+		"alias"			: "exporters",
+		"version"		: "auto",
+		"reload"		: true,
+		"experimental"	: true
+	},
+	"settings"		: {
+		"default_alias"	: "exporters"
+	},
+	"cli" : {
+		"add"		: "Add an exporter, from a preset (node, windows) or a name and a URL of your own, and enable the module",
+		"list"		: "List the configured exporters",
+		"scrape"	: "Fetch the metrics of one exporter, as the web server does for a scraper"
+	},
+	"commands" : {
+		"check_exporter"	: "Check that each exporter the agent fronts answers a scrape."
+	}
+}
