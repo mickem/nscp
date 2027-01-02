@@ -48,9 +48,11 @@ const isTrue = (v: string) => v.toLowerCase() === "true" || v === "1";
 // The built-in tree is answered by the agent's own checks and facts: cpu,
 // memory, interface, services, processes and system/uptime by the system
 // module's checks, disk by CheckDisk's check_drivesize, user by CheckSecurity's
-// check_users, and the rest of system by the system module's `os` facts, which
+// check_users, the rest of system by the system module's `os` facts, and a
+// disk's options and limits by CheckDisk's `storage.volumes` facts. Both sets
 // are off until switched on.
 const SYSTEM_FACTS = /^\/settings\/system\/(windows|unix)\/facts$/;
+const DISK_FACTS = "/settings/disk/facts";
 const USERS_MODULE = "CheckSecurity";
 const DISK_MODULE = "CheckDisk";
 
@@ -65,6 +67,8 @@ export interface TreeSources {
   // Where the `os` facts are switched on, when they are off; null when they
   // are on (or there is no system module to switch them on in).
   osFactsOff: { path: string } | null;
+  // The same for the `storage.volumes` facts of CheckDisk.
+  volumeFactsOff: { path: string } | null;
 }
 
 // `installed`: the ids of the modules this agent has, when known.
@@ -74,9 +78,16 @@ export function treeSources(descriptions: SettingsDescription[], installed?: str
   const diskMissing =
     (installed === undefined || installed.includes(DISK_MODULE)) &&
     !descriptions.some((d) => d.plugins.includes(DISK_MODULE));
-  if (os === undefined) return { systemMissing: true, usersMissing, diskMissing, osFactsOff: null };
-  const on = isTrue(os.value || os.default_value || "false");
-  return { systemMissing: false, usersMissing, diskMissing, osFactsOff: on ? null : { path: os.path } };
+  const volumes = descriptions.find((d) => d.path === DISK_FACTS && d.key === "storage.volumes");
+  const whereOff = (d: SettingsDescription | undefined) =>
+    d === undefined || isTrue(d.value || d.default_value || "false") ? null : { path: d.path };
+  return {
+    systemMissing: os === undefined,
+    usersMissing,
+    diskMissing,
+    osFactsOff: whereOff(os),
+    volumeFactsOff: whereOff(volumes),
+  };
 }
 
 export function argumentsRisk(allow: string, plugins: string): Risk | null {

@@ -53,6 +53,24 @@ TEST(StorageFacts, AnUnknownValueIsOmittedNotWrittenEmpty) {
   EXPECT_EQ(storage_json(out), "{\"volumes\":[{\"id\":\"/mnt/share\",\"device\":\"server:/export\",\"filesystem\":\"nfs4\",\"type\":\"remote\"}]}");
 }
 
+TEST(StorageFacts, TheOptionsAndTheLimitsFollowTheSize) {
+  storage_facts::volume root;
+  root.id = "/";
+  root.size_bytes = 1;
+  root.options = "rw,relatime";
+  root.max_file_length = 255;
+  root.max_path_length = 4096;
+  storage_facts::volume unlimited = root;
+  unlimited.max_file_length = unlimited.max_path_length = -1;  // pathconf() knows none
+
+  nscapi::facts::response out;
+  storage_facts::publish({root, unlimited}, 0, out);
+
+  EXPECT_EQ(storage_json(out),
+            "{\"volumes\":[{\"id\":\"/\",\"size_bytes\":1,\"options\":\"rw,relatime\",\"max_file_length\":255,\"max_path_length\":4096},"
+            "{\"id\":\"/\",\"size_bytes\":1,\"options\":\"rw,relatime\"}]}");
+}
+
 TEST(StorageFacts, NoVolumesIsAnEmptyListNotAMissingSet) {
   // Enabled and collected, with nothing to report: that is an answer, and it
   // must not read as "not collected" (which is what an absent set means).

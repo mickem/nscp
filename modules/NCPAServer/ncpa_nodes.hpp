@@ -6,6 +6,7 @@
 #include <boost/optional.hpp>
 #include <functional>
 #include <list>
+#include <map>
 #include <parsers/filter/threshold_shorthand.hpp>
 #include <string>
 #include <utility>
@@ -53,6 +54,18 @@ struct os_facts {
 // core_wrapper::get_facts("os") returns it.
 os_facts parse_os_facts(const std::string &envelope);
 
+// What the tree reads of a record of the `storage.volumes` fact set (opt-in:
+// /settings/disk/facts).
+struct volume_facts {
+  std::string type;                                    // "fixed", "remote", "cdrom"
+  std::string options;                                 // "rw,relatime"
+  long long max_file_length = 0, max_path_length = 0;  // 0 when not in the record
+};
+// The volumes, by the `drive` keyword check_drivesize has for each.
+typedef std::map<std::string, volume_facts> volume_map;
+// The list out of what core_wrapper::get_facts("storage.volumes") returns.
+volume_map parse_volume_facts(const std::string &envelope);
+
 struct tree_options {
   // What `system/agent_version` reports while `expose version` is on.
   std::string agent_version;
@@ -79,6 +92,7 @@ struct tree_sources {
   // the message in `message`.
   std::function<int(const query &, std::string &message)> run;
   std::function<os_facts()> os;
+  std::function<volume_map()> volumes;
   std::string host_name;
   tree_options options;
   // The path asked for, so the queries behind a part of the section it does
@@ -200,6 +214,9 @@ struct disk_row {
   std::string filesystem;
   double size = 0, used = 0, free = 0;
   double inodes = -1, inodes_used = -1, inodes_free = -1;
+  // From the storage.volumes facts; empty and 0 where they have none.
+  std::string opts;
+  long long max_file_length = 0, max_path_length = 0;
 };
 bool parse_disks(const std::string &message, std::vector<disk_row> &rows, platform os = native_platform);
 
@@ -217,6 +234,9 @@ struct disk_io_row {
   double read_ms = 0, write_ms = 0, busy_ms = -1;
 };
 bool parse_disk_io(const std::string &message, std::vector<disk_io_row> &rows);
+// Fill in what the facts know of each disk. The options are psutil's: on
+// Windows it writes `readonly` beside `ro`, and the drive type last.
+void add_volume_facts(std::vector<disk_row> &rows, const volume_map &volumes, platform os = native_platform);
 node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io_row> &physical = std::vector<disk_io_row>());
 // NCPA's name for a mount point: every run of / and \ becomes |, so "/" is
 // "|", "/var/lib" is "|var|lib" and "C:\" is "C:|".

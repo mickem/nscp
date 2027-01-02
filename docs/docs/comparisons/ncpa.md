@@ -122,7 +122,8 @@ check's verdict on the value it measured.
 1. These answer UNKNOWN with a message saying so; without thresholds the options work. A threshold does work on the
    `delta` of an interface value and of a disk's bytes and counts, which NSClient++ measures as rates.
 2. Percentages of the last sample; NCPA reports milliseconds of CPU time since boot.
-3. Without `opts`, `max_file_length` and `max_path_length`.
+3. `opts`, `max_file_length` and `max_path_length` need the `storage.volumes` facts, and are missing for mounts that
+   are not storage, such as `cgroup2`; Windows has no `max_path_length`.
 4. With `delta` the rate of the last sample, where NCPA averages since the last request. The Windows loopback
    interface is not listed.
 5. `processor` is the architecture; NCPA's is what `uname -p` prints, and the CPU's name on Windows.

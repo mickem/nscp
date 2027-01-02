@@ -121,6 +121,8 @@ struct drive_container {
   // for the synthetic `total` row, which has no backing mount and aggregates
   // the per-drive trends instead of looking one up.
   std::string trend_key;
+  // The options of the mount, for the facts; empty for a path on no mount.
+  std::string options;
 
   drive_container() : type(dt_unknown) {}
   drive_container(std::string device, std::string mountpoint, std::string fs, drive_type type, std::string trend_key = std::string())
@@ -537,6 +539,7 @@ std::list<drive_container> find_drives(const std::vector<std::string> &drives, s
       for (const mount_entry &m : mount_source::select_mounts(mounts, every_mount, exclude_types, is_directory)) {
         if (!seen.insert(m.mountpoint).second) continue;
         ret.emplace_back(m.device, m.mountpoint, m.fstype, drive_type_of(m), m.mountpoint);
+        ret.back().options = m.options;
       }
     } else {
       mount_source::space probe;
@@ -729,6 +732,7 @@ std::vector<storage_facts::volume> storage_facts::gather() {
     v.device = drive.device;
     v.filesystem = drive.fs;
     v.type = type_to_string(drive.type);
+    v.options = drive.options;
     const std::map<std::string, std::string>::const_iterator label = labels.find(mount_source::canonical_device(drive.device));
     if (label != labels.end()) v.label = label->second;
     // Not for a remote mount: a hung NFS server hangs the call, and this runs
@@ -736,6 +740,9 @@ std::vector<storage_facts::volume> storage_facts::gather() {
     if (drive.type != dt_remote) {
       mount_source::space space;
       if (mount_source::read_space(drive.mountpoint, space)) v.size_bytes = space.total;
+      // -1 is no limit, or none that can be told.
+      v.max_file_length = ::pathconf(drive.mountpoint.c_str(), _PC_NAME_MAX);
+      v.max_path_length = ::pathconf(drive.mountpoint.c_str(), _PC_PATH_MAX);
     }
     volumes.push_back(v);
   }

@@ -297,6 +297,7 @@ ncpa::tree_sources ncpa_controller::tree_sources(const ncpa::form_vector &args) 
     return sources->run_query(q.command, q.arguments, message, perf);
   };
   src.os = [sources]() { return ncpa::parse_os_facts(sources->get_facts("os")); };
+  src.volumes = [sources]() { return ncpa::parse_volume_facts(sources->get_facts("storage.volumes")); };
   src.host_name = host_name_;
   src.options = config_.tree;
   src.now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();

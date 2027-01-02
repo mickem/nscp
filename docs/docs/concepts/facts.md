@@ -221,10 +221,13 @@ One record per volume that `check_drivesize drive=*` would report.
 | `type`       | `fixed`                  | the `check_drivesize` type: `fixed`, `remote`, `removable`, `cdrom`, `ramdisk`, `unknown` |
 | `label`      | `Data`                   | the filesystem label |
 | `size_bytes` | `107374182400`           | the total size |
+| `options`    | `rw,relatime`            | the mount options, as [`check_mount`](../reference/check/CheckDisk.md) has them. On Windows `rw` or `ro`, and `compressed` |
+| `max_file_length` | `255`               | the longest file name the filesystem takes |
+| `max_path_length` | `4096`              | the longest path, not on Windows |
 
 There is no free space, for the same reason there are no traffic counters.
-A remote volume (NFS, SMB, a mapped drive) is listed without `size_bytes`.
-Asking a dead server for a size would stall the round until it times out.
+A remote volume (NFS, SMB, a mapped drive) is listed without `size_bytes`, the
+two limits and, on Windows, `options`. Asking a dead server for them would stall the round until it times out.
 
 ### `software.installed`
 

@@ -421,6 +421,15 @@ void read_string(const PB::Facts::Object &object, const std::string &key, std::s
   }
 }
 
+// A positive whole number, whichever of the two integer kinds it was written as.
+void read_number(const PB::Facts::Object &object, const std::string &key, long long &out) {
+  for (const PB::Facts::Field &field : object.fields()) {
+    if (field.key() != key) continue;
+    if (field.value().kind_case() == PB::Facts::Value::kIntValue) out = field.value().int_value();
+    if (field.value().kind_case() == PB::Facts::Value::kUintValue) out = static_cast<long long>(field.value().uint_value());
+  }
+}
+
 const PB::Facts::Object *find_object(const PB::Facts::Object &object, const std::string &key) {
   for (const PB::Facts::Field &field : object.fields()) {
     if (field.key() == key && field.value().kind_case() == PB::Facts::Value::kObjectValue) return &field.value().object_value();
@@ -452,6 +461,26 @@ os_facts parse_os_facts(const std::string &envelope) {
       read_string(*release, key, v);
       if (!v.empty()) out.release.emplace_back(key, v);
     }
+  }
+  return out;
+}
+
+volume_map parse_volume_facts(const std::string &envelope) {
+  volume_map out;
+  PB::Facts::FactsResponseMessage message;
+  if (envelope.empty() || !message.ParseFromString(envelope) || message.payload_size() == 0) return out;
+  const PB::Facts::FactsResponseMessage::Response &payload = message.payload(0);
+  if (!payload.has_facts() || payload.facts().kind_case() != PB::Facts::Value::kListValue) return out;
+  for (const PB::Facts::Value &record : payload.facts().list_value().values()) {
+    if (record.kind_case() != PB::Facts::Value::kObjectValue) continue;
+    std::string id;
+    volume_facts v;
+    read_string(record.object_value(), "id", id);
+    read_string(record.object_value(), "type", v.type);
+    read_string(record.object_value(), "options", v.options);
+    read_number(record.object_value(), "max_file_length", v.max_file_length);
+    read_number(record.object_value(), "max_path_length", v.max_path_length);
+    if (!id.empty()) out[id] = v;
   }
   return out;
 }
@@ -894,6 +923,22 @@ bool parse_disk_io(const std::string &message, std::vector<disk_io_row> &rows) {
   return true;
 }
 
+void add_volume_facts(std::vector<disk_row> &rows, const volume_map &volumes, const platform os) {
+  for (disk_row &r : rows) {
+    const auto it = volumes.find(r.drive);
+    if (it == volumes.end()) continue;
+    const volume_facts &v = it->second;
+    r.opts = v.options;
+    if (os == platform::windows && !r.opts.empty()) {
+      if (r.opts.compare(0, 2, "ro") == 0) r.opts += ",readonly";
+      // A volume mounted in a folder (C:\data\) has no type in psutil.
+      if (r.drive.size() <= 3 && !v.type.empty()) r.opts += "," + v.type;
+    }
+    r.max_file_length = v.max_file_length;
+    r.max_path_length = v.max_path_length;
+  }
+}
+
 node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io_row> &physical) {
   const auto logical = std::make_shared<parent_node>("logical");
   for (const disk_row &r : rows) {
@@ -906,10 +951,11 @@ node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io
     const double percent = r.size > 0 ? std::round((1000.0 * r.used) / r.size) / 10.0 : 0;
     const auto device = leaf("device_name", values_type{value::from_string(r.device)}, "", false);
     // NCPA's order, which is the order of the check line's secondary values.
-    // The values it reads from elsewhere - max_file_length, max_path_length,
-    // opts - have no source here and are left out.
+    // max_file_length, max_path_length and opts are from the facts, and left
+    // out of a disk they do not have.
     d->add(leaf("used_percent", values_type{value::from_double(percent)}, "%"));
     d->add(leaf("used", values_type{as_int(r.used)}, "B"));
+    if (r.max_file_length > 0) d->add(leaf("max_file_length", values_type{as_int(static_cast<double>(r.max_file_length))}, ""));
     const bool inodes = r.inodes >= 0;
     if (inodes) d->add(leaf("inodes_used", values_type{as_int(r.inodes_used)}, "inodes"));
     d->add(leaf("free", values_type{as_int(r.free)}, "B"));
@@ -920,6 +966,8 @@ node_ptr build_disk(const std::vector<disk_row> &rows, const std::vector<disk_io
     }
     if (!r.filesystem.empty()) d->add(leaf("fstype", values_type{value::from_string(r.filesystem)}, ""));
     d->add(leaf("total", values_type{as_int(r.size)}, "B"));
+    if (r.max_path_length > 0) d->add(leaf("max_path_length", values_type{as_int(static_cast<double>(r.max_path_length))}, ""));
+    if (!r.opts.empty()) d->add(leaf("opts", values_type{value::from_string(r.opts)}, ""));
     if (inodes) {
       // NCPA rounds this one up, to a whole percent.
       const double ip = r.inodes > 0 ? std::ceil((100.0 * r.inodes_used) / r.inodes) : 0;
@@ -1552,7 +1600,10 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       if (!physical.empty()) return build_disk({}, physical);
       return std::make_shared<parent_node>("disk");
     }
-    if (!logical_bound) return build_disk(rows, physical);
+    if (!logical_bound) {
+      if (src.volumes) add_volume_facts(rows, src.volumes(), src.os_platform);
+      return build_disk(rows, physical);
+    }
     std::vector<disk_row> one;
     for (const disk_row &r : rows) {
       if (disk_name(r.drive) == check->subject && !excluded_filesystem(r.filesystem)) one.push_back(r);
