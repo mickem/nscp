@@ -53,9 +53,9 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   // ([/settings/system/unix/metrics]). Rebuilt and swapped whole by every
   // load, a reload included, while the metrics thread may be reading it.
   nscapi::metrics_level::policy_holder metrics_levels_;
-  // The highest iowait count published per CPU row, so that counter never
-  // falls. Only fetchMetrics touches it, on the core's one metrics thread.
-  system_metrics::high_water cpu_iowait_;
+  // The highest count published per CPU row and mode, so those counters never
+  // fall. Only fetchMetrics touches it, on the core's one metrics thread.
+  system_metrics::high_water cpu_time_held_;
 
  public:
   CheckSystem() : simple_plugin() {}

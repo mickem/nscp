@@ -41,21 +41,26 @@ struct cpu_mode_seconds {
   std::vector<std::pair<std::string, double> > modes;
 };
 
-// The kernel lets a core's iowait count go down (it is charged to whichever
-// CPU the task last ran on and taken back when the task wakes elsewhere), and
-// a counter that falls reads as a restart to everything that takes a rate of
-// it. This remembers the highest value published per row, so the counter
-// holds still across a dip instead of dropping.
+// The kernel does not promise that these counts only grow. iowait is charged
+// to whichever CPU the task last ran on and taken back when it wakes
+// elsewhere, idle can step back on a tickless kernel, and steal has gone
+// backwards under more than one hypervisor. A counter that falls reads as a
+// restart to everything that takes a rate of it, so this remembers the highest
+// value published per row and mode, and the counter holds still across a dip
+// instead of dropping.
 class high_water {
  public:
-  unsigned long long hold(const std::string &row, unsigned long long value);
+  unsigned long long hold(const std::string &series, unsigned long long value);
 
  private:
   std::map<std::string, unsigned long long> seen_;
 };
 
-// `iowait` may be null, which publishes the count as read.
-std::vector<cpu_mode_seconds> to_cpu_mode_seconds(const std::map<std::string, collector_source::cpu_times> &times, double ticks_per_second, high_water *iowait);
+// `held` may be null, which publishes the counts as read. A row whose
+// counters are 32-bit (Darwin) is never held: there a fall is the counter
+// wrapping, which is a restart, and holding it would freeze the counter until
+// it had climbed all the way back.
+std::vector<cpu_mode_seconds> to_cpu_mode_seconds(const std::map<std::string, collector_source::cpu_times> &times, double ticks_per_second, high_water *held);
 
 // system.cpu.<core>.time.<mode>, one counter family labelled by core and mode.
 // Appended to the existing `cpu` section.

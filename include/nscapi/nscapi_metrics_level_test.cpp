@@ -222,6 +222,9 @@ TEST(MetricsLevel, SummaryKeepsEveryBreakdownOfTheTotal) {
       metric(cpu, "time").key(name + ".time." + mode).label("core", core_label(name)).label("mode", mode).unit("seconds").counter(1);
     }
   }
+  // An instance that is not the aggregate stays out, whatever a later label
+  // happens to read.
+  metric(cpu, "time").key("core_1.time.total").label("core", "1").label("mode", "total").unit("seconds").counter(1);
   nscapi::metrics_level::apply(policy(level::summary), &top, kSummarisable);
   EXPECT_EQ(keys_of(top.children(0)), (std::vector<std::string>{"total.time.user", "total.time.idle"}));
 }

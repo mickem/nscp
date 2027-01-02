@@ -385,8 +385,8 @@ rate(system_cpu_time_seconds_total{mode="iowait",core!="total"}[5m])
 `system_cpu_user_seconds_total` and `system_cpu_kernel_seconds_total` are sums
 (user with nice, kernel with the interrupt and stolen time);
 `system_cpu_time_seconds_total` is the same time with nothing added up, so its
-modes sum to the time the core has been up. The kernel takes `iowait` back from
-a core now and then; the agent holds the counter still across such a dip
+modes sum to the time the core has been up. The kernel takes time back from a core now and then (`iowait`, and on some
+hosts `idle` and `steal`); the agent holds the counter still across such a dip
 rather than let it fall.
 
 The counters are published per interface, disk and core. The `total` and

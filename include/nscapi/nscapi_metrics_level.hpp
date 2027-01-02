@@ -196,17 +196,16 @@ inline bool is_aggregate_label(const std::string &value) { return value == "tota
 // whatever its keys look like, and what makes a summary a strict subset of
 // full by construction - it only ever removes.
 //
-// One aggregate dimension is enough. A sample can carry a second dimension
-// that is not an instance at all but a breakdown of the value - the `mode` of
-// CPU time, next to the `core` it was measured on - and the total row of such
-// a family is `core="total", mode="user"`: still the aggregate, and still
-// what a summary is there to keep.
+// What a sample was measured on is its first dimension: for_instance() puts
+// the instance there, and so does every producer that spells its labels out.
+// A later dimension is a breakdown of the value rather than an instance - the
+// `mode` of CPU time, next to the `core` it was measured on - so the total row
+// of such a family is `core="total", mode="user"`: still the aggregate, and
+// kept. A later dimension that merely reads `total` keeps nothing: a guest
+// that happens to be named total is still one guest.
 inline bool kept_in_summary(const PB::Metrics::Metric &metric) {
   if (metric.dims_size() == 0) return true;
-  for (const PB::Common::KeyValue &dim : metric.dims()) {
-    if (is_aggregate_label(dim.value())) return true;
-  }
-  return false;
+  return is_aggregate_label(metric.dims(0).value());
 }
 
 // Reduces a section to the metrics kept_in_summary() keeps, preserving their

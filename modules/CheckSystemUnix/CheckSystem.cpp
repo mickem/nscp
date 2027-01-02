@@ -556,7 +556,7 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
           c.metric("idle_seconds").help("CPU time spent idle since boot, not counting the time spent waiting for I/O").unit("seconds").counter(s.idle);
         }
         // And mode by mode, with nothing added up: system.cpu.<core>.time.<mode>
-        system_metrics::build_cpu_time_metrics(cpu, system_metrics::to_cpu_mode_seconds(cpu_times, collector_source::ticks_per_second(), &cpu_iowait_));
+        system_metrics::build_cpu_time_metrics(cpu, system_metrics::to_cpu_mode_seconds(cpu_times, collector_source::ticks_per_second(), &cpu_time_held_));
       }
     } catch (const std::exception &e) {
       NSC_LOG_ERROR(std::string("Failed to fetch cpu metrics: ") + e.what());

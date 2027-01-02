@@ -466,7 +466,7 @@ What `summary` keeps, module by module:
 | `CheckProxmox`    | `node="total"` of `node`, `vmid="total"` of `guest`; `cluster` (already the cluster as a whole) and `storage` (no safe total, see below) in full |
 | `CheckMSSQL`      | everything: the engine counters are server-wide |
 | `CheckHyperV`     | the host counters and `vms.total` / `vms.running`; the per-VM rows (`vm=`) go |
-| `PythonScript`    | the metrics a script published without labels, and those with a label whose value is `total` or `_Total`; a script that labels nothing publishes the same as at `full` |
+| `PythonScript`    | the metrics a script published without labels, and those whose first label value is `total` or `_Total`; a script that labels nothing publishes the same as at `full` |
 | `Scheduler`, `GearmanClient`, the core | everything: their bundles describe a pool as a whole |
 
 Some sections had no aggregate row, so one was added. It is published at

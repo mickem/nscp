@@ -109,24 +109,45 @@ TEST(SystemMetrics, APlatformWithoutTheKernelModesPublishesFour) {
   EXPECT_EQ(rows[0].modes[3].first, "idle");
 }
 
-// The kernel takes iowait back from a core; a counter may not follow it down.
-TEST(SystemMetrics, IowaitHoldsStillWhenTheKernelTakesItBack) {
+// The kernel takes iowait back from a core, steps idle back on a tickless
+// kernel and has let steal fall under a hypervisor; a counter may not follow.
+TEST(SystemMetrics, NoModeFallsWhenTheKernelTakesTimeBack) {
   system_metrics::high_water held;
   std::map<std::string, collector_source::cpu_times> times;
-  times["cpu0"] = row("cpu0", 1, 1, 1, 1, 500);
-  times["cpu1"] = row("cpu1", 1, 1, 1, 1, 100);
+  times["cpu0"] = row("cpu0", 1, 1, 1, 2000, 500);
+  times["cpu1"] = row("cpu1", 1, 1, 1, 2000, 100);
   EXPECT_DOUBLE_EQ(seconds_of(system_metrics::to_cpu_mode_seconds(times, 100, &held)[0], "iowait"), 5.0);
 
   times["cpu0"].iowait = 450;
+  times["cpu0"].idle = 1990;
+  times["cpu0"].steal = 2;
   times["cpu1"].iowait = 150;
   std::vector<system_metrics::cpu_mode_seconds> rows = system_metrics::to_cpu_mode_seconds(times, 100, &held);
   EXPECT_DOUBLE_EQ(seconds_of(rows[0], "iowait"), 5.0);
-  // Per row: one core's dip does not hold another back.
+  EXPECT_DOUBLE_EQ(seconds_of(rows[0], "idle"), 20.0);
+  EXPECT_DOUBLE_EQ(seconds_of(rows[0], "steal"), 0.08);
+  // Per row and per mode: one dip holds nothing else back.
   EXPECT_DOUBLE_EQ(seconds_of(rows[1], "iowait"), 1.5);
+  EXPECT_DOUBLE_EQ(seconds_of(rows[1], "idle"), 20.0);
 
   times["cpu0"].iowait = 520;
+  times["cpu0"].idle = 2100;
   rows = system_metrics::to_cpu_mode_seconds(times, 100, &held);
   EXPECT_DOUBLE_EQ(seconds_of(rows[0], "iowait"), 5.2);
+  EXPECT_DOUBLE_EQ(seconds_of(rows[0], "idle"), 21.0);
+}
+
+// A 32-bit counter that falls has wrapped. Held, it would stand still until
+// it had climbed all the way back; published as read, it is a restart.
+TEST(SystemMetrics, AWrappingCounterIsNotHeld) {
+  system_metrics::high_water held;
+  std::map<std::string, collector_source::cpu_times> times;
+  times["cpu0"] = row("cpu0", 4000000000ull, 1, 1, 1, 0);
+  times["cpu0"].counters_32bit = true;
+  times["cpu0"].kernel_modes = false;
+  EXPECT_DOUBLE_EQ(seconds_of(system_metrics::to_cpu_mode_seconds(times, 100, &held)[0], "user"), 40000000.0);
+  times["cpu0"].user = 500;
+  EXPECT_DOUBLE_EQ(seconds_of(system_metrics::to_cpu_mode_seconds(times, 100, &held)[0], "user"), 5.0);
 }
 
 TEST(SystemMetrics, CpuTimeIsOneCounterFamilyLabelledByCoreAndMode) {

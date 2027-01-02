@@ -15,32 +15,36 @@ namespace system_metrics {
 
 // ---- CPU time per mode ------------------------------------------------------
 
-unsigned long long high_water::hold(const std::string &row, const unsigned long long value) {
-  unsigned long long &seen = seen_[row];
+unsigned long long high_water::hold(const std::string &series, const unsigned long long value) {
+  unsigned long long &seen = seen_[series];
   if (value > seen) seen = value;
   return seen;
 }
 
 std::vector<cpu_mode_seconds> to_cpu_mode_seconds(const std::map<std::string, collector_source::cpu_times> &times, const double ticks_per_second,
-                                                  high_water *iowait) {
+                                                  high_water *held) {
   std::vector<cpu_mode_seconds> result;
   if (ticks_per_second <= 0) return result;
-  const auto seconds = [ticks_per_second](const unsigned long long ticks) { return static_cast<double>(ticks) / ticks_per_second; };
   for (const auto &entry : times) {
     const int index = collector_source::core_index(entry.first);
     if (index < -1) continue;
     const collector_source::cpu_times &t = entry.second;
+    high_water *const guard = t.counters_32bit ? nullptr : held;
     cpu_mode_seconds row;
     row.core = index;
-    row.modes.emplace_back("user", seconds(t.user));
-    row.modes.emplace_back("nice", seconds(t.nice));
-    row.modes.emplace_back("system", seconds(t.system));
-    row.modes.emplace_back("idle", seconds(t.idle));
+    const auto add = [&](const std::string &mode, const unsigned long long ticks) {
+      const unsigned long long value = guard == nullptr ? ticks : guard->hold(entry.first + "/" + mode, ticks);
+      row.modes.emplace_back(mode, static_cast<double>(value) / ticks_per_second);
+    };
+    add("user", t.user);
+    add("nice", t.nice);
+    add("system", t.system);
+    add("idle", t.idle);
     if (t.kernel_modes) {
-      row.modes.emplace_back("iowait", seconds(iowait == nullptr ? t.iowait : iowait->hold(entry.first, t.iowait)));
-      row.modes.emplace_back("irq", seconds(t.irq));
-      row.modes.emplace_back("softirq", seconds(t.softirq));
-      row.modes.emplace_back("steal", seconds(t.steal));
+      add("iowait", t.iowait);
+      add("irq", t.irq);
+      add("softirq", t.softirq);
+      add("steal", t.steal);
     }
     result.push_back(row);
   }
