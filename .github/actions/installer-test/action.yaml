@@ -15,3 +15,8 @@ runs:
       shell: cmd
       run: |
         python tests\msi\test-install.py
+
+    - name: Run wizard tests
+      shell: cmd
+      run: |
+        python tests\msi\test-wizard.py

@@ -163,6 +163,10 @@ std::string NSCSettingsImpl::expand_context(const std::string &key) {
 /// @param context the context to use
 /// @return a new instance of given type.
 settings::instance_raw_ptr NSCSettingsImpl::create_instance(std::string alias, std::string key) {
+  // Without this an empty context falls through to the last resort below, where
+  // it names the shared folder itself: every file in it is then opened as an
+  // included settings file, and saving the store rewrites them all.
+  if (key.empty()) throw settings::settings_exception(__FILE__, __LINE__, "No settings context given");
   key = expand_context(key);
   net::url url = net::parse(key);
   get_logger()->debug("settings", __FILE__, __LINE__, "Creating instance for: " + url.to_log_safe_string());
@@ -336,6 +340,8 @@ void NSCSettingsImpl::boot(std::string key) {
 }
 
 void NSCSettingsImpl::set_primary(std::string key) {
+  // Before boot.ini is touched, so a refused context leaves no empty entry there.
+  if (key.empty()) throw settings::settings_exception(__FILE__, __LINE__, "No settings context given");
   std::list<std::string> order;
   CSimpleIni boot_conf;
   boot_conf.LoadFile(boot_.string().c_str());

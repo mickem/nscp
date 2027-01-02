@@ -58,5 +58,15 @@ if not "!rc!"=="0" (
     echo ! MSI installer tests FAILED with exit code !rc!
     exit /b 1
 )
+echo ------------------------------
+echo Running installer wizard tests
+echo ------------------------------
+python "%msi_dir%\test-wizard.py"
+set "rc=!errorlevel!"
+
+if not "!rc!"=="0" (
+    echo ! Installer wizard tests FAILED with exit code !rc!
+    exit /b 1
+)
 echo + MSI installer tests OK
 exit /b 0

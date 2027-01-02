@@ -1248,6 +1248,28 @@ TEST_F(SettingsHandlerTest, CreateInstanceThrowsForAnUnknownProtocol) {
   EXPECT_THROW(impl_->create_instance("master", "gopher://localhost/settings"), settings::settings_exception);
 }
 
+TEST_F(SettingsHandlerTest, CreateInstanceThrowsForAnEmptyContext) {
+  // It used to open the whole shared folder as a store of included files.
+  // Refused by name, not merely because this test has no such folder.
+  try {
+    impl_->create_instance("master", "");
+    FAIL() << "an empty context was opened";
+  } catch (const settings::settings_exception &e) {
+    EXPECT_NE(std::string(e.what()).find("No settings context given"), std::string::npos) << e.what();
+  }
+}
+
+TEST_F(SettingsManagerBootTest, AnEmptyPrimaryContextIsRefusedAndLeavesBootIniAlone) {
+  // What Repair and Change in the installer's wizard asked for.
+  const std::string before = "[settings]\n1=dummy\n";
+  settings_test::write_file(boot_ini_, before);
+  ASSERT_TRUE(settings_manager::init_settings(provider_.get(), "dummy"));
+
+  EXPECT_THROW(settings_manager::set_boot_ini_primary(""), settings::settings_exception);
+
+  EXPECT_EQ(settings_test::read_file(boot_ini_), before);
+}
+
 TEST_F(SettingsManagerBootTest, AProxyFromGetProxyDoesNotKeepTheCoreAlive) {
   // destroy_settings() really destroys the core: the global holds the only
   // owning reference, so a proxy handed out earlier is left with an expired
