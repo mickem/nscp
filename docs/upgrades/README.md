@@ -92,6 +92,56 @@ unknown `action`, a directory that is neither `next` nor a version number, and
 a body without a bold title. `--render docs/docs` writes the assembled pages over the stubs, for
 a documentation build that does not run mkdocs from this repository.
 
+## The feed
+
+The build also publishes the notes as data, `upgrades.json` at the root of the
+site (`https://nsclient.org/upgrades.json`; `python3 docs/hooks/notes.py --json
+FILE` writes it without building the site). The agent's web UI reads it to
+show an operator what an upgrade would change for them - *Upgrade notes* in
+the menu, and a card on the dashboard - and a command line client is meant to
+read the same file. So its shape is a contract:
+
+```json
+{
+  "schema": 1,
+  "page": "https://nsclient.org/setup/upgrading/",
+  "areas": {"service": ["core", "filters", "packaging"], "docs": ["docs"]},
+  "versions": [
+    {"version": "next", "released": false, "notes": [
+      {"id": "check-ping-unprivileged", "title": "…", "icon": "🔧",
+       "modules": ["CheckNet"], "action": "none", "security": false,
+       "body": "**…** Markdown, links absolute."}
+    ]},
+    {"version": "0.30.2", "released": true, "notes": []}
+  ]
+}
+```
+
+`versions` is newest first, `next` (`released: false`) above every release;
+`id` is the note's file name and is unique within its version; `title` is the
+bold lead-in as plain text; `body` is the note as written, with its links
+pointed at the site. A reader picks the notes for an upgrade *from* one
+version *to* another like this, and every reader has to agree on it:
+
+1. keep the versions newer than *from*, up to and including *to* (compare the
+   numbers part by part; `next` is newer than any of them);
+2. of their notes, keep those tagged with a module the agent has enabled, or
+   with one of the `areas.service` tags - the agent itself, which every
+   installation runs. A note tagged only `docs` concerns no agent.
+
+`action` (`required`, `conditional`, `none`) and `security` are there to
+narrow the result further. The web UI's copy of these rules is
+`web/src/upgrades/feed.ts`.
+
+Adding a key is not a change of shape: readers ignore what they do not know.
+Anything an existing reader would misread - a key renamed or removed, a new
+`action` - is, and needs `FEED_SCHEMA` in `notes.py` raised; a reader refuses a
+`schema` newer than the one it was written for rather than guess. The web UI
+fetches the file from the browser, so the site has to serve it with
+`Access-Control-Allow-Origin`, and the agent's Content-Security-Policy names
+the host (`libs/mongoose-cpp/Helpers.cpp`): moving the file means changing
+both.
+
 ## What goes here
 
 The same content as the release's *Upgrade notes*: breaking changes, behaviour

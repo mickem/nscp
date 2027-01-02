@@ -2,6 +2,7 @@ import { createApi, fetchBaseQuery, FetchBaseQueryMeta } from "@reduxjs/toolkit/
 import { BaseQueryFn, FetchArgs, FetchBaseQueryError } from "@reduxjs/toolkit/query";
 import { RootState } from "../store/store.ts";
 import { authSlice } from "../common/authSlice.ts";
+import { FEED_URL, parseFeed, UpgradeFeed } from "../upgrades/feed.ts";
 
 type EndpointList = { [key: string]: string };
 
@@ -1199,6 +1200,34 @@ export const nsclientApi = createApi({
         ];
       },
     }),
+    // The one request that does not go to the agent: the upgrade notes, from
+    // the documentation site. It is made with a bare fetch on purpose - the
+    // base query would hand the agent's session token to another host - and
+    // without credentials or a referrer. See upgrades/useUpgradeNotes.ts for
+    // when it is allowed to run at all.
+    getUpgradeFeed: builder.query<UpgradeFeed, void>({
+      queryFn: async () => {
+        try {
+          const response = await fetch(FEED_URL, {
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
+            headers: { Accept: "application/json" },
+          });
+          if (!response.ok) {
+            return { error: { status: "CUSTOM_ERROR", error: `nsclient.org answered ${response.status}.` } };
+          }
+          return { data: parseFeed(await response.json()) };
+        } catch (e) {
+          const error =
+            e instanceof Error && !(e instanceof TypeError) && !(e instanceof SyntaxError)
+              ? e.message
+              : "The upgrade notes could not be downloaded from nsclient.org. This browser may have no way out to the internet.";
+          return { error: { status: "CUSTOM_ERROR", error } };
+        }
+      },
+      // The notes change with a release, not while someone reads them.
+      keepUnusedDataFor: 3600,
+    }),
   }),
 });
 
@@ -1242,6 +1271,7 @@ export const {
   useRunDiscoveryProbeMutation,
   useGetDiscoveryRecommendationsQuery,
   useGetChannelMetadataQuery,
+  useGetUpgradeFeedQuery,
   useGetEventsQuery,
   useClearEventsMutation,
   useGetFailuresQuery,

@@ -24,8 +24,10 @@
     "@reduxjs/toolkit": "^2.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
     "react-redux": "^9.3.2",
     "react-router": "^8.5.5",
+    "remark-gfm": "^4.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
