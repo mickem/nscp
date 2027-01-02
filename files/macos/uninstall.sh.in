@@ -47,6 +47,9 @@ rm -f "@NSCP_SBINDIR@/nscp"
 rm -f "@NSCP_BINDIR@/check_nrpe" "@NSCP_BINDIR@/check_nscp" "@NSCP_BINDIR@/check_nsclient"
 rm -rf "@NSCP_PKGLIBDIR@"
 rm -rf "@NSCP_PKGDATADIR@"
+# The packaged default belongs to the package; nsclient.ini, next to it, is the
+# operator's and is only removed by --purge.
+rm -f "@NSCP_PKGSYSCONFDIR@/nsclient.ini.default"
 
 if [ "$PURGE" = "yes" ]; then
     echo "Removing configuration, state and logs..."
