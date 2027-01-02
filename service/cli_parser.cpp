@@ -1332,6 +1332,13 @@ int cli_parser::parse_update(int argc, char *argv[]) {
 
     if (process_common_options("update", all)) return 1;
 
+    // A mistyped --check must not turn into an install.
+    if (!unknown_options.empty()) {
+      std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
+      std::cerr << "Run `nscp update --help` for the options." << std::endl;
+      return 1;
+    }
+
     if (options.check && options.download_only) {
       std::cerr << "--check and --download-only cannot be combined." << std::endl;
       return 1;

@@ -16,6 +16,7 @@
 #include <update/update.hpp>
 
 #ifdef WIN32
+#include <sddl.h>
 #include <shlobj.h>
 #include <windows.h>
 #else
@@ -38,8 +39,9 @@ const int max_redirects = 5;
 const std::size_t max_document_bytes = 8u * 1024u * 1024u;
 #ifndef WIN32
 // A package manager resolving dependencies over a slow mirror takes a while,
-// but an installer that never returns must not hold a scheduled job forever.
-const int install_timeout_ms = 30 * 60 * 1000;
+// and ending it part way through a transaction leaves a half-configured
+// package, so this is generous: it only stops an installer that hangs.
+const int install_timeout_ms = 2 * 60 * 60 * 1000;
 #endif
 
 struct update_error : std::runtime_error {
@@ -301,8 +303,22 @@ fs::path prepare_directory(const update_cli::options &opts, bool &is_temporary) 
   // to swap it in that window.
   is_temporary = true;
   const fs::path dir = fs::temp_directory_path() / fs::unique_path("nscp-update-%%%%-%%%%-%%%%-%%%%");
+#ifdef WIN32
+  // Created with its access list rather than restricted afterwards, and
+  // protected so it takes nothing from the temporary folder it is in: full
+  // control for SYSTEM and Administrators, nobody else.
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr))
+    throw update_error("cannot build the access list for " + dir.string() + ": error " + str::xtos(GetLastError()));
+  SECURITY_ATTRIBUTES attributes = {};
+  attributes.nLength = sizeof(attributes);
+  attributes.lpSecurityDescriptor = descriptor;
+  const BOOL created = CreateDirectoryW(dir.wstring().c_str(), &attributes);
+  const DWORD create_error = GetLastError();
+  LocalFree(descriptor);
+  if (!created) throw update_error("cannot create " + dir.string() + ": error " + str::xtos(create_error));
+#else
   if (!fs::create_directory(dir, ec) || ec) throw update_error("cannot create " + dir.string() + (ec ? ": " + utf8::utf8_from_native(ec.message()) : ""));
-#ifndef WIN32
   if (::chmod(dir.string().c_str(), 0700) != 0) throw update_error("cannot restrict " + dir.string());
 #endif
   return dir;
@@ -390,6 +406,14 @@ int update_cli::run(const options &opts, const std::string &running_version, std
       return 1;
     }
     const std::string latest_version = latest.to_string();
+    // --to names the release; the server only gets to deliver it. Without
+    // this a listing could answer a request for one version with another
+    // signed release, and --allow-downgrade would let it through.
+    if (!opts.to.empty() && latest_version != opts.to) {
+      err << "Asked for release " << opts.to << ", but the server answered with " << latest_version << ". Not installing a release other than the one named."
+          << std::endl;
+      return 1;
+    }
     const int order = self_update::compare(latest, running);
     if (order == 0 || (order < 0 && opts.to.empty())) {
       out << "NSClient++ " << running.to_string() << " is up to date";
@@ -457,14 +481,32 @@ int update_cli::run(const options &opts, const std::string &running_version, std
 
     directory = prepare_directory(opts, temporary_directory);
     const fs::path file = directory / asset_name;
+    // Under another name until it is verified: a file with the package's
+    // name in the download directory is always one that passed.
+    const fs::path partial = directory / (asset_name + ".part");
     out << "Downloading " << asset_name << " (" << asset->size << " bytes)" << std::endl;
-    const std::string digest = http.download(asset_url, file, asset->size);
+    std::string digest;
+    try {
+      digest = http.download(asset_url, partial, asset->size);
+    } catch (...) {
+      boost::system::error_code ec;
+      fs::remove(partial, ec);
+      throw;
+    }
     if (digest != asset->sha256) {
       boost::system::error_code ec;
-      fs::remove(file, ec);
+      fs::remove(partial, ec);
       cleanup();
       err << "Refusing " << asset_name << ": its SHA-256 is " << digest << ", the signed manifest lists " << asset->sha256 << "." << std::endl;
       return 1;
+    }
+    {
+      boost::system::error_code ec;
+      fs::rename(partial, file, ec);
+      if (ec) {
+        fs::remove(partial, ec);
+        throw update_error("cannot write " + file.string());
+      }
     }
     out << "Verified " << asset_name << " against the signed manifest (sha256 " << digest << ")" << std::endl;
 
@@ -487,6 +529,7 @@ int update_cli::run(const options &opts, const std::string &running_version, std
     tools.apt_get = !find_tool("apt-get").empty();
     tools.dnf = !find_tool("dnf").empty();
     tools.yum = !find_tool("yum").empty();
+    tools.downgrade = order < 0;
     const std::string self = self_path();
     std::vector<std::string> command = self_update::install_command(kind, file.string(), "", tools);
     // install_command names the tool; run it from where the system keeps it.
@@ -501,7 +544,9 @@ int update_cli::run(const options &opts, const std::string &running_version, std
     }
     ::setenv("DEBIAN_FRONTEND", "noninteractive", 1);
     out << "Installing with " << command.front() << std::endl;
-    const system_exec::exec_result result = system_exec::run(command, install_timeout_ms, 1024 * 1024, true);
+    const system_exec::exec_result result =  // No output limit: reaching one ends the child, and what is ended here is
+                                             // a package manager in the middle of replacing the agent.
+        system_exec::run(command, install_timeout_ms, 0, true);
     cleanup();
     if (!result.started || result.exit_code != 0) {
       err << "The installer failed";

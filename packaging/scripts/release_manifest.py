@@ -96,6 +96,23 @@ def _openssl(args: list[str]) -> subprocess.CompletedProcess:
         raise ManifestError("the openssl command line tool is needed to sign and verify") from e
 
 
+def _openssl_version_hint() -> str:
+    """Why a signing failure is most likely the tool, when it is too old.
+
+    Ed25519 signs the message itself, which `pkeyutl` only does with -rawin,
+    and that arrived in OpenSSL 3.0. An older openssl, or LibreSSL under the
+    same name, fails on the option.
+    """
+    try:
+        version = _openssl(["version"]).stdout.decode(errors="replace").strip()
+    except ManifestError:
+        return ""
+    match = re.match(r"OpenSSL (\d+)\.", version)
+    if match and int(match.group(1)) >= 3:
+        return ""
+    return f" (this needs OpenSSL 3.0 or later; the openssl found is '{version}')"
+
+
 def sign(manifest: bytes, private_key_pem: str) -> str:
     """Base64 Ed25519 signature over the domain-prefixed manifest."""
     with tempfile.TemporaryDirectory(prefix="release-manifest-") as tmp:
@@ -108,7 +125,11 @@ def sign(manifest: bytes, private_key_pem: str) -> str:
         message.write_bytes(signing_bytes(manifest))
         result = _openssl(["pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(message)])
         if result.returncode != 0:
-            raise ManifestError("openssl could not sign: " + result.stderr.decode(errors="replace").strip())
+            raise ManifestError(
+                "openssl could not sign: "
+                + result.stderr.decode(errors="replace").strip()
+                + _openssl_version_hint()
+            )
         if len(result.stdout) != 64:
             raise ManifestError("the key is not an Ed25519 key (the signature is not 64 bytes)")
         return base64.b64encode(result.stdout).decode("ascii")

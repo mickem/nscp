@@ -250,16 +250,21 @@ describe("nscp update (self-update CLI)", () => {
 
   it("stops a download that is larger than the manifest says", async () => {
     publish({ version: newer, manifestSize: 1000 });
-    const result = await update(["--download-only", "--dir", downloadDir()]);
+    const dir = downloadDir();
+    const result = await update(["--download-only", "--dir", dir]);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("larger than the 1000 bytes the manifest lists");
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 
   it("reports a download that ends early", async () => {
     publish({ version: newer, manifestSize: 400_000 });
-    const result = await update(["--download-only", "--dir", downloadDir()]);
+    const dir = downloadDir();
+    const result = await update(["--download-only", "--dir", dir]);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("the download ended after 300000 of 400000 bytes");
+    // Nothing unverified stays behind under any name.
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 
   it("refuses a validly signed manifest of another release served under a newer tag", async () => {
@@ -291,6 +296,27 @@ describe("nscp update (self-update CLI)", () => {
     expect(allowed.exitCode).toBe(0);
     expect(fs.existsSync(path.join(dir, `NSCP-${older}-${SUFFIX}`))).toBe(true);
     expect(requests).toContain(`/releases/tags/${older}`);
+  });
+
+  it("--to installs the release named, not another one the server answers with", async () => {
+    // A listing that answers a request for one version with another signed
+    // release: --allow-downgrade must not let that through.
+    publish({ version: newer, tagged: true });
+    routes.set(`/releases/tags/${older}`, routes.get(`/releases/tags/${newer}`)!);
+    const result = await update(["--to", older, "--allow-downgrade", "--download-only", "--dir", downloadDir()]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain(`Asked for release ${older}, but the server answered with ${newer}`);
+    expect(requests).toEqual([`/releases/tags/${older}`]);
+  });
+
+  it("refuses an option it does not know instead of updating without it", async () => {
+    publish({ version: newer });
+    for (const stray of ["--chekc", "check"]) {
+      const result = await update([stray]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(`Unrecognised argument: ${stray}`);
+    }
+    expect(requests).toEqual([]);
   });
 
   it("skips pre-releases unless asked", async () => {

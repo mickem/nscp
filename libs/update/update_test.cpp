@@ -382,6 +382,20 @@ TEST(UpdateInstall, CommandsAreArgumentVectorsThatRunUnattended) {
   EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", yum_only), argv({"yum", "install", "-y", "/t/a.rpm"}));
   EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", none), argv({"rpm", "-U", "/t/a.rpm"}));
 
+  // Going back to an older package takes another form everywhere but dpkg.
+  self_update::installer_tools back = all;
+  back.downgrade = true;
+  const argv apt_back = self_update::install_command(self_update::package_kind::deb, "/t/a.deb", "", back);
+  EXPECT_NE(std::find(apt_back.begin(), apt_back.end(), "--allow-downgrades"), apt_back.end());
+  EXPECT_EQ(apt_back.back(), "/t/a.deb");
+  EXPECT_EQ(std::find(apt.begin(), apt.end(), "--allow-downgrades"), apt.end());
+  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", back), argv({"dnf", "downgrade", "-y", "/t/a.rpm"}));
+  yum_only.downgrade = true;
+  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", yum_only), argv({"yum", "downgrade", "-y", "/t/a.rpm"}));
+  self_update::installer_tools none_back;
+  none_back.downgrade = true;
+  EXPECT_EQ(self_update::install_command(self_update::package_kind::rpm, "/t/a.rpm", "", none_back), argv({"rpm", "-U", "--oldpackage", "/t/a.rpm"}));
+
   EXPECT_EQ(self_update::install_command(self_update::package_kind::pkg, "/t/a.pkg", "", none),
             argv({"/usr/sbin/installer", "-pkg", "/t/a.pkg", "-target", "/"}));
   EXPECT_TRUE(self_update::install_command(self_update::package_kind::unknown, "/t/a.zip", "", all).empty());

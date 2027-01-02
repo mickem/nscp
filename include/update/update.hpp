@@ -156,6 +156,8 @@ struct installer_tools {
   bool apt_get = false;
   bool dnf = false;
   bool yum = false;
+  // The package being installed is older than the one installed.
+  bool downgrade = false;
 };
 
 // The argument vector that installs `file` unattended. Never a shell string:
@@ -166,6 +168,8 @@ struct installer_tools {
 //   deb  apt-get install -y ... <file>   (dpkg -i without apt-get)
 //   rpm  dnf install -y <file>           (yum, then rpm -U, without dnf)
 //   pkg  /usr/sbin/installer -pkg <file> -target /
+// `tools.downgrade` selects the form that goes back to an older package,
+// which the upgrade form of every package manager refuses or skips.
 std::vector<std::string> install_command(package_kind kind, const std::string &file, const std::string &log_file, const installer_tools &tools);
 
 // --- urls --------------------------------------------------------------------
