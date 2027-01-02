@@ -54,6 +54,15 @@ inline bool is_permission_error(const boost::system::error_code& ec) {
   return ec == boost::asio::error::access_denied || ec == boost::asio::error::no_permission;
 }
 
+// True when two addresses name the same host. For IPv6 the scope id is left
+// out of the comparison: the kernel fills it in on the address a reply came
+// from, and the address we were asked to ping usually has none.
+inline bool same_host(const boost::asio::ip::address& a, const boost::asio::ip::address& b) {
+  if (a.is_v4() != b.is_v4()) return false;
+  if (a.is_v4()) return a.to_v4() == b.to_v4();
+  return a.to_v6().to_bytes() == b.to_v6().to_bytes();
+}
+
 // How many bytes of IPv4 header precede the ICMP message in a datagram read
 // from an ICMP socket.
 //

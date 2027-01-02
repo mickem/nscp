@@ -21,6 +21,9 @@ struct result_container {
 
   std::string destination_;
   std::string ip_;
+  // The address the last accepted reply came from; empty until one arrives.
+  // Always the same host as ip_.
+  std::string reply_ip_;
   std::size_t num_send_;
   std::size_t num_replies_;
   std::size_t num_timeouts_;
@@ -60,13 +63,24 @@ class pinger {
         payload_(std::move(payload))
 
   {
-    boost::system::error_code resolve_ec;
-    const auto results = net::resolve_for_family(resolver_, af, destination, "", resolve_ec);
-    if (resolve_ec) throw std::runtime_error(std::string("Failed to resolve ") + destination + ": " + resolve_ec.message());
-    if (results.begin() == results.end())
-      throw std::runtime_error(std::string("Failed to resolve ") + destination + " over " + net::to_string(af) + ": no address in the requested family");
-
-    destination_ = results.begin()->endpoint();
+    // An address needs no resolver, and must not be given to one: with no
+    // family pinned the resolver only returns addresses of a family the host
+    // has a route for, so on a machine without IPv6 connectivity "::1" did not
+    // resolve at all, while address-family=ipv6 pinged it fine.
+    boost::system::error_code literal_ec;
+    const auto literal = boost::asio::ip::make_address(destination, literal_ec);
+    if (!literal_ec) {
+      if ((af == net::address_family::ipv4 && !literal.is_v4()) || (af == net::address_family::ipv6 && !literal.is_v6()))
+        throw std::runtime_error(std::string("Failed to resolve ") + destination + " over " + net::to_string(af) + ": no address in the requested family");
+      destination_ = boost::asio::ip::icmp::endpoint(literal, 0);
+    } else {
+      boost::system::error_code resolve_ec;
+      const auto results = net::resolve_for_family(resolver_, af, destination, "", resolve_ec);
+      if (resolve_ec) throw std::runtime_error(std::string("Failed to resolve ") + destination + ": " + resolve_ec.message());
+      if (results.begin() == results.end())
+        throw std::runtime_error(std::string("Failed to resolve ") + destination + " over " + net::to_string(af) + ": no address in the requested family");
+      destination_ = results.begin()->endpoint();
+    }
     // ICMP and ICMPv6 are different protocols, not two modes of one: the socket
     // must be opened in the family the destination actually resolved to.
     is_v6_ = destination_.address().is_v6();
@@ -169,8 +183,8 @@ class pinger {
 
   void start_receive() {
     reply_buffer_.consume(reply_buffer_.size());
-    socket_.async_receive(reply_buffer_.prepare(65536),
-                          [this](const boost::system::error_code& ec, const std::size_t& length) { this->handle_receive(length, ec); });
+    socket_.async_receive_from(reply_buffer_.prepare(65536), sender_,
+                               [this](const boost::system::error_code& ec, const std::size_t& length) { this->handle_receive(length, ec); });
   }
 
   void handle_receive(std::size_t length, const boost::system::error_code& ec) {
@@ -199,7 +213,14 @@ class pinger {
       is >> icmp_hdr;
 
     const unsigned char expected_reply = is_v6_ ? static_cast<unsigned char>(icmp_header::echo_reply_v6) : static_cast<unsigned char>(icmp_header::echo_reply);
-    if (is && icmp_hdr.type() == expected_reply && icmp_hdr.identifier() == identifier_ && icmp_hdr.sequence_number() == sequence_number_) {
+    // The reply has to come from the host we pinged. The identifier and the
+    // sequence number alone do not say so: every pinger starts its sequence at
+    // 1, and two nscp processes can hand out the same identifier, so another
+    // process's reply from a live host matched ours - and a dead host was
+    // reported as answering.
+    const bool from_destination = net::same_host(sender_.address(), destination_.address());
+    if (is && from_destination && icmp_hdr.type() == expected_reply && icmp_hdr.identifier() == identifier_ &&
+        icmp_hdr.sequence_number() == sequence_number_) {
       // cancel() can throw (the non-throwing cancel(ec) overload is removed
       // under BOOST_ASIO_NO_DEPRECATED). Swallow it so it can't escape this
       // handler and propagate out of the caller's io_service.run(); the reply
@@ -209,6 +230,7 @@ class pinger {
       } catch (...) {
       }
       result_.num_replies_++;
+      result_.reply_ip_ = sender_.address().to_string();
 
       const auto now = std::chrono::steady_clock::now();
       // Without an IP header there is no TTL to read: the hop limit of an
@@ -235,6 +257,7 @@ class pinger {
 
   boost::asio::ip::icmp::resolver resolver_;
   boost::asio::ip::icmp::endpoint destination_;
+  boost::asio::ip::icmp::endpoint sender_;
   net::icmp_socket_protocol::socket socket_;
   boost::asio::steady_timer timer_;
   unsigned short sequence_number_;

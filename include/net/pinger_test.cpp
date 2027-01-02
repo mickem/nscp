@@ -849,3 +849,71 @@ TEST(Pinger, RawModeDoesNotFallBack) {
     SUCCEED();
   }
 }
+
+// ============================================================================
+// Which reply is ours, and addresses that need no resolver
+// ============================================================================
+
+TEST(SameHost, ComparesAddressesWithoutTheIpv6Scope) {
+  using boost::asio::ip::make_address;
+  EXPECT_TRUE(net::same_host(make_address("192.0.2.1"), make_address("192.0.2.1")));
+  EXPECT_FALSE(net::same_host(make_address("192.0.2.1"), make_address("192.0.2.2")));
+  EXPECT_TRUE(net::same_host(make_address("2001:db8::1"), make_address("2001:db8::1")));
+  EXPECT_FALSE(net::same_host(make_address("2001:db8::1"), make_address("2001:db8::2")));
+  // Different families never match, not even a v4-mapped address.
+  EXPECT_FALSE(net::same_host(make_address("127.0.0.1"), make_address("::ffff:127.0.0.1")));
+
+  // The kernel reports a link-local sender with its interface; the address we
+  // were given usually has none.
+  boost::asio::ip::address_v6 scoped = boost::asio::ip::make_address_v6("fe80::1");
+  scoped.scope_id(3);
+  EXPECT_TRUE(net::same_host(scoped, make_address("fe80::1")));
+}
+
+TEST(Pinger, AnAddressIsNotHandedToTheResolver) {
+  // "::1" with no family pinned used to go through the resolver, which only
+  // returns addresses of a family the host has a route for - so it failed to
+  // resolve on a machine without IPv6 connectivity. Opening the socket can
+  // still fail (no privilege, no IPv6 at all); resolving must not.
+  boost::asio::io_context io_service;
+  result_container result;
+  try {
+    pinger p(io_service, result, "::1", 1000, 42, "payload");
+    EXPECT_EQ("::1", result.ip_);
+  } catch (const std::runtime_error &e) {
+    EXPECT_EQ(std::string::npos, std::string(e.what()).find("Failed to resolve")) << e.what();
+  }
+}
+
+// A reply from another host must not be taken for ours. Two pingers with the
+// same identifier, as two nscp processes can have: one to 127.0.0.1 and one to
+// 127.0.0.2. A raw socket, and a datagram one on macOS, is handed every echo
+// reply that reaches the host, so each pinger sees the other's reply, with a
+// matching identifier and sequence number. Only the sender tells them apart.
+// 127.0.0.2 answers on Linux and not on macOS, where this is the dead host
+// that used to be reported as alive.
+TEST(Pinger, AReplyFromAnotherHostIsNotOurs) {
+  boost::asio::io_context io_service;
+  result_container first;
+  result_container second;
+  std::unique_ptr<pinger> a;
+  std::unique_ptr<pinger> b;
+  try {
+    a = std::unique_ptr<pinger>(new pinger(io_service, first, "127.0.0.1", 1000, 0x4250, "payload", net::address_family::ipv4));
+    b = std::unique_ptr<pinger>(new pinger(io_service, second, "127.0.0.2", 1000, 0x4250, "payload", net::address_family::ipv4));
+  } catch (const std::exception &e) {
+    GTEST_SKIP() << "no ICMP socket available (needs CAP_NET_RAW/root, or a ping socket): " << e.what();
+  }
+  try {
+    a->ping();
+    b->ping();
+  } catch (const std::exception &e) {
+    GTEST_SKIP() << "cannot send to 127.0.0.2 here: " << e.what();
+  }
+  io_service.run();
+
+  EXPECT_EQ(1u, first.num_replies_ + first.num_timeouts_);
+  EXPECT_EQ(1u, second.num_replies_ + second.num_timeouts_);
+  if (first.num_replies_ == 1) EXPECT_EQ("127.0.0.1", first.reply_ip_);
+  if (second.num_replies_ == 1) EXPECT_EQ("127.0.0.2", second.reply_ip_);
+}
