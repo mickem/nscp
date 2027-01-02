@@ -20,7 +20,7 @@
     "@types/supertest": "^7.2.1",
     "execa": "^5.1.1",
     "jest": "^30.5.2",
-    "node-forge": "^1.5.0",
+    "node-forge": "^1.6.0",
     "prettier": "^3.10.3",
     "supertest": "^7.3.2",
     "testcontainers": "^10.13.2",
