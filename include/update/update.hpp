@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <facts/os_release.hpp>
 #include <string>
 #include <vector>
 
@@ -129,8 +130,8 @@ struct platform {
   bool legacy_windows = false;
 };
 
-// Fill the distro_* members from the text of an os-release file.
-void parse_os_release(const std::string &content, platform &out);
+// Fill the distro_* members from a parsed os-release (facts/os_release.hpp).
+void apply_os_release(const os_release::info &release, platform &out);
 
 // The part of a package's file name after `NSCP-<version>-`, for the packages
 // a release is built for: `x64.msi`, `ubuntu-24.04-amd64.deb`,

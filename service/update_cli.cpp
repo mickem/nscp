@@ -38,7 +38,7 @@ const int max_redirects = 5;
 const std::size_t max_document_bytes = 8u * 1024u * 1024u;
 #ifndef WIN32
 // A package manager resolving dependencies over a slow mirror takes a while,
-// but an installer that never returns must not hold the timer forever.
+// but an installer that never returns must not hold a scheduled job forever.
 const int install_timeout_ms = 30 * 60 * 1000;
 #endif
 
@@ -183,14 +183,7 @@ self_update::platform detect_platform() {
   p.os = "macos";
 #elif defined(__linux__)
   p.os = "linux";
-  for (const char *file : {"/etc/os-release", "/usr/lib/os-release"}) {
-    std::ifstream in(file);
-    if (!in) continue;
-    std::ostringstream os;
-    os << in.rdbuf();
-    self_update::parse_os_release(os.str(), p);
-    break;
-  }
+  self_update::apply_os_release(os_release::read(), p);
 #else
   p.os = "unknown";
 #endif
@@ -205,7 +198,7 @@ bool can_install(std::string &why) {
   }
 #else
   if (::geteuid() != 0) {
-    why = "Installing an update needs root: run it with sudo, or enable nsclient-update.timer.";
+    why = "Installing an update needs root: run it with sudo.";
     return false;
   }
 #endif
@@ -352,8 +345,8 @@ int update_cli::run(const options &opts, const std::string &running_version, std
     }
     const bool installing = !opts.check && !opts.download_only;
 
-    // Everything that can be refused without touching the network first: an
-    // hourly timer on a host that can never update should not download the
+    // Everything that can be refused without touching the network first: a
+    // scheduled job on a host that can never update should not download the
     // release listing to find that out.
     std::vector<std::string> keys;
     if (opts.public_key_files.empty()) {

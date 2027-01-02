@@ -3,32 +3,18 @@
 
 #ifndef NSCP_CHECK_OS_VERSION_H
 #define NSCP_CHECK_OS_VERSION_H
+#include <facts/os_release.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <parsers/filter/modern_filter.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
 
 namespace os_version {
 
-// Distribution identity parsed from /etc/os-release.
-struct os_release_info {
-  std::string distribution;       // ID, e.g. "ubuntu"
-  std::string distribution_name;  // NAME, e.g. "Ubuntu"
-  std::string version;            // VERSION_ID, e.g. "22.04"
-  std::string family;             // first token of ID_LIKE, else ID, e.g. "debian"
-  std::string pretty;             // PRETTY_NAME, e.g. "Ubuntu 22.04.3 LTS"
-  std::string id_like;            // ID_LIKE as written, e.g. "rhel centos fedora"
-  std::string version_text;       // VERSION, e.g. "22.04.3 LTS (Jammy Jellyfish)"
-  std::string codename;           // VERSION_CODENAME, e.g. "jammy"
-};
-
-// Parse the shell-style key=value contents of /etc/os-release. Strips optional
-// surrounding single/double quotes from values, and the backslashes that escape
-// a character inside them.
-os_release_info parse_os_release(const std::string &content);
-
-// Read and parse /etc/os-release from an explicit path (defaults to the real
-// location). Returns an empty struct if the file is missing.
-os_release_info read_os_release_from(const std::string &path);
+// Distribution identity parsed from /etc/os-release. The parser is shared
+// (facts/os_release.hpp); these are the names this module has always used.
+typedef os_release::info os_release_info;
+inline os_release_info parse_os_release(const std::string &content) { return os_release::parse(content); }
+inline os_release_info read_os_release_from(const std::string &path) { return os_release::read_from(path); }
 
 // This host's distribution identity. Defined per platform: Linux reads
 // /etc/os-release (or the vendor copy in /usr/lib); Darwin has no such file

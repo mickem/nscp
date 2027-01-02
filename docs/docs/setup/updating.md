@@ -8,7 +8,7 @@ operating system's scheduler run it periodically.
 <!-- @formatter:off -->
 !!! warning "Experimental"
     Self-update is new. Its options and output may still change, and it is off
-    unless you run the command or enable the scheduled job yourself.
+    unless you run the command or schedule it yourself.
 <!-- @formatter:on -->
 
 For what changes between versions, and what to check before moving to a new
@@ -96,28 +96,16 @@ options live on the command line of the scheduled job.
 
 ## Running it on a schedule
 
-### Linux (systemd)
+### Linux
 
-The packages install a timer that runs `nscp update` once a day, at a time
-randomised over twelve hours so a fleet neither asks in the same minute nor
-restarts together. It is installed but not enabled:
+The packages install no scheduled job. On Linux a package repository together
+with the distribution's own unattended upgrades is the usual way to keep
+software current, and `nscp update` is mostly useful there by hand, or with
+`--download-only` to fetch and verify a package that something else installs.
 
-```
-sudo systemctl enable --now nsclient-update.timer
-```
-
-`systemctl status nsclient-update.service` and `journalctl -u
-nsclient-update.service` show the last run; the unit is left failed when an
-update did not go through, which is the thing to alert on.
-
-To change what it runs - a mirror, a pinned version, pre-releases - override
-the command with a drop-in (`sudo systemctl edit nsclient-update.service`):
-
-```
-[Service]
-ExecStart=
-ExecStart=/usr/sbin/nscp update --url https://mirror.example.com/nscp/releases
-```
+To run it on a schedule anyway, have cron or a systemd timer run
+`/usr/sbin/nscp update` as root. It exits 1 when an update did not go
+through, which is the thing to alert on.
 
 ### Windows (Task Scheduler)
 

@@ -65,11 +65,11 @@ std::string manifest_json(const std::string &version = "0.30.3", const std::stri
          sha + "\",\"size\":" + size + "}]}";
 }
 
-self_update::platform linux_host(const std::string &os_release, const std::string &arch = "x64") {
+self_update::platform linux_host(const std::string &release_text, const std::string &arch = "x64") {
   self_update::platform p;
   p.os = "linux";
   p.arch = arch;
-  self_update::parse_os_release(os_release, p);
+  self_update::apply_os_release(os_release::parse(release_text), p);
   return p;
 }
 

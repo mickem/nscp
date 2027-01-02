@@ -96,13 +96,10 @@ host_facts::facts gather() {
   const long page_size = ::sysconf(_SC_PAGESIZE);
   if (pages > 0 && page_size > 0) memory_bytes = static_cast<unsigned long long>(pages) * static_cast<unsigned long long>(page_size);
 
-  // /etc/os-release is the documented location; /usr/lib/os-release is the
-  // vendor copy a stateless or read-only-root system ships instead.
-  std::string os_release = read_file("/etc/os-release");
-  if (os_release.empty()) os_release = read_file("/usr/lib/os-release");
+  const std::string release_text = os_release::read_text();
 
   host_facts::facts f =
-      build(os_release, have_uname ? uts.sysname : "", have_uname ? uts.release : "", have_uname ? uts.machine : "", hostname,
+      build(release_text, have_uname ? uts.sysname : "", have_uname ? uts.release : "", have_uname ? uts.machine : "", hostname,
             read_file("/sys/class/dmi/id/sys_vendor"), read_file("/sys/class/dmi/id/product_name"), read_cpuinfo_flags(), cores, memory_bytes);
 
   if (have_uname) f.os_kernel_build = trim(uts.version);

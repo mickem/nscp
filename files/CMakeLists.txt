@@ -126,21 +126,11 @@ if(NOT WIN32)
             ${PROJECT_BINARY_DIR}/nsclient-cert-renew.service
             @ONLY
         )
-        # The self-update timer and the oneshot it starts (`nscp update`).
-        # Installed, not enabled: replacing the agent unattended is the
-        # operator's call (nsclient-update.service.in says why and how).
-        configure_file(
-            nsclient-update.service.in
-            ${PROJECT_BINARY_DIR}/nsclient-update.service
-            @ONLY
-        )
         install(
             FILES
                 ${PROJECT_BINARY_DIR}/nsclient.service
                 ${PROJECT_BINARY_DIR}/nsclient-cert-renew.service
                 nsclient-cert-renew.timer
-                ${PROJECT_BINARY_DIR}/nsclient-update.service
-                nsclient-update.timer
             DESTINATION ${SYSTEMD_TARGET_FOLDER}
             COMPONENT runtime
         )

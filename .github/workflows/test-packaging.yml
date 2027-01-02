@@ -10,7 +10,6 @@ on:
       - 'packaging/**'
       - 'files/nsclient.service.in'
       - 'files/nsclient-cert-renew.*'
-      - 'files/nsclient-update.*'
       - 'libs/update/release_keys.cpp'
       - 'files/deb/**'
       - 'files/rpm/**'
@@ -20,7 +19,6 @@ on:
       - 'packaging/**'
       - 'files/nsclient.service.in'
       - 'files/nsclient-cert-renew.*'
-      - 'files/nsclient-update.*'
       - 'libs/update/release_keys.cpp'
       - 'files/deb/**'
       - 'files/rpm/**'
@@ -62,6 +60,3 @@ jobs:
       # them, and runs the ExecStart restart logic against stand-ins.
       - name: Check the certificate renewal units
         run: ./packaging/scripts/test_cert_renew_units.sh
-
-      - name: Check the self-update units
-        run: ./packaging/scripts/test_update_units.sh

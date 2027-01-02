@@ -4,7 +4,7 @@ modules: [core, packaging]
 action: none
 ---
 **`nscp update`: the agent can update itself (experimental).** Nothing to do:
-nothing updates unless you run the command or enable the scheduled job.
+nothing updates unless you run the command or schedule it yourself.
 `nscp update` finds the latest release, verifies the release's manifest
 against the release signing key built into the agent, downloads the package
 for the host (MSI, `.deb`, `.rpm` or `.pkg`), checks its size and SHA-256
@@ -15,11 +15,9 @@ against that manifest and installs it with the platform's installer. See
 - **`nscp update --check`** only reports whether a newer release exists and
   needs no privileges; `--download-only` fetches and verifies the package
   without installing it.
-- **Scheduling is the operating system's.** The Linux packages install
-  `nsclient-update.timer` (daily, randomised over twelve hours), disabled:
-  `systemctl enable --now nsclient-update.timer`. On Windows and macOS create
-  a scheduled task or LaunchDaemon that runs `nscp update` as SYSTEM or root;
-  the page has both.
+- **Scheduling is the operating system's.** Nothing is scheduled by the
+  installer or the packages. On Windows and macOS create a scheduled task or
+  LaunchDaemon that runs `nscp update` as SYSTEM or root; the page has both.
 - **Releases carry two new files,** `NSCP-<version>-manifest.json` and its
   `.sig`. Earlier releases have neither, so `nscp update` cannot install them.
 - **Not for installs another tool manages.** Keep updating through winget,

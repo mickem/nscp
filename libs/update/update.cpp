@@ -272,30 +272,14 @@ bool parse_release(const std::string &payload, const bool include_prerelease, re
 
 // --- choosing the package ----------------------------------------------------
 
-void parse_os_release(const std::string &content, platform &out) {
-  std::istringstream in(content);
-  std::string line;
-  while (std::getline(in, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    const std::size_t eq = line.find('=');
-    if (eq == std::string::npos || line[0] == '#') continue;
-    const std::string key = line.substr(0, eq);
-    std::string value = line.substr(eq + 1);
-    if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) value = value.substr(1, value.size() - 2);
-    value = lower(value);
-    if (key == "ID") {
-      out.distro_id = value;
-    } else if (key == "VERSION_ID") {
-      out.distro_version = value;
-    } else if (key == "VERSION_CODENAME") {
-      out.distro_codename = value;
-    } else if (key == "ID_LIKE") {
-      out.distro_like.clear();
-      std::istringstream like(value);
-      std::string item;
-      while (like >> item) out.distro_like.push_back(item);
-    }
-  }
+void apply_os_release(const os_release::info &release, platform &out) {
+  // IDs are lowercase by specification; lowered anyway, since a package is
+  // chosen by comparing them.
+  out.distro_id = lower(release.distribution);
+  out.distro_version = lower(release.version);
+  out.distro_codename = lower(release.codename);
+  out.distro_like.clear();
+  for (const std::string &parent : release.like()) out.distro_like.push_back(lower(parent));
 }
 
 bool select_asset_suffix(const platform &host, std::string &suffix, std::string &error) {

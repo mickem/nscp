@@ -13,8 +13,8 @@
 // A one-shot command on purpose. Replacing the agent takes root or
 // Administrator, which the service account is not on Linux and macOS, and on
 // Windows the installer stops the service - so the update runs next to the
-// service rather than inside it: by hand, or from a systemd timer
-// (files/nsclient-update.timer) or a scheduled task.
+// service rather than inside it: by hand, or from a job the operator
+// schedules.
 //
 // The decisions are in include/update/update.hpp, which is unit tested; this
 // file is the part that talks to the network, the disk and the installer.

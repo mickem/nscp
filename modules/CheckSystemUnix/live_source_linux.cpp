@@ -39,13 +39,7 @@ bool checks::read_uptime_seconds(double &uptime_secs, std::string &error) {
   return false;
 }
 
-os_version::os_release_info os_version::read_os_release() {
-  // /etc/os-release is the documented location; /usr/lib/os-release is the
-  // vendor copy a stateless or read-only-root system ships instead.
-  std::string content = read_file("/etc/os-release");
-  if (content.empty()) content = read_file("/usr/lib/os-release");
-  return parse_os_release(content);
-}
+os_version::os_release_info os_version::read_os_release() { return os_release::read(); }
 
 void load_check::check_load(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   check_load_from(request, response, "/proc/loadavg");

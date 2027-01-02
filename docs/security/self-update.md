@@ -36,8 +36,8 @@ can influence what it downloads, so this is what it will and will not accept.
   job that runs the update. The package is downloaded into a directory only
   the account running the update can enter.
 - **It is opt-in.** The service never updates itself. Nothing runs
-  `nscp update` unless an administrator does, or enables the scheduled job;
-  the systemd timer the Linux packages install is disabled.
+  `nscp update` unless an administrator does, or schedules it; neither the
+  installer nor the packages create a scheduled job.
 
 **What to do:** nothing. If you enable scheduled updates, you are trusting
 every future release of the project to run as root or SYSTEM on that host
