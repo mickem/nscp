@@ -43,7 +43,7 @@ test("signs in and lands on the dashboard", async ({ page }) => {
   await expect(page.getByText("Dashboard").first()).toBeVisible();
   await expect(page.getByText("CPU Load")).toBeVisible();
   // The app bar now shows the server version delivered by the API.
-  await expect(page.getByText("0.17.0")).toBeVisible();
+  await expect(page.getByText("0.17.0", { exact: true })).toBeVisible();
 });
 
 test("submits the login form with the Enter key", async ({ page }) => {

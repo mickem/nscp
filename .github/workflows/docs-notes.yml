@@ -44,5 +44,9 @@ jobs:
         run: |
           pip install pyyaml
           python3 docs/hooks/notes.py --check
+      - name: Test the hook
+        run: python3 docs/hooks/test_notes.py
       - name: Assemble the pages
         run: python3 docs/hooks/notes.py --render "$RUNNER_TEMP/notes"
+      - name: Write the feed the web UI reads
+        run: python3 docs/hooks/notes.py --json "$RUNNER_TEMP/notes/upgrades.json"

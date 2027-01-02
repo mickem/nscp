@@ -13,6 +13,7 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import TableChartOutlinedIcon from "@mui/icons-material/TableChartOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import TravelExploreIcon from "@mui/icons-material/TravelExplore";
+import SystemUpdateAltIcon from "@mui/icons-material/SystemUpdateAlt";
 import TipsAndUpdatesOutlinedIcon from "@mui/icons-material/TipsAndUpdatesOutlined";
 import { Fragment } from "react";
 import { useNavigate, useLocation } from "react-router";
@@ -45,6 +46,7 @@ const GROUPS: Item[][] = [
     { path: "/discovery", label: "Discovery", icon: TravelExploreIcon },
     { path: "/logs", label: "Logs", icon: MessageIcon },
     { path: "/settings", label: "Settings", icon: SettingsIcon },
+    { path: "/upgrades", label: "Upgrade notes", icon: SystemUpdateAltIcon },
   ],
   [{ path: "/about", label: "About", icon: InfoOutlinedIcon }],
 ];

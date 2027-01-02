@@ -853,6 +853,8 @@ TEST(ServerBeastImpl, UnmatchedRouteCarriesTheSameSecurityHeaders) {
   const std::string csp = header_value("Content-Security-Policy");
   EXPECT_NE(csp.find("default-src 'self'"), std::string::npos) << csp;
   EXPECT_NE(csp.find("frame-ancestors 'none'"), std::string::npos) << csp;
+  // The upgrade notes are the only thing the UI may fetch from elsewhere.
+  EXPECT_NE(csp.find("connect-src 'self' https://nsclient.org"), std::string::npos) << csp;
   EXPECT_EQ(header_value("X-Frame-Options"), "DENY");
   EXPECT_EQ(header_value("X-Content-Type-Options"), "nosniff");
   EXPECT_EQ(header_value("Referrer-Policy"), "no-referrer");

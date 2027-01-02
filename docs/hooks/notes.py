@@ -20,6 +20,14 @@ This module merges them into the two committed stub pages at build time:
   the expanded pages (``--render DIR``) for a build that does not run mkdocs
   from this repository.
 
+It also publishes the upgrade notes as data: ``upgrades.json`` at the root of
+the built site (``--json FILE`` from the command line). That feed is what the
+agent's web UI reads to tell an operator which notes between the version they
+run and the one they want concern the modules they have enabled; a command
+line client is meant to read the same file. Its shape is a contract, described
+in ``docs/upgrades/README.md`` - bump ``FEED_SCHEMA`` when it changes in a way
+an older reader cannot ignore.
+
 Every note renders inside ``<div class="note-entry" data-modules=...
 data-version=...>`` (upgrade notes also grouped in ``<div class="note-version">``
 per release); ``js/notes.js`` uses those attributes to let a reader hide the
@@ -29,7 +37,9 @@ from __future__ import print_function
 
 import glob
 import io
+import json
 import os
+import posixpath
 import re
 import sys
 
@@ -45,6 +55,22 @@ PAGES_DIR = os.path.join(DOCS_DIR, 'docs')
 
 UPGRADING_PAGE = 'setup/upgrading.md'
 NOTICES_PAGE = 'security/notices.md'
+
+# The upgrade notes as data, for the agent's web UI (and later the command
+# line): the file name at the root of the site, and the version of its shape.
+FEED_NAME = 'upgrades.json'
+FEED_SCHEMA = 1
+DEFAULT_SITE_URL = 'https://nsclient.org'
+
+# Tags that are not the name the agent reports for the module. A note is
+# tagged with the module's directory; CheckSystemUnix builds and registers as
+# "CheckSystem", and that is the name a reader of the feed is given by the
+# agent. Listed here, and not read from module.json, because the site builds
+# without the source tree; test_notes.py holds the list to the modules where
+# there is one.
+MODULE_NAMES = {
+    'CheckSystemUnix': 'CheckSystem',
+}
 
 MARKER_FILTER = '<!-- notes:filter -->'
 MARKER_UPGRADES = '<!-- notes:upgrades -->'
@@ -492,6 +518,114 @@ def expand_notices(markdown):
     return markdown.replace(MARKER_HARDENING, render_security(notes, advisories=False))
 
 
+# --- feed ------------------------------------------------------------------------
+
+
+def site_url():
+    """``site_url`` of mkdocs.yml, for the command line (the hook is handed
+    the loaded configuration instead)."""
+    try:
+        with io.open(os.path.join(DOCS_DIR, 'mkdocs.yml'), encoding='utf-8') as f:
+            m = re.search(r'^site_url:\s*(\S+)', f.read(), re.M)
+    except IOError:
+        m = None
+    return m.group(1).strip('\'"') if m else DEFAULT_SITE_URL
+
+
+def page_url(site, src_uri, anchor=''):
+    """Where a Markdown page ends up on the site (directory URLs, the mkdocs
+    default): ``setup/upgrading.md`` is ``<site>/setup/upgrading/``."""
+    path = src_uri[:-3] if src_uri.endswith('.md') else src_uri
+    if path == 'index' or path.endswith('/index'):
+        path = path[:-5]
+    path = path.strip('/')
+    if src_uri.endswith('.md') and path:
+        path += '/'
+    return site.rstrip('/') + '/' + path + (('#' + anchor) if anchor else '')
+
+
+LINK_RE = re.compile(r'(\]\()([^)\s]+)((?:\s+"[^"]*")?\))')
+
+
+def absolute_links(body, site):
+    """A note links as the Upgrading page does, relative to ``setup/``. Off
+    that page the links have to stand on their own, so point them at the site."""
+    def fix(m):
+        target = m.group(2)
+        if re.match(r'^([a-z][a-z0-9+.-]*:|//)', target, re.I):
+            return m.group(0)
+        path, _, anchor = target.partition('#')
+        if path:
+            uri = posixpath.normpath(posixpath.join(posixpath.dirname(UPGRADING_PAGE), path))
+            if uri.startswith('..'):
+                return m.group(0)
+        else:
+            uri = UPGRADING_PAGE
+        return m.group(1) + page_url(site, uri, anchor) + m.group(3)
+    return LINK_RE.sub(fix, body)
+
+
+def plain_title(body):
+    """The note's bold lead-in as plain text: what a list shows before the
+    note is opened, and what a terminal prints."""
+    # The lead-in may wrap, so look past the first line - but not past the
+    # first paragraph, where a later bold phrase is not the title.
+    first = body.split('\n\n', 1)[0]
+    m = re.search(r'\*\*(.+?)\*\*', first, re.S)
+    title = ' '.join((m.group(1) if m else first.split('\n', 1)[0]).split())
+    title = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', title)
+    return title.replace('`', '').strip()
+
+
+def build_feed(versions=None, site=None):
+    """The upgrade notes as one JSON-ready mapping, newest version first.
+
+    Nothing here depends on when it is built, so the file only changes when a
+    note does.
+    """
+    if versions is None:
+        versions = load_upgrade_notes()
+    if site is None:
+        site = site_url()
+    out = []
+    for version, notes in versions:
+        out.append({
+            'version': version,
+            'released': version != UNRELEASED,
+            'notes': [{
+                'id': os.path.splitext(os.path.basename(n['path']))[0],
+                'title': plain_title(n['body']),
+                'icon': n['icon'],
+                'modules': n['modules'],
+                'action': n['action'],
+                'security': bool(n['security']),
+                'body': absolute_links(n['body'], site),
+            } for n in notes],
+        })
+    return {
+        'schema': FEED_SCHEMA,
+        'page': page_url(site, UPGRADING_PAGE),
+        # Tags that are not modules. The ones under "service" concern the agent
+        # itself, which every installation runs; "docs" concerns nobody's agent.
+        'areas': {
+            'service': [a for a in AREA_NAMES if AREA_FILTER[a] == 'service'],
+            'docs': [a for a in AREA_NAMES if AREA_FILTER[a] == 'docs'],
+        },
+        'names': dict(MODULE_NAMES),
+        'versions': out,
+    }
+
+
+def write_feed(path, site=None):
+    feed = build_feed(site=site)
+    dirname = os.path.dirname(path)
+    if dirname and not os.path.isdir(dirname):
+        os.makedirs(dirname)
+    with io.open(path, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(feed, ensure_ascii=False, indent=1, sort_keys=True) + u'\n')
+    return feed
+
+
 PAGES = {
     UPGRADING_PAGE: expand_upgrading,
     NOTICES_PAGE: expand_notices,
@@ -527,6 +661,14 @@ def on_page_markdown(markdown, page, config, files):
         raise PluginError(str(e))
 
 
+def on_post_build(config):
+    try:
+        write_feed(os.path.join(config['site_dir'], FEED_NAME), site=config.get('site_url') or None)
+    except NoteError as e:
+        from mkdocs.exceptions import PluginError
+        raise PluginError(str(e))
+
+
 def on_serve(server, config, builder):
     # Rebuild `mkdocs serve` when a note changes, not just docs/docs.
     server.watch(UPGRADES_DIR)
@@ -544,6 +686,8 @@ def main(argv):
     parser.add_argument('--render', metavar='DIR',
                         help='write the expanded setup/upgrading.md and security/notices.md below DIR '
                              '(pass docs/docs to expand the stub pages in place before a build)')
+    parser.add_argument('--json', metavar='FILE',
+                        help='write the upgrade notes as the %s feed the web UI reads' % FEED_NAME)
     args = parser.parse_args(argv)
     try:
         upgrades = load_upgrade_notes()
@@ -558,7 +702,10 @@ def main(argv):
                 with io.open(target, 'w', encoding='utf-8') as f:
                     f.write(text)
                 print('wrote %s' % target, file=sys.stderr)
-        elif not args.check:
+        if args.json:
+            write_feed(args.json)
+            print('wrote %s' % args.json, file=sys.stderr)
+        if not (args.render or args.json or args.check):
             parser.print_help()
             return 2
     except NoteError as e:
