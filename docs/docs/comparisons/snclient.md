@@ -10,6 +10,8 @@ around the checks. This page lists what each of them does, side by side, so you 
   answers checks over NRPE and a REST API that follows the NSClient++ one, and carries the Prometheus
   `node_exporter` and `windows_exporter` with it.
 
+To move a host from SNClient to NSClient++, see [Migrating from SNClient](../scenarios/migrating-from-snclient.md).
+
 <!-- @formatter:off -->
 !!! note "Where this comes from"
     The NSClient++ column describes this release. The SNClient column is taken from the public
