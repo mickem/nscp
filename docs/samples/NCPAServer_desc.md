@@ -129,7 +129,7 @@ Total CPU: 0.25 %
 | `services`                | Each service and whether it is `running` or `stopped`; checked with `service=` (and `status=`, `match=`) |
 | `processes`               | The processes: `name`, `exe`, `cmd`, `pid`, `username`, `cpu_percent`, `mem_percent`, `mem_rss`, `mem_vms`; checked as a count, with the processes and their totals listed below the line. Selected with `name=`, `exe=`, `username=`, `cmd=` (and `match=`), `cpu_percent=`, `mem_percent=`, `mem_rss=`, `mem_vms=` (at least that much, the last two in `-u`) and `combiner=`; `short_output=1` leaves the list out |
 | `system`                  | `uptime`, `node`, `system`, `release`, `version`, `machine`, `processor`, `time`, `timezone`, `agent_version`, and on Linux `os_release` |
-| `user`                    | `count` and `list`: the users logged on                                              |
+| `user`                    | `count` and `list`: the users logged on; `countlist`: the count with the names in its text, `2 [alice,bob] users` |
 
 A disk is named by its mount point with every `/` (or `\`) written as `|`, as in NCPA: `disk/logical/|` is `/`,
 `disk/logical/|var|lib` is `/var/lib` and `disk/logical/C:|` is `C:\`. Off Windows every mount is listed, as in
@@ -156,7 +156,7 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 | `memory/*/used`, `total`, `free`      | as their parent, in bytes after `-u`                  | `used > 85899345920B` (`-u Gi`) |
 | `memory/swap/swapped_in`, `swapped_out` | `check_swap_io rates=false`                         | `swap_in_total_bytes > 85899345920` (`-u Gi`) |
 | `system/uptime`                       | `check_uptime`                                        | `uptime > 80`            |
-| `user/count`, `user/list`             | `check_users` (`CheckSecurity`)                       | `count > 80`             |
+| `user/count`, `user/countlist`        | `check_users` (`CheckSecurity`)                       | `count > 80`             |
 | `disk/logical/<mount>`                | `check_drivesize` (`CheckDisk`), that drive alone     | `used > 80%`             |
 | `disk/logical/<mount>/used`, `free`, `total` | as their parent, in bytes after `-u` (`free` is `user_free`) | `used > 85899345920B` (`-u Gi`) |
 | `disk/physical/<device>/<value>`      | `check_disk_io` (`CheckDisk`), that disk alone (`read_bytes_total`, `reads_total`, `read_time_total`, ...); with `-d` `read_bytes_per_sec`, `reads_per_sec`, ... | `reads_total > 80` |
@@ -180,8 +180,8 @@ check's own message as UNKNOWN.
 
 ##### Differences from a real NCPA agent
 
-*   `cpu/user`, `cpu/system` and `cpu/idle` are percentages of the last sample; NCPA reports milliseconds of CPU time
-    since boot. `cpu/percent`, the node the wizard and nearly every service definition use, means the same in both.
+*   `cpu/user`, `cpu/system` and `cpu/idle` are percentages of the last sample; NCPA reports the CPU time
+    since boot, in seconds though it labels them `ms`. `cpu/percent`, the node the wizard and nearly every service definition use, means the same in both.
 *   The CPU values are `check_cpu`'s, averaged over the last five seconds; NCPA measures for half a second while the
     request waits.
 *   The thresholds are judged by the check, on the value it measured: a memory percentage is compared unrounded
@@ -191,13 +191,12 @@ check's own message as UNKNOWN.
     measures, answer UNKNOWN with a message saying so. Without thresholds those options work as in NCPA.
     `aggregate=avg`, what the Nagios XI wizard sends, is judged on `check_cpu`'s `total` row.
 *   `system/timezone`, like NCPA's, is read when the agent starts: restart it after changing the time zone.
-*   `system/processor` is the architecture; NCPA's is what `uname -p` prints, which is empty on Debian and
-    Ubuntu, and on Windows the CPU's name (`Intel64 Family 15 Model 107 Stepping 1, GenuineIntel`).
+*   On Linux `system/processor` is always the architecture; NCPA's is empty where `uname -p` does not know it, as on
+    Debian.
 *   `memory/virtual/used` off Windows is total less available, the share `percent` is computed from; psutil, and so
     NCPA, also leaves the reclaimable cache out of its `used`, so on Linux the two can differ by a little. `percent`,
     `available` and `free` are the same as NCPA's: `available` is `MemAvailable` (`check_memory type=available`) and
     `free` is `MemFree` (`type=physical`).
-*   `user` has no `countlist`.
 *   A literal `delta=False` (or `0`, `no`, `off`) is read as "no delta"; a real agent reads any value at all, that
     one included, as "delta". `check_ncpa.py` sends `delta=1` or nothing, which mean the same in both.
 *   A request without a token is answered with `{"error": "Incorrect credentials given."}`; a real agent redirects it

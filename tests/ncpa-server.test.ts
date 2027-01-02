@@ -526,6 +526,10 @@ describe("NCPA server", () => {
         "processor",
         ...(os.type() === "Linux" ? ["os_release"] : []),
       ]);
+      const processor = { x64: "x86_64", arm64: "aarch64" }[os.arch() as "x64" | "arm64"];
+      if (onWindows) expect(system.processor).toBe(process.env.PROCESSOR_IDENTIFIER);
+      else if (onDarwin) expect(system.processor).toMatch(/^(arm|i386)$/);
+      else expect(system.processor).toBe(processor);
       // time.tzname: the names of standard and of daylight time.
       expect(system.timezone).toHaveLength(2);
       expect(system.timezone.every((zone: string) => zone !== "")).toBe(true);
@@ -635,6 +639,17 @@ describe("NCPA server", () => {
       }
       expect(unwrap((await get(`/api/plugins?token=${TOKEN}`).expect(200)).body)).toEqual(
         expect.arrayContaining(["check_cpu"]),
+      );
+    });
+
+    it("counts the users with their names in the text", async () => {
+      const user = (await get(`/api/user?token=${TOKEN}`).expect(200)).body.user;
+      expect(user.countlist).toEqual([user.count[0], `[${user.list[0].join(",")}] users`]);
+      const res = await get(
+        `/api/user/countlist?token=${TOKEN}&check=1&warning=1000&critical=2000`,
+      ).expect(200);
+      expect(res.body.stdout).toMatch(
+        /^OK: Countlist was \d+ \[.*\] users \| 'countlist'=\d+;1000;2000;$/,
       );
     });
 

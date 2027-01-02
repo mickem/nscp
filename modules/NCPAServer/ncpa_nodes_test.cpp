@@ -737,6 +737,24 @@ TEST(ncpa_system, machine_is_spelled_as_each_platform_spells_it) {
   EXPECT_EQ(machine("darwin", "arm64"), "arm64");
 }
 
+TEST(ncpa_system, processor_is_what_python_answers) {
+  const auto processor = [](const std::string &family, const std::string &arch, const std::string &identifier) {
+    fake_agent agent;
+    agent.os = os_of(family, "1", arch);
+    agent.os.processor = identifier;
+    int status = 0;
+    std::string error;
+    return json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").at("processor").as_string();
+  };
+  const std::string intel = "Intel64 Family 15 Model 107 Stepping 1, GenuineIntel";
+  EXPECT_EQ(processor("windows", "x86_64", intel), intel);
+  EXPECT_EQ(processor("windows", "x86_64", ""), "AMD64");
+  EXPECT_EQ(processor("linux", "x86_64", ""), "x86_64");
+  EXPECT_EQ(processor("linux", "arm64", ""), "aarch64");
+  EXPECT_EQ(processor("darwin", "arm64", ""), "arm");
+  EXPECT_EQ(processor("darwin", "x86_64", ""), "i386");
+}
+
 TEST(ncpa_system, without_os_facts_only_what_the_agent_knows_is_reported) {
   fake_agent agent;
   agent.os = ncpa::os_facts();
@@ -796,13 +814,16 @@ TEST(ncpa_user, walks_and_checks_like_the_real_agent) {
   int status = 0;
   std::string error;
   // golden user.json: {"user": {"count": [0, "users"], "list": [[], "users"], ...}}
-  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)), R"({"user":{"count":[0,"users"],"list":[[],"users"]}})");
+  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)),
+            R"({"user":{"count":[0,"users"],"list":[[],"users"],"countlist":[0,"[] users"]}})");
   agent.messages["check_users"] = "2:alice,bob";
-  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)), R"({"user":{"count":[2,"users"],"list":[["alice","bob"],"users"]}})");
+  EXPECT_EQ(walk(ncpa::build_section("user", agent.sources(), nullptr, status, error)),
+            R"({"user":{"count":[2,"users"],"list":[["alice","bob"],"users"],"countlist":[2,"[alice,bob] users"]}})");
   walk_context ctx;
   ctx.opts = thresholds("5", "10");
   // golden user-count-check.json: "OK: Count was 0 users | 'count'=0;5;10;"
   EXPECT_EQ(check(agent, {"user", "count"}, ctx).stdout_text, "OK: Count was 2 users | 'count'=2;5;10;");
+  EXPECT_EQ(check(agent, {"user", "countlist"}, ctx).stdout_text, "OK: Countlist was 2 [alice,bob] users | 'countlist'=2;5;10;");
   const std::list<std::string> &args = last_query(agent).arguments;
   EXPECT_NE(std::find(args.begin(), args.end(), "warning=count > 5"), args.end());
 }

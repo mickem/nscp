@@ -390,7 +390,7 @@ bool find_target(const std::vector<std::string> &path, const platform os, const 
     return false;
   }
   if (path.size() == 2 && path[0] == "system" && path[1] == "uptime") return set("uptime", sh::spec("uptime", sh::above, sh::unit_seconds), false);
-  if (path.size() == 2 && path[0] == "user" && path[1] == "count") return set("user", sh::spec("count", sh::above), false);
+  if (path.size() == 2 && path[0] == "user" && (path[1] == "count" || path[1] == "countlist")) return set("user", sh::spec("count", sh::above), false);
   return false;
 }
 
@@ -786,8 +786,8 @@ bool parse_cpu(const std::string &message, node_ptr &out) {
   }
   const auto cpu = std::make_shared<parent_node>("cpu");
   cpu->add(leaf("count", values_type{value::from_int(static_cast<long long>(rows.size()))}, "cores", false));
-  // NCPA reports cpu/{user,system,idle} as cumulative milliseconds of CPU time
-  // (psutil.cpu_times()); check_cpu measures the same quantities as a share of
+  // NCPA reports cpu/{user,system,idle} as the CPU time since boot
+  // (psutil.cpu_times(), seconds that NCPA labels "ms"); check_cpu measures the same quantities as a share of
   // its window, and that is what these report - with a "%" unit that says so.
   cpu->add(leaf("idle", std::move(idle), "%", false));
   cpu->add(leaf("percent", std::move(load), "%", false));
@@ -1428,6 +1428,16 @@ std::string machine_name(const os_facts &os) {
   return os.arch;
 }
 
+// What Python's platform.processor() answers: the CPU's identifier on Windows
+// and `uname -p` elsewhere. On Linux that is the machine name or, where the
+// distribution's uname does not know it (Debian), nothing; the machine name
+// says more.
+std::string processor_name(const os_facts &os) {
+  if (os.family == "windows" && !os.processor.empty()) return os.processor;
+  if (os.family == "darwin") return os.arch == "arm64" ? "arm" : os.arch == "x86_64" ? "i386" : os.arch;
+  return machine_name(os);
+}
+
 // What Python's platform.release() answers on Windows: its own name for the
 // product, by the version it is at least ("10.0.26100" on a server is
 // "2025Server"). Empty for a version that cannot be read.
@@ -1480,8 +1490,7 @@ node_ptr build_system(const os_facts &os, const std::string &host_name, const tr
   text("agent_version", options.expose_version ? options.agent_version : std::string("hidden"));
   // NCPA reports platform.system(): Linux, Windows, Darwin.
   text("system", str::no_locale::capitalize(os.family));
-  // What Python's platform.processor() answers on Linux: the architecture.
-  text("processor", os.arch);
+  text("processor", processor_name(os));
   // NCPA reads the os-release file, which only Linux has; the fact holds the
   // same fields on macOS too.
   if (os.family == "linux" && !os.release.empty()) {
@@ -1499,6 +1508,8 @@ node_ptr build_user(const std::vector<std::string> &users) {
   names.reserve(users.size());
   for (const std::string &name : users) names.push_back(value::from_string(name));
   user->add(leaf("list", std::move(names), "users", false));
+  // The count with the names in its unit, so a check's text says who is on.
+  user->add(leaf("countlist", values_type{value::from_int(static_cast<long long>(users.size()))}, "[" + boost::algorithm::join(users, ",") + "] users"));
   return user;
 }
 
