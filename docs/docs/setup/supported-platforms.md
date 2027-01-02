@@ -17,7 +17,7 @@ There are two Windows editions:
 | Standard | Windows Server 2008 R2 / Windows 7 and later  | MSI (recommended)   | The mainline build. New features and fixes land here first.                                                                                          |
 | Legacy   | Windows XP (latest Service Pack), Server 2003 | Manual install only | Best-effort build for older systems. The MSI installer is not supported on XP; the binaries need to be deployed and registered as a service by hand. |
 
-Both 32-bit and 64-bit builds are produced for the standard edition; pick the one that matches the host architecture.
+32-bit, 64-bit and ARM64 builds are produced for the standard edition; pick the one that matches the host architecture.
 
 ## Linux
 
@@ -59,7 +59,8 @@ macOS](installing.md#installing-on-macos-pkg) for the full picture.
 
 ## Architectures
 
-* Windows: x86 (32-bit) and x64 (64-bit)
+* Windows: x86 (32-bit), x64 (64-bit) and ARM64. The ARM64 package has no `PythonScript` module and does not
+  install the Visual C++ runtime, see [Installing](installing.md).
 * Linux: x86_64 and arm64
 * macOS: arm64 (Apple silicon) only
 

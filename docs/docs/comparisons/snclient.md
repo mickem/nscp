@@ -29,7 +29,7 @@ around the checks. This page lists what each of them does, side by side, so you 
 |--------------------------------------|--------------|----------|
 | Windows, x64                         | ✅ ¹          | ✅ ¹      |
 | Windows, 32-bit                      | ✅ ¹          | ✅ ¹      |
-| Windows, arm64                       | ❌            | ✅        |
+| Windows, arm64                       | 🟡 ⁷         | ✅        |
 | Windows XP / Server 2003             | 🟡 ²         | ❌        |
 | Linux, x86-64 and arm64              | ✅            | ✅        |
 | Linux, 32-bit x86 and ppc64le        | ❌            | ✅        |
@@ -55,6 +55,7 @@ around the checks. This page lists what each of them does, side by side, so you 
 6. SNClient can fetch and install a newer release on a schedule, from GitHub or a URL of your own, and restart.
    It is off by default. NSClient++ reports that a newer release exists (`check_nscp_update`) and leaves the
    installing to you.
+7. Without the embedded Python scripts, and the Visual C++ runtime for ARM64 has to be installed first.
 
 See [Supported platforms](../setup/supported-platforms.md) and [Installing](../setup/installing.md).
 
@@ -288,5 +289,5 @@ See [Web interface](../setup/web-interface.md).
   An SNClient password runs every check that is switched on.
 - **Agents that must keep themselves current.** SNClient can install its own updates; NSClient++ is updated by
   your package tooling.
-- **FreeBSD, macOS on Intel, Windows on arm64, 32-bit or ppc64le Linux.** Only SNClient has a build.
+- **FreeBSD, macOS on Intel, 32-bit or ppc64le Linux.** Only SNClient has a build.
 - **Windows before 10 / Server 2016.** Only NSClient++ has a current build.
