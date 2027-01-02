@@ -144,8 +144,11 @@ describe("nscp update (self-update CLI)", () => {
     server = http.createServer((req, res) => {
       requests.push(req.url ?? "");
       userAgents.push(String(req.headers["user-agent"]));
-      const route = routes[req.url ?? ""];
-      if (route) {
+      // Own routes only: a path such as /toString must not find a method
+      // the object inherited.
+      const url = req.url ?? "";
+      const route = Object.prototype.hasOwnProperty.call(routes, url) ? routes[url] : undefined;
+      if (typeof route === "function") {
         route(res);
       } else {
         res.writeHead(404, { "Content-Type": "application/json" });
