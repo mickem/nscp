@@ -18,8 +18,8 @@ see [NSClient++ compared with SNClient](../comparisons/snclient.md).
 | Checks over NRPE                              | Same port `5666`, same `check_nrpe` commands.                                 |
 | Check names and arguments                     | The same, with the exceptions in [step 6](#step-6-checks-that-differ).        |
 | Aliases, external scripts, wrapped scripts    | Copied section by section, see [step 5](#step-5-carry-the-configuration-over). |
-| `node_exporter` / `windows_exporter` on `/node/metrics` | Not included. NSClient++ has its own metrics, see [step 7](#step-7-prometheus). |
-| Managed exporters, the `exporter_exporter` proxy | Not included. Those exporters run as services of their own.                |
+| `node_exporter` / `windows_exporter` on `/node/metrics` | Not in the package. Installed as a service, the exporter is served on another path of the same port, see [step 7](#step-7-prometheus). |
+| Managed exporters, the `exporter_exporter` proxy | Served the same way, but NSClient++ does not start or restart them: each runs as a service of its own. |
 | Automatic updates                             | Not included. Updates come through your package tooling.                      |
 | `$ENV{NAME}` in the ini file                  | Not read. The value is written in the file, or kept in the credential store.  |
 | The hashed password (`SHA256:...`)            | Cannot be copied: NSClient++ hashes differently, so you need the password itself. |
@@ -205,17 +205,37 @@ thresholds and graphs carry on:
 
 ## Step 7: Prometheus
 
-NSClient++ does not carry `node_exporter` or `windows_exporter`. It publishes what its own collectors measure on
-`/api/v2/openmetrics`, under its own metric names, so dashboards and alert rules written for the exporters have to
-be rewritten for it. Two ways on:
+NSClient++ does not carry `node_exporter` or `windows_exporter`, and does not start exporters. It has two things
+in their place, and a scraper can use either or both:
 
-- **Keep the dashboards.** Install the exporter as a service of its own and scrape it directly. Nothing in Prometheus
-  changes but the target's port and path.
-- **Scrape NSClient++.** Add a user for the scraper and change the job:
+- **Keep the exporter, and the dashboards.** Install the exporter from its own project as a service, listening on
+  loopback (`--web.listen-address=127.0.0.1:9100` for `node_exporter`, `127.0.0.1:9182` for `windows_exporter`).
+  The `PrometheusExporters` module, which is still marked experimental, then serves it on the agent's port, behind
+  its TLS, allowed hosts and login - as SNClient did, on another path:
 
     ```commandline
+    nscp exporters add --preset node
     nscp web add-user prometheus --role metrics --password "<strong password>"
     ```
+
+    ```yaml
+    - job_name: node
+      metrics_path: /api/v2/exporters/node/metrics    # was /node/metrics
+      scheme: https
+      basic_auth:
+        username: prometheus
+        password: <strong password>
+      static_configs:
+        - targets: ['<ip>:8443']
+    ```
+
+    The metric names are the exporter's, so dashboards and alert rules carry on. An exporter SNClient managed or
+    proxied is added by name: `nscp exporters add --name postgres --url http://127.0.0.1:9187/metrics`. Nothing
+    restarts an exporter that stops; `check_exporter` reports one that does not answer. See
+    [Fronting Prometheus Exporters](prometheus-exporters.md).
+
+- **Scrape NSClient++ itself.** It publishes what its own collectors measure on `/api/v2/openmetrics`, under its
+  own metric names, so dashboards written for the exporters have to be rewritten for it. The same user reads it:
 
     ```yaml
     - job_name: nsclient

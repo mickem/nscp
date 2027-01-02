@@ -56,7 +56,7 @@ To move a host from SNClient to NSClient++, see [Migrating from SNClient](../sce
 5. The ConSol software repository. Arch Linux has community packages in the AUR.
 6. SNClient can fetch and install a newer release on a schedule, from GitHub or a URL of your own, and restart.
    It is off by default. NSClient++ reports that a newer release exists (`check_nscp_update`) and leaves the
-   installing to you.
+   installing to you; its web interface lists what an upgrade changes for the modules the agent runs.
 7. Without the embedded Python scripts, and the Visual C++ runtime for ARM64 has to be installed first.
 
 See [Supported platforms](../setup/supported-platforms.md) and [Installing](../setup/installing.md).
@@ -72,7 +72,8 @@ See [Supported platforms](../setup/supported-platforms.md) and [Installing](../s
 | Prometheus: the host's metrics               | ✅ ²        | ✅ ²      |
 | Prometheus: the agent's own metrics          | ✅          | ✅        |
 | `node_exporter` / `windows_exporter` included | ❌         | ✅        |
-| Starts and fronts other Prometheus exporters | ❌          | ✅ ³      |
+| Fronts other Prometheus exporters            | ✅ ³        | ✅ ³      |
+| Starts those exporters and restarts them     | ❌          | ✅ ³      |
 | Checks on its own schedule, results sent in  | ✅ ⁴        | ❌        |
 | NSCA, NSCA-NG                                | ✅          | ❌ ⁵      |
 | NRDP                                         | ✅          | ❌ ⁵      |
@@ -90,8 +91,10 @@ See [Supported platforms](../setup/supported-platforms.md) and [Installing](../s
    the `legacy` permission; `/api/v1/queries/<command>/commands/execute` is served by both.
 2. NSClient++ publishes what its own collectors measure on `/api/v2/openmetrics`. SNClient passes through the
    exporter it carries, on `/node/metrics`; the module is off by default.
-3. Managed exporters, which it starts, restarts above a memory limit and publishes under a URL prefix, and an
-   `exporter_exporter` proxy for those it does not start.
+3. NSClient++: the `PrometheusExporters` module, still marked experimental, serves an exporter that listens on
+   loopback at `/api/v2/exporters/<name>/metrics`, behind the agent's TLS and login; you install the exporter as
+   a service. SNClient: managed exporters, which it starts, restarts above a memory limit and publishes under a
+   URL prefix, and an `exporter_exporter` proxy for those it does not start.
 4. The `Scheduler` module, submitting through any of the clients.
 5. Listed in the SNClient README under "Not gonna happen", with embedded Lua and Python and a web interface.
 6. An optional admin module with its own password: reload, log level and log file, replacing the certificate,
@@ -155,6 +158,7 @@ which for NSClient++, the check's own page for SNClient.
 | Network interfaces           | ✅ `check_network`             | ✅ `check_network`          |
 | TCP connections              | ✅ `check_connections`         | ✅ `check_connections`      |
 | Kernel counters              | ✅ `check_kernel_stats`        | ✅ `check_kernel_stats`     |
+| Pressure stall information   | ✅ `check_pressure`            | ❌                          |
 | Logged-on users              | ✅ `check_users`               | ❌                          |
 | OS version                   | ✅ `check_os_version`          | ✅ `check_os_version`       |
 | Pending updates              | ✅ `check_os_updates`          | ✅ `check_os_updates`       |
@@ -283,8 +287,8 @@ See [Web interface](../setup/web-interface.md).
 - **A host that reports by itself** - NSCA, NRDP, a result when an event is logged, metrics pushed to Graphite.
   Only NSClient++ sends; SNClient answers when asked.
 - **A host scraped by Prometheus with `node_exporter` or `windows_exporter` dashboards.** SNClient carries those
-  exporters, so the metric names are the ones the dashboards expect. NSClient++ has its own names on
-  `/api/v2/openmetrics`.
+  exporters and keeps them running. NSClient++ can put an exporter you install behind its own port and login, and
+  has metrics of its own, under other names, on `/api/v2/openmetrics`.
 - **A host where someone has to look at the agent** - see what it measures, change a setting, try a check.
   NSClient++ has a web interface and a REST API for that; SNClient has its ini file and command line.
 - **A host where callers must not all get the same access.** NSClient++ has users, roles and a policy per query.
