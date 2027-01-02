@@ -39,7 +39,7 @@ bool checks::read_uptime_seconds(double &uptime_secs, std::string &error) {
   return false;
 }
 
-os_version::os_release_info os_version::read_os_release() { return os_release::read(); }
+os_version::os_release_info os_version::read_os_release() { return distro_release::read(); }
 
 void load_check::check_load(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   check_load_from(request, response, "/proc/loadavg");

@@ -183,7 +183,7 @@ self_update::platform detect_platform() {
   p.os = "macos";
 #elif defined(__linux__)
   p.os = "linux";
-  self_update::apply_os_release(os_release::read(), p);
+  self_update::apply_os_release(distro_release::read(), p);
 #else
   p.os = "unknown";
 #endif

@@ -96,7 +96,7 @@ host_facts::facts gather() {
   const long page_size = ::sysconf(_SC_PAGESIZE);
   if (pages > 0 && page_size > 0) memory_bytes = static_cast<unsigned long long>(pages) * static_cast<unsigned long long>(page_size);
 
-  const std::string release_text = os_release::read_text();
+  const std::string release_text = distro_release::read_text();
 
   host_facts::facts f =
       build(release_text, have_uname ? uts.sysname : "", have_uname ? uts.release : "", have_uname ? uts.machine : "", hostname,

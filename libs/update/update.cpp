@@ -272,7 +272,7 @@ bool parse_release(const std::string &payload, const bool include_prerelease, re
 
 // --- choosing the package ----------------------------------------------------
 
-void apply_os_release(const os_release::info &release, platform &out) {
+void apply_os_release(const distro_release::info &release, platform &out) {
   // IDs are lowercase by specification; lowered anyway, since a package is
   // chosen by comparing them.
   out.distro_id = lower(release.distribution);

@@ -7,6 +7,8 @@
 // for everything that asks which distribution this is: check_os_version and
 // the os facts (CheckSystemUnix), and `nscp update`, which picks the package
 // built for the host from it. Header-only, so a consumer needs nothing linked.
+// The namespace is not `os_release`: macOS declares a function of that name
+// (<os/object.h>), and this header is included there too.
 
 #include <boost/algorithm/string/trim.hpp>
 #include <fstream>
@@ -15,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace os_release {
+namespace distro_release {
 
 struct info {
   std::string distribution;       // ID, e.g. "ubuntu"
@@ -108,4 +110,4 @@ inline std::string read_text() {
 // readable.
 inline info read() { return parse(read_text()); }
 
-}  // namespace os_release
+}  // namespace distro_release

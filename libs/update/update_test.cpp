@@ -69,7 +69,7 @@ self_update::platform linux_host(const std::string &release_text, const std::str
   self_update::platform p;
   p.os = "linux";
   p.arch = arch;
-  self_update::apply_os_release(os_release::parse(release_text), p);
+  self_update::apply_os_release(distro_release::parse(release_text), p);
   return p;
 }
 

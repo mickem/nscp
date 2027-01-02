@@ -12,9 +12,9 @@ namespace os_version {
 
 // Distribution identity parsed from /etc/os-release. The parser is shared
 // (facts/os_release.hpp); these are the names this module has always used.
-typedef os_release::info os_release_info;
-inline os_release_info parse_os_release(const std::string &content) { return os_release::parse(content); }
-inline os_release_info read_os_release_from(const std::string &path) { return os_release::read_from(path); }
+typedef distro_release::info os_release_info;
+inline os_release_info parse_os_release(const std::string &content) { return distro_release::parse(content); }
+inline os_release_info read_os_release_from(const std::string &path) { return distro_release::read_from(path); }
 
 // This host's distribution identity. Defined per platform: Linux reads
 // /etc/os-release (or the vendor copy in /usr/lib); Darwin has no such file
